@@ -24,8 +24,17 @@ ifeq ($(WM_PROJECT), foam)
     endif
 endif
 
+CFMESH_STD = -std=c++17
+
+# Windows DLLs must resolve every symbol at link time, and MinGW's math.h
+# declares the Bessel functions OpenFOAM uses only in GNU mode
+ifeq ($(WM_OSTYPE),MSwindows)
+    LIBS = -lmeshTools -ltriSurface -lsurfMesh -lfileFormats $(OMP_FLAGS)
+    CFMESH_STD = -std=gnu++17
+endif
+
 EXE_INC = \
-    -std=c++17 \
+    $(CFMESH_STD) \
     $(OMP_FLAGS) $(CFMESH_MACROS) \
     -I$(LIB_SRC)/triSurface/lnInclude \
     \

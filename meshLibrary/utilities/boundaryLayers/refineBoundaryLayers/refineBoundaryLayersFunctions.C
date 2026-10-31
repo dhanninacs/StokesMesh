@@ -387,7 +387,8 @@ bool refineBoundaryLayers::analyseLayers()
     }
 
     //- perform reduction over all processors
-    reduce(nLayersAtPatch, maxOp<labelList>());
+    Pstream::listCombineGather(nLayersAtPatch, maxEqOp<label>());
+    Pstream::listCombineScatter(nLayersAtPatch);
 
     // CFMitch/shared-modern hard no-BL audit.
     // An explicitly disabled patch must resolve to <= 1 and may never

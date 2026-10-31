@@ -276,7 +276,8 @@ bool classicRefineBoundaryLayers::analyseLayers()
     }
 
     //- perform reduction over all processors
-    reduce(nLayersAtPatch, maxOp<labelList>());
+    Pstream::listCombineGather(nLayersAtPatch, maxEqOp<label>());
+    Pstream::listCombineScatter(nLayersAtPatch);
 
     # ifdef DEBUGLayer
     Pout << "nLayersAtPatch " << nLayersAtPatch << endl;
