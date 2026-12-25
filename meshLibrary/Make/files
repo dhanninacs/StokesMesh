@@ -66,6 +66,7 @@ meshOctreeCreator = utilities/octrees/meshOctree/meshOctreeCreator
 meshOctreeAddressing = utilities/octrees/meshOctree/meshOctreeAddressing
 meshOctreeModifier = utilities/octrees/meshOctree/meshOctreeModifier
 meshOctreeAutoRef = utilities/octrees/meshOctree/meshOctreeAutomaticRefinement
+meshOctreeSizing = utilities/octrees/meshOctree/meshOctreeSizing
 patchRefinement = utilities/octrees/meshOctree/refinementControls/patchRefinement
 objectRefinement = utilities/octrees/meshOctree/refinementControls/objectRefinement
 
@@ -395,6 +396,9 @@ $(meshOctreeAddressing)/meshOctreeAddressingCreation.C
 $(meshOctreeAddressing)/meshOctreeAddressingGluedMesh.C
 $(meshOctreeAddressing)/meshOctreeAddressingIrregularConnections.C
 $(meshOctreeAddressing)/meshOctreeAddressingParallelAddressing.C
+
+$(meshOctreeSizing)/meshOctreeSizing.C
+utilities/surfaceTools/surfaceRays/surfaceRays.C
 
 $(meshOctreeAutoRef)/meshOctreeAutomaticRefinement.C
 $(meshOctreeAutoRef)/meshOctreeAutomaticRefinementRef.C

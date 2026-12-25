@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 import run_parts
-from stacks import stacks
+from stacks import patch_width, read, stacks
 
 TESTS = {}
 
@@ -107,6 +107,71 @@ def layers_exit_at_narrow_corners(b):
     entries = "nLayers 4; thicknessRatio 1.2; firstLayerThickness 0.004; layerExitAngle 50; maxLayerStep 1;"
     found, _ = b.heights("exit", "cartesianMesh", "wedge", 0.06, ".*", entries, 3)
     assert any(len(h) < 3 for h in found) and sum(len(h) >= 4 for h in found) > len(found) / 2
+
+
+SIZES = "maxCellSize 0.1; automaticSizing { minCellSize 0.002; %s }"
+
+
+@feature
+def sizes_across_gaps(b):
+    for cells in (4, 8):
+        r = b.mesh(f"gap{cells}", "cartesianMesh", "slot", SIZES % f"cellsAcrossGaps {cells}; largestGap 0.2;")
+        across = np.median([len(h) for h in stacks(r["case"], "side2")])
+        assert cells <= across <= 2 * cells + 2, f"{across} cells across, wanted {cells}"
+        assert patch_width(r["case"], "side11") > 0.05, "the wide rooms were refined too"
+
+
+@feature
+def sizes_between_parts(b):
+    r = b.mesh("parts", "cartesianMesh", "balls", SIZES % "cellsBetweenParts 5; largestGap 0.2;")
+    # The walls also face the balls, but further away than the largest gap
+    assert patch_width(r["case"], "ball1", smallest=True) < 0.1 / 5 * 1.1
+    assert patch_width(r["case"], "low_y") > 0.09
+
+
+@feature
+def sizes_by_curvature(b):
+    radius = 0.3
+    for angle in (15, 7):
+        r = b.mesh(f"bend{angle}", "cartesianMesh", "balls", SIZES % f"curvatureAngle {angle};")
+        width, most = patch_width(r["case"], "ball1"), np.radians(angle) * radius
+        assert 0.4 * most < width < 1.1 * most, f"wall cells {width}, wanted up to {most}"
+        assert patch_width(r["case"], "low_y") > 0.09, "flat walls were refined too"
+
+
+@feature
+def sizes_on_chosen_patches(b):
+    rule = "patches { ball1 { curvatureAngle 10; } ball2 { fixedSize yes; } }"
+    r = b.mesh("chosen", "cartesianMesh", "balls", SIZES % rule)
+    one, two = (len(read(r["case"])[4][name]) for name in ("ball1", "ball2"))
+    assert one > 1.7 * two, f"{one} faces on the chosen ball, {two} on the other"
+
+
+@feature
+def sizes_hold_when_fixed(b):
+    rule = "curvatureAngle 6; patches { ball2 { fixedSize yes; } }"
+    r = b.mesh("fixed", "cartesianMesh", "balls", SIZES % rule)
+    one, two = (len(read(r["case"])[4][name]) for name in ("ball1", "ball2"))
+    assert one > 5 * two, f"{one} faces by the rule, {two} on the fixed ball"
+
+
+@feature
+def sizes_from_triangles(b):
+    r = b.mesh("edges", "cartesianMesh", "balls", SIZES % "cellsPerTriangleEdge 1;")
+    assert patch_width(r["case"], "ball1") < 0.04
+
+
+@feature
+def sizes_from_a_file(b):
+    case = b.work / "asked.sizes"
+    case.parent.mkdir(parents=True, exist_ok=True)
+    spots = [(-0.6 + 0.02 * i, 0.7 + 0.02 * j, 0.02 * k, 0.025) for i in range(10) for j in range(5) for k in range(5)]
+    case.write_text(f"{len(spots)}\n(\n" + "\n".join("(%g %g %g %g)" % s for s in spots) + "\n)\n")
+    r = b.mesh("asked", "cartesianMesh", "balls", SIZES % f'sizesFrom "{case.resolve()}";')
+    plain = b.mesh("plain", "cartesianMesh", "balls", "maxCellSize 0.1;")
+    cloud = run_parts.points_of(r["case"])
+    near = np.all((cloud > (-0.6, 0.7, 0)) & (cloud < (-0.42, 0.78, 0.08)), axis=1).sum()
+    assert near > 60 and r["cells"] < 2 * plain["cells"], f"{near} points there"
 
 
 def main():

@@ -105,6 +105,39 @@ def gyroid(cells=1.5, wall=0.55, n=44):
     return tetra_surface(value + 1e-12, np.stack([x, y, z], -1))
 
 
+def ball(centre, radius, n=5):
+    """A sphere from an icosahedron's faces, each cut into n x n triangles."""
+    g = (1 + 5**0.5) / 2
+    ring = [(-1, g), (1, g), (-1, -g), (1, -g)]
+    v = [(a, b, 0) for a, b in ring] + [(0, a, b) for a, b in ring] + [(b, 0, a) for a, b in ring]
+    index = "0 11 5 0 5 1 0 1 7 0 7 10 0 10 11 1 5 9 5 11 4 11 10 2 10 7 6 7 1 8 3 9 4 3 4 2 3 2 6 3 6 8 3 8 9 4 9 5 2 4 11 6 2 10 8 6 7 9 8 1"
+    index = np.array(index.split(), int).reshape(-1, 3)
+    out = []
+    for a, b, c in np.array(v, float)[index]:
+        at = lambda i, j: tuple(  # noqa: E731
+            np.round(centre + radius * (p := a + (b - a) * i / n + (c - a) * j / n) / np.linalg.norm(p), 12)
+        )
+        for i in range(n):
+            for j in range(n - i):
+                out.append((at(i, j), at(i + 1, j), at(i, j + 1)))
+                if i + j < n - 1:
+                    out.append((at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)))
+    return out
+
+
+def inside_out(triangles):
+    return [(a, c, b) for a, b, c in triangles]
+
+
+def box(low, high):
+    (x, y, z), (a, b, c) = low, high
+    square = [(x, y), (a, y), (a, b), (x, b)]
+    faces, corners = prism(square, [(0, 1, 2), (0, 2, 3)], c - z)
+    up = np.array([0, 0, z])
+    names = {"bottom": "low_z", "top": "high_z", "side0": "low_y", "side1": "high_x", "side2": "high_y", "side3": "low_x"}
+    return {names[k]: [tuple(tuple(up + q) for q in t) for t in f] for k, f in faces.items()}, np.array(corners) + up
+
+
 def write(path, faces):
     with open(path, "w") as out:
         for name, triangles in faces.items():
@@ -136,6 +169,14 @@ def main(folder):
         return {k: [rotate(t) for t in v] for k, v in faces.items()}, rotate(corners)
 
     ell = [(0, 0), (2, 0), (2, 1), (1, 1), (1, 2), (0, 2)]
+    slot = [(0, 0), (1, 0), (1, 0.45), (2, 0.45), (2, 0), (3, 0)]
+    slot += [(3, 1), (2, 1), (2, 0.55), (1, 0.55), (1, 1), (0, 1)]
+    cuts = [(0, 1, 2), (0, 2, 9), (0, 9, 10), (0, 10, 11), (2, 3, 8), (2, 8, 9), (5, 6, 7), (5, 7, 8), (5, 8, 3), (5, 3, 4)]
+    add("slot", *prism(slot, cuts, 0.5))
+    faces, corners = box((-1, -1, -1), (1.7, 1, 1))
+    faces["ball1"] = inside_out(ball(np.array([0, 0, 0]), 0.3, 10))
+    faces["ball2"] = inside_out(ball(np.array([0.7, 0, 0]), 0.3, 10))
+    add("balls", faces, corners)
     faces, corners = turned(*prism(ell, [(0, 1, 2), (0, 2, 3), (0, 3, 4), (0, 4, 5)], 1.0))
     add("ell", faces, corners)
     add("ell_one_wall", {"walls": [t for f in faces.values() for t in f]}, corners)

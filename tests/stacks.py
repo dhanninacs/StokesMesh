@@ -26,6 +26,18 @@ def read(case):
     return points, faces, owner, neighbour, patches
 
 
+def patch_width(case, patch, smallest=False):
+    """Typical width of a patch's faces: the square root of their area."""
+    points, faces, _, _, patches = read(case)
+    widths = []
+    for name, here in patches.items():
+        if re.fullmatch(patch, name):
+            for f in here:
+                p = points[faces[f]]
+                widths.append(np.linalg.norm(np.cross(p - p[0], np.roll(p, -1, 0) - p[0]).sum(0) / 2) ** 0.5)
+    return float(np.percentile(widths, 2 if smallest else 50))
+
+
 def stacks(case, patch, depth=80):
     """For every face of the patch, the heights of the cells above it, as long as they are prisms."""
     points, faces, owner, neighbour, patches = read(case)
