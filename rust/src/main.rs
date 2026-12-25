@@ -5,11 +5,15 @@ mod convert;
 mod edit;
 mod export;
 mod hdf5;
+mod improve;
 mod mesh;
 mod quality;
+mod remesh;
+mod surface;
 #[cfg(test)]
 mod tests;
 mod vec3;
+mod wrap;
 
 use mesh::{face_geometry, Mesh, Result};
 use std::path::{Path, PathBuf};
@@ -24,6 +28,15 @@ Without -o the case's own mesh is replaced. Vectors are written as x,y,z and lis
 
 Looking
   quality     [--worst n] [--json file]        17 measures, and where each is worst
+
+Making it better
+  improve     [--non-orthogonality 65] [--skewness 3.5] [--pyramid 0.01] [--passes 20] [--hold-boundary]
+  morph       --patch name (--by x,y,z | --scale s|x,y,z [--about p] | --turn axis degrees [--about p])
+              [--hold a,b]                   patches that stay; without it, those that do not touch this one
+  refill      --around point --radius r      take out cells there and fill the hole again
+  merge-cells a,b,c                          each with its best neighbour
+  move-point  number --to x,y,z
+  merge-points a b                           bring two points together
 
 Cells
   convert     --standard-shapes                tetrahedra, pyramids, prisms and hexahedra only
@@ -47,6 +60,15 @@ Boundary
   zone-from-patch --patch name --name zone
   open-faces  --zone name [--patches a,b] [--type wall] [--apart]   a wall of no thickness
 
+Surfaces (STL files instead of a case)
+  surface-check   a.stl [--json file]              holes, crossings, pieces
+  surface-orient  a.stl -o b.stl                  all triangles facing the right way
+  surface-wrap    a.stl -o b.stl --size h [--gap g [--box low high]] [--inside point]
+                                                a closed surface, with gaps up to g covered
+  surface-leak    a.stl --size h --inside point [--json file]   the widest way out, and how wide
+  surface-remesh  a.stl -o b.stl --length l [--angle 30] [--bend degrees [--shortest s]] [--passes 6]
+  surface-thicken a.stl -o b.stl --thickness t
+
 Files
   export      [--su2 file] [--fluent file] [--cgns file]
 ";
@@ -60,11 +82,12 @@ struct Args {
 fn words_after(option: &str) -> Option<usize> {
     Some(match option {
         "--box" | "--turn" => 2,
-        "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" => 0,
+        "--hold-boundary" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" => 0,
         "-o" | "--worst" | "--json" | "--walls" | "--rows" | "--layers" | "--cell-zone" | "--patch" | "--scale"
         | "--about" | "--by" | "--mirror" | "--count" | "--tolerance" | "--thickness" | "--ratio" | "--along"
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
-        | "--fluent" | "--cgns" => 1,
+        | "--fluent" | "--cgns" | "--non-orthogonality" | "--skewness" | "--pyramid" | "--passes" | "--around"
+        | "--hold" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--radius" | "--to" => 1,
         _ => return None,
     })
 }
@@ -152,6 +175,9 @@ fn run() -> Result<()> {
     }
     let command = words.remove(0);
     let args = Args::parse(words)?;
+    if command.starts_with("surface-") {
+        return on_surface(&command, &args);
+    }
     let case = PathBuf::from(args.plain(0, "The case folder")?);
     let mut mesh = Mesh::read(&case)?;
     let to = args.get("-o").map_or(case, PathBuf::from);
@@ -180,6 +206,91 @@ fn run() -> Result<()> {
                     Ok(())
                 }
             }
+        }
+        "improve" => {
+            let limits = improve::Limits {
+                non_orthogonality: args.number("--non-orthogonality", 65.0)?,
+                skewness: args.number("--skewness", 3.5)?,
+                pyramid: args.number("--pyramid", 0.01)?,
+            };
+            let done = improve::improve(&mesh, limits, args.count("--passes", 20)?, args.has("--hold-boundary"));
+            println!("{} faces over the limits before, {} after; {} points moved", done.bad_before, done.bad_after, done.moved);
+            write(&done.mesh)
+        }
+        "morph" => {
+            let i = mesh.patch(args.need("--patch")?)?;
+            let faces = mesh.patches[i].start..mesh.patches[i].start + mesh.patches[i].size;
+            let points: std::collections::BTreeSet<u32> = faces.flat_map(|f| mesh.faces[f].iter().copied()).collect();
+            let about = args.point("--about")?.unwrap_or([0.0; 3]);
+            let scale = match args.get("--scale") {
+                Some(s) if s.contains(',') => vector("--scale", s)?,
+                Some(s) => [number("--scale", s)?; 3],
+                None => [1.0; 3],
+            };
+            let (turns, by) = (args.turn()?, args.point("--by")?.unwrap_or([0.0; 3]));
+            let held = match args.get("--hold") {
+                Some(list) => ids(&mesh, list)?,
+                None => (0..mesh.patches.len())
+                    .filter(|j| {
+                        let p = &mesh.patches[*j];
+                        *j != i && !(p.start..p.start + p.size).any(|f| mesh.faces[f].iter().any(|q| points.contains(q)))
+                    })
+                    .collect(),
+            };
+            let moves = points
+                .into_iter()
+                .map(|p| {
+                    let old = mesh.points[p as usize];
+                    let mut d = sub(old, about);
+                    d = [d[0] * scale[0], d[1] * scale[1], d[2] * scale[2]];
+                    if let Some((axis, angle, _)) = turns {
+                        d = turn(d, axis, angle);
+                    }
+                    (p, sub(add(add(d, about), by), old))
+                })
+                .collect();
+            improve::morph(&mut mesh, &moves, &held);
+            write(&mesh)
+        }
+        "refill" => {
+            let at = args.point("--around")?.ok_or("--around is missing")?;
+            let radius = number("--radius", args.need("--radius")?)?;
+            let centres = mesh.geometry().cell_centre;
+            let group: Vec<u32> = (0..mesh.n_cells() as u32).filter(|c| dist(centres[*c as usize], at) <= radius).collect();
+            if group.is_empty() {
+                return Err("No cells have their middle there".into());
+            }
+            println!("{} cells taken out", group.len());
+            write(&improve::refill(&mesh, &[group])?)
+        }
+        "merge-cells" => {
+            let list = args.plain(1, "The list of cells")?;
+            let cells: Vec<u32> = list.split(',').map(|x| x.parse().map_err(|_| format!("{x} is not a cell number"))).collect::<Result<_>>()?;
+            if cells.iter().any(|c| *c as usize >= mesh.n_cells()) {
+                return Err("There is no cell with that number".into());
+            }
+            write(&improve::merge_cells(&mesh, &cells)?)
+        }
+        "move-point" | "merge-points" => {
+            let point = |i: usize| -> Result<u32> {
+                let t = args.plain(i, "A point number")?;
+                t.parse().ok().filter(|p| (*p as usize) < mesh.points.len()).ok_or(format!("There is no point {t}"))
+            };
+            if command == "move-point" {
+                let i = point(1)? as usize;
+                mesh.points[i] = args.point("--to")?.ok_or("--to is missing")?;
+                return write(&mesh);
+            }
+            let (a, b) = (point(1)?, point(2)?);
+            let inner = |p: u32| !(mesh.n_internal()..mesh.faces.len()).any(|f| mesh.faces[f].contains(&p));
+            let (pa, pb) = (mesh.points[a as usize], mesh.points[b as usize]);
+            // A point on the boundary stays there
+            let at = match (inner(a), inner(b)) {
+                (true, false) => pb,
+                (false, true) => pa,
+                _ => mul(add(pa, pb), 0.5),
+            };
+            write(&improve::merge_points(&mesh, a, b, at)?)
         }
         "convert" => {
             let all = vec![true; mesh.n_cells()];
@@ -351,6 +462,90 @@ fn run() -> Result<()> {
             Ok(())
         }
         _ => Err(format!("There is no command {command}. See stokesmesh --help")),
+    }
+}
+
+fn on_surface(command: &str, args: &Args) -> Result<()> {
+    let s = surface::Surface::read(Path::new(args.plain(0, "The STL file")?))?;
+    let write = |new: &surface::Surface| -> Result<()> {
+        let to = args.need("-o")?;
+        new.write(Path::new(to))?;
+        println!("{} triangles, {} points written to {to}", new.triangles.len(), new.points.len());
+        Ok(())
+    };
+    let size = |name: &str| number(name, args.need(name)?);
+    let list = |p: V3| format!("[{}, {}, {}]", p[0], p[1], p[2]);
+    let text = match command {
+        "surface-check" => {
+            let c = surface::check(&s);
+            let places: Vec<String> =
+                c.crossings.iter().take(20).map(|(t, _)| list(mean(s.corners(*t as usize)))).collect();
+            format!(
+                "{{\"triangles\": {}, \"points\": {}, \"pieces\": {}, \"closed\": {}, \"volume\": {}, \"open_edges\": {}, \
+                 \"crowded_edges\": {}, \"turned_edges\": {}, \"doubled\": {}, \"crossings\": {}, \"crossings_at\": [{}]}}\n",
+                s.triangles.len(),
+                s.points.len(),
+                c.pieces,
+                c.open_edges == 0 && c.crowded_edges == 0,
+                s.volume(),
+                c.open_edges,
+                c.crowded_edges,
+                c.turned_edges,
+                c.doubled,
+                c.crossings.len(),
+                places.join(", ")
+            )
+        }
+        "surface-leak" => {
+            let h = size("--size")?;
+            let inside = args.point("--inside")?.ok_or("--inside is missing")?;
+            let tree = surface::Tree::new(&s);
+            let grid = wrap::Grid::new(&s, &tree, h, args.number("--gap", 20.0 * h)?)?;
+            match wrap::leak(&grid, inside)? {
+                None => format!("{{\"open\": false, \"none_wider_than\": {h}}}\n"),
+                Some(l) => format!(
+                    "{{\"open\": true, \"width\": {}, \"narrowest\": {}, \"way\": [{}]}}\n",
+                    l.width,
+                    list(l.narrowest),
+                    l.way.iter().map(|p| list(*p)).collect::<Vec<_>>().join(", ")
+                ),
+            }
+        }
+        "surface-orient" => {
+            let mut new = s;
+            println!("{} triangles turned round", surface::orient(&mut new));
+            return write(&new);
+        }
+        "surface-wrap" => {
+            let only = match args.named.iter().find(|x| x.0 == "--box") {
+                Some((_, v)) => Some((vector("--box", &v[0])?, vector("--box", &v[1])?)),
+                None => None,
+            };
+            return write(&wrap::wrap(&s, size("--size")?, args.number("--gap", 0.0)?, args.point("--inside")?, only)?);
+        }
+        "surface-remesh" => {
+            let length = size("--length")?;
+            if length <= 0.0 {
+                return Err("--length has to be above zero".into());
+            }
+            let wish = remesh::Wish {
+                length,
+                angle: args.number("--angle", 30.0)?,
+                turn: args.number("--bend", 0.0)?,
+                shortest: args.number("--shortest", 0.1 * length)?,
+                passes: args.count("--passes", 6)?,
+            };
+            return write(&remesh::remesh(&s, &wish));
+        }
+        "surface-thicken" => return write(&surface::thicken(&s, size("--thickness")?)),
+        _ => return Err(format!("There is no command {command}. See stokesmesh --help")),
+    };
+    match args.get("--json") {
+        Some(path) => std::fs::write(path, text).map_err(|e| format!("Cannot write {path}: {e}")),
+        None => {
+            print!("{text}");
+            Ok(())
+        }
     }
 }
 

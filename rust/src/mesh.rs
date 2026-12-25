@@ -322,7 +322,8 @@ impl Text {
             head.find(key)
                 .and_then(|i| head[i + key.len()..].chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().ok())
         };
-        let binary = head.split(';').any(|e| e.split_whitespace().collect::<Vec<_>>() == ["format", "binary"]);
+        let binary =
+            head.trim_start_matches('{').split(';').any(|e| e.split_whitespace().collect::<Vec<_>>() == ["format", "binary"]);
         Ok(Text {
             name: name.into(),
             binary,

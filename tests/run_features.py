@@ -292,6 +292,54 @@ def mesh_with_a_thin_plate(b):
     close(volume, 1.05, 1e-6)
 
 
+def run_tool(*words):
+    done = subprocess.run(["stokesmesh", *map(str, words)], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+@feature
+def surface_wrapped_and_meshed(b):
+    """Two boxes that cross, one with a hole in its lid: a surface no mesher takes, made into one it does."""
+    from make_parts import box, write
+
+    b.work.mkdir(parents=True, exist_ok=True)
+    one, _ = box((0, 0, 0), (1, 1, 1))
+    two, _ = box((0.5, 0.25, 0.3), (1.6, 0.75, 0.8))
+    w = 0.04
+    lid = [((x0, y0, 1), (x1, y0, 1), (x1, y1, 1)) for x0, y0, x1, y1 in ((0, 0, 1, 0.5 - w), (0, 0.5 + w, 1, 1), (0, 0.5 - w, 0.5 - w, 0.5 + w), (0.5 + w, 0.5 - w, 1, 0.5 + w))]
+    lid += [((x0, y0, 1), (x1, y1, 1), (x0, y1, 1)) for (x0, y0, _), _, (x1, y1, _) in lid]
+    one["high_z"] = lid
+    write(b.work / "dirty.stl", {**{"a_" + k: v for k, v in one.items()}, **{"b_" + k: v for k, v in two.items()}})
+    found = json.loads(run_tool("surface-check", b.work / "dirty.stl"))
+    assert found["crossings"] > 0 and found["open_edges"] > 0
+    leak = json.loads(run_tool("surface-leak", b.work / "dirty.stl", "--size", 0.02, "--inside", "0.2,0.2,0.5"))
+    assert leak["open"] and abs(leak["width"] - 2 * w) < 0.03, leak["width"]
+    run_tool("surface-wrap", b.work / "dirty.stl", "--size", 0.03, "--gap", 0.12, "-o", b.parts / "wrapped.stl")
+    b.facts["wrapped"] = {"volume": 1 + 1.1 * 0.5 * 0.5 - 0.5 * 0.5 * 0.5, "corners": []}
+    clean = json.loads(run_tool("surface-check", b.parts / "wrapped.stl"))
+    assert clean["closed"] and clean["crossings"] == 0 and clean["pieces"] == 1
+    r = b.mesh("from_wrap", "cartesianMesh", "wrapped", "maxCellSize 0.06;")
+    assert abs(r["volume_error_pct"]) < 1.5, r["volume_error_pct"]
+
+
+@feature
+def surface_made_even(b):
+    run_tool("surface-remesh", b.parts / "ell.stl", "--length", 0.15, "-o", b.parts / "even.stl")
+    b.facts["even"] = b.facts["ell"]
+    found = json.loads(run_tool("surface-check", b.parts / "even.stl"))
+    assert found["closed"] and found["triangles"] > 500 and abs(found["volume"] - 3) < 1e-6
+    r = b.mesh("from_even", "cartesianMesh", "even", "maxCellSize 0.1;")
+    assert r["corners_missed"] == 0 and abs(r["volume_error_pct"]) < 0.01
+
+
+@feature
+def mesh_improved(b):
+    """Two faces of this lattice are too skewed; moving a few points settles them."""
+    r = b.mesh("rough", "cartesianMesh", "gyroid", "maxCellSize 0.03;", marked=True, ok=False)
+    tool(b, "smooth", r["case"], "improve")
+
+
 def main():
     bench = Bench(sys.argv[1], sys.argv[2])
     failed = 0

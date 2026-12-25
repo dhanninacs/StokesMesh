@@ -1,0 +1,91 @@
+# Settings StokesMesh adds to `meshDict`
+
+Everything cfMesh's own user guide describes still works. This page has what is new. Each setting has a test in
+[tests/run_features.py](../tests/run_features.py) that measures it in a finished mesh.
+
+## Layers
+
+In `boundaryLayers`, for all patches, or in `patchBoundaryLayers { "name" { ... } }` for some of them.
+
+| Setting | What it does |
+|---|---|
+| `firstLayerThickness 0.0001;` | Height of the cell at the wall |
+| `firstLayerAspectRatio 50;` | The same, as the wall cell's width over its height |
+| `totalThickness 0.004;` | Height of all layers together |
+| `thicknessRatio 1.2;` | Growth from one layer to the next. Worked out when the first height and the total are both given |
+| `nOuterLayers 3;` `outerThicknessRatio 1.6;` | Another growth for the outer layers; `automatic` fills the row of cells they are cut from |
+| `keepFirstLayerThickness yes;` | Where the layers do not fit, leave the outer ones out instead of squeezing them all |
+| `maxLayerStep 1;` | By how many layers neighbouring wall cells may differ |
+| `layerExitAngle 50;` | No layers where two walls meet at a narrower angle, in degrees |
+
+These need one process with threads; they are refused when meshing over MPI. They are read by the default layer method
+only, not by `legacyEnhanced` or `constraintPlanner`.
+
+## Cell sizes from the shape
+
+```
+automaticSizing
+{
+    minCellSize          0.001;   // required: no cell gets smaller
+    curvatureAngle       15;      // degrees the wall may turn per cell
+    cellsAcrossGaps      4;       // cells between facing walls
+    cellsBetweenParts    6;       // the same between separate closed parts
+    largestGap           0.05;    // wider gaps are left alone
+    stickyDistance       1e-5;    // narrower ones count as closed
+    cellsPerTriangleEdge 1;       // follow the size of the surface's triangles
+    cellsBetweenLevels   2;       // rows of each size before the next
+    sizesFrom            "file";  // a list of (x y z size), for instance from a solution
+
+    patches
+    {
+        "fin.*" { cellsAcrossGaps 8; }
+        inlet   { fixedSize yes; }    // only sizes set by hand count here
+    }
+}
+```
+
+Cell sizes halve from `maxCellSize`, so a cell can be up to twice as small as asked for.
+
+## Cell sizes in a place
+
+`objectRefinements` also takes a box whose ends differ in size, and `surfaceMeshRefinement` can fill a closed surface:
+
+```
+objectRefinements
+{
+    wake { type taperedBox; cellSize 0.01; p0 (0 0 0); p1 (1 0 0); side (0 1 0); size0 (0.1 0.1); size1 (0.4 0.3); }
+}
+surfaceMeshRefinement
+{
+    zone { surfaceFile "zone.stl"; cellSize 0.01; refineInside yes; }
+}
+```
+
+## Thinner cells next to a plane
+
+```
+anisotropicSources
+{
+    slab
+    {
+        type            gradedPlane;
+        origin          (0 0 0);
+        normal          (0 0 1);
+        scalingFactor   0.25;     // thickness next to the plane, over full size
+        scalingDistance 0.02;     // how far that thickness is kept
+        gradingDistance 0.1;      // over which it returns to full size
+        bothSides       yes;
+    }
+}
+```
+
+## Corners
+
+`cornerSnapping exact;` (the default) puts a mesh point on every corner. `damped` moves them part of the way, as
+cfMesh-OpenFOAM13 did.
+
+## Is it the whole part?
+
+The log ends with the part of the surface's volume that the mesh fills, and warns below 90 % or above 110 %. A passage
+narrower than a cell can cut a part in two, and only the larger piece is kept. `cellsAcrossGaps 2;` or
+`keepCellsIntersectingBoundary 1;` prevent that.

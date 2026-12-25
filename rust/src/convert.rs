@@ -38,7 +38,7 @@ pub fn count_shapes(mesh: &Mesh) -> Vec<(&'static str, usize)> {
 }
 
 /// A point that sees every triangle of the cell from the inside, as far from the nearest one as can be found.
-fn middle_of(points: &[V3], faces: &[Vec<u32>], start: V3) -> (V3, f64) {
+pub fn middle_of(points: &[V3], faces: &[Vec<u32>], start: V3) -> (V3, f64) {
     let planes: Vec<(V3, V3)> = faces
         .iter()
         .map(|f| {

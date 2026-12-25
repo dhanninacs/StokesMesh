@@ -3,7 +3,8 @@
 use crate::build::*;
 use crate::mesh::*;
 use crate::vec3::*;
-use crate::{convert, edit, export, quality};
+use crate::surface::{self, Surface, Tree};
+use crate::{convert, edit, export, improve, quality, remesh, wrap};
 
 /// A unit box of n x n x n cells with patches x0, x1 and sides.
 pub fn block(n: usize) -> Mesh {
@@ -198,4 +199,231 @@ fn cells_are_written_with_their_corners_in_order() {
     for i in 0..4 {
         assert_eq!(sub(at(i + 4), at(i)), up);
     }
+}
+
+const LIMITS: improve::Limits = improve::Limits { non_orthogonality: 40.0, skewness: 1.0, pyramid: 0.05 };
+
+#[test]
+fn a_displaced_point_is_put_right() {
+    let mut m = block(4);
+    let i = m.points.iter().position(|p| dist(*p, [0.5; 3]) < 1e-9).unwrap();
+    // Past its neighbour, so that cells are inside out
+    m.points[i] = [0.95, 0.65, 0.5];
+    assert!(quality::measure(&m).iter().any(|q| q.name == "smallest pyramid" && q.worst(1)[0].1 < 0.0));
+    let done = improve::improve(&m, LIMITS, 20, false);
+    assert!(done.bad_before > 0 && done.bad_after == 0, "{} left", done.bad_after);
+    sound(&done.mesh, 1.0);
+    assert!(done.moved < 40, "{} points moved for one that was wrong", done.moved);
+}
+
+#[test]
+fn boundary_points_stay_on_the_boundary() {
+    let mut m = block(4);
+    let i = m.points.iter().position(|p| dist(*p, [0.5, 0.5, 0.0]) < 1e-9).unwrap();
+    m.points[i] = [0.74, 0.7, 0.0];
+    let done = improve::improve(&m, LIMITS, 30, false);
+    assert_eq!(done.bad_after, 0);
+    sound(&done.mesh, 1.0);
+    assert_eq!(done.mesh.points[i][2], 0.0);
+    assert_eq!(improve::improve(&m, LIMITS, 5, true).mesh.points[i], [0.74, 0.7, 0.0]);
+}
+
+#[test]
+fn a_pocket_is_filled_again() {
+    let m = block(4);
+    let centres = m.geometry().cell_centre;
+    let group: Vec<u32> = (0..64).filter(|c| dist(centres[*c as usize], [0.5; 3]) < 0.3).collect();
+    assert_eq!(group.len(), 8);
+    let new = improve::refill(&m, &[group]).unwrap();
+    sound(&new, 1.0);
+    assert_eq!((new.n_cells(), convert::count_shapes(&new)[2].1), (56 + 24, 24));
+}
+
+#[test]
+fn cells_and_points_are_merged() {
+    let m = block(3);
+    let new = improve::merge_cells(&m, &[13]).unwrap();
+    sound(&new, 1.0);
+    assert_eq!((new.n_cells(), new.n_internal()), (26, 53));
+    let tets = convert::cut_cells(&m, &[true; 27], true).unwrap();
+    let inner = |p: V3| p.iter().all(|x| *x > 0.1 && *x < 0.9);
+    // The middle of a cell and one of its corners, both inside
+    let find = |q: V3| tets.points.iter().position(|p| dist(*p, q) < 1e-6).unwrap() as u32;
+    let (a, b) = (find([1.0 / 3.0; 3]), find([0.5; 3]));
+    assert!(inner(tets.points[a as usize]) && inner(tets.points[b as usize]));
+    let new = improve::merge_points(&tets, a, b, tets.points[a as usize]).unwrap();
+    assert!(new.n_cells() < tets.n_cells() && new.points.len() == tets.points.len() - 1);
+    let volume: f64 = new.geometry().cell_volume.iter().sum();
+    assert!((volume - 1.0).abs() < 1e-9);
+}
+
+#[test]
+fn the_inside_follows_a_moved_wall() {
+    let mut m = block(5);
+    let moves = m.points.iter().enumerate().filter(|(_, p)| p[0] > 0.999).map(|(i, _)| (i as u32, [0.2, 0.0, 0.0])).collect();
+    improve::morph(&mut m, &moves, &[0]);
+    let g = m.geometry();
+    assert!(g.cell_volume.iter().all(|v| *v > 0.0));
+    let mut inner: Vec<f64> = m.points.iter().filter(|p| (p[1] - 0.4).abs() < 0.05 && (p[2] - 0.4).abs() < 0.05).map(|p| p[0]).collect();
+    inner.sort_by(f64::total_cmp);
+    // Points move less the further they are from the wall
+    let moved: Vec<f64> = inner.iter().enumerate().map(|(i, x)| x - i as f64 * 0.2).collect();
+    assert!(moved.windows(2).all(|w| w[0] <= w[1] + 0.01) && moved[4] > 0.02, "{moved:?}");
+}
+
+/// The skin of a unit box cut into n x n squares a side, as a surface with three solids.
+fn skin(n: usize) -> Surface {
+    let m = block(n);
+    let mut s = Surface { points: m.points.clone(), names: m.patches.iter().map(|p| p.name.clone()).collect(), ..Default::default() };
+    for f in m.n_internal()..m.faces.len() {
+        let q = &m.faces[f];
+        s.triangles.extend([[q[0], q[1], q[2]], [q[0], q[2], q[3]]]);
+        s.solid.extend([m.patch_of(f) as u32; 2]);
+    }
+    s
+}
+
+fn shifted(s: &Surface, by: V3) -> Surface {
+    Surface { points: s.points.iter().map(|p| add(*p, by)).collect(), ..s.clone() }
+}
+
+fn together(a: &Surface, b: &Surface) -> Surface {
+    let mut out = a.clone();
+    let n = a.points.len() as u32;
+    out.points.extend(&b.points);
+    out.triangles.extend(b.triangles.iter().map(|t| t.map(|p| p + n)));
+    out.solid.extend(&b.solid);
+    out
+}
+
+fn closed(s: &Surface) {
+    let c = surface::check(s);
+    assert_eq!((c.open_edges, c.crowded_edges, c.turned_edges), (0, 0, 0));
+    assert!(c.crossings.is_empty(), "{} crossings", c.crossings.len());
+}
+
+#[test]
+fn a_surface_is_searched_and_checked() {
+    let s = skin(3);
+    closed(&s);
+    assert!((s.volume() - 1.0).abs() < 1e-12);
+    let tree = Tree::new(&s);
+    assert!((tree.winding([0.5; 3]) - 1.0).abs() < 0.01 && tree.winding([1.5, 0.5, 0.5]).abs() < 0.01);
+    let (_, p, d) = tree.nearest([0.4, 0.5, 1.3], 9.0).unwrap();
+    assert!((d - 0.3).abs() < 1e-12 && dist(p, [0.4, 0.5, 1.0]) < 1e-12);
+    let two = together(&s, &shifted(&s, [0.5, 0.3, 0.2]));
+    let c = surface::check(&two);
+    assert!(c.pieces == 2 && c.crossings.len() > 10);
+}
+
+#[test]
+fn a_wrap_of_a_box_is_the_box() {
+    let s = skin(2);
+    let w = wrap::wrap(&s, 0.08, 0.0, None, None).unwrap();
+    closed(&w);
+    assert!((w.volume() - 1.0).abs() < 1e-3, "volume {}", w.volume());
+    // The corners are there, and every solid kept its name and its area
+    let corner = w.points.iter().map(|p| dist(*p, [1.0; 3])).fold(f64::MAX, f64::min);
+    assert!(corner < 1e-6, "nearest point to a corner is {corner} away");
+    for (solid, want) in [(0, 1.0), (1, 1.0), (2, 4.0)] {
+        let area: f64 = (0..w.triangles.len()).filter(|t| w.solid[*t] == solid).map(|t| norm(w.area(t))).sum();
+        assert!((area - want).abs() < 0.12, "{} has area {area}", w.names[solid as usize]);
+    }
+    let inner = wrap::wrap(&s, 0.08, 0.0, Some([0.5; 3]), None).unwrap();
+    closed(&inner);
+    assert!((inner.volume() - 1.0).abs() < 1e-3);
+}
+
+#[test]
+fn a_wrap_joins_boxes_that_cross() {
+    let s = skin(2);
+    let w = wrap::wrap(&together(&s, &shifted(&s, [0.5, 0.0, 0.3])), 0.05, 0.0, None, None).unwrap();
+    closed(&w);
+    assert_eq!(surface::check(&w).pieces, 1);
+    let want = 2.0 - 0.5 * 0.7;
+    assert!((w.volume() / want - 1.0).abs() < 0.01, "volume {} instead of {want}", w.volume());
+}
+
+#[test]
+fn a_wrap_covers_small_holes_only() {
+    // Leave one of the 5 x 5 squares out of the top
+    let mut s = skin(5);
+    let hole: Vec<usize> = (0..s.triangles.len())
+        .filter(|t| {
+            let m = mean(s.corners(*t));
+            m[2] > 0.999 && (m[0] - 0.5).abs() < 0.1 && (m[1] - 0.5).abs() < 0.1
+        })
+        .collect();
+    assert_eq!(hole.len(), 2);
+    for t in hole.into_iter().rev() {
+        s.triangles.remove(t);
+        s.solid.remove(t);
+    }
+    let inside = [0.5; 3];
+    let tree = Tree::new(&s);
+    let grid = wrap::Grid::new(&s, &tree, 0.02, 0.5).unwrap();
+    let l = wrap::leak(&grid, inside).unwrap().unwrap();
+    assert!((l.width - 0.2).abs() < 0.05, "the hole is 0.2 wide, not {}", l.width);
+    assert!(dist(l.narrowest, [0.5, 0.5, 1.0]) < 0.12);
+    assert!(wrap::wrap(&s, 0.04, 0.1, Some(inside), None).is_err());
+    let w = wrap::wrap(&s, 0.04, 0.25, Some(inside), None).unwrap();
+    closed(&w);
+    assert!((w.volume() - 1.0).abs() < 0.01, "volume {}", w.volume());
+    assert!(w.solid.contains(&3), "the cover is not marked");
+    // Only gaps in the box given are covered
+    assert!(wrap::wrap(&s, 0.04, 0.25, Some(inside), Some(([0.0; 3], [1.0, 1.0, 0.5]))).is_err());
+    assert!(wrap::wrap(&s, 0.04, 0.25, Some(inside), Some(([0.2, 0.2, 0.7], [0.8, 0.8, 1.3]))).is_ok());
+}
+
+#[test]
+fn a_sheet_gets_a_thickness() {
+    let mut s = skin(4);
+    let keep: Vec<usize> = (0..s.triangles.len()).filter(|t| mean(s.corners(*t))[2] > 0.999).collect();
+    s.triangles = keep.iter().map(|t| s.triangles[*t]).collect();
+    s.solid = keep.iter().map(|t| s.solid[*t]).collect();
+    let t = surface::thicken(&s, 0.1);
+    closed(&t);
+    assert!((t.volume() - 0.1).abs() < 1e-12);
+}
+
+#[test]
+fn triangles_are_made_even() {
+    let s = skin(1);
+    let wish = remesh::Wish { length: 0.12, angle: 30.0, turn: 0.0, shortest: 0.01, passes: 6 };
+    let r = remesh::remesh(&s, &wish);
+    closed(&r);
+    assert!((r.volume() - 1.0).abs() < 1e-9, "volume {}", r.volume());
+    let mut worst = f64::MAX;
+    for t in 0..r.triangles.len() {
+        let c = r.corners(t);
+        for k in 0..3 {
+            let (a, b) = (sub(c[(k + 1) % 3], c[k]), sub(c[(k + 2) % 3], c[k]));
+            worst = worst.min(norm(cross(a, b)).atan2(dot(a, b)).to_degrees());
+        }
+    }
+    assert!(worst > 20.0, "sharpest triangle corner {worst}");
+    let edges = r.edges();
+    let average = edges.keys().map(|(a, b)| dist(r.points[*a as usize], r.points[*b as usize])).sum::<f64>() / edges.len() as f64;
+    assert!((0.09..0.15).contains(&average), "edges are {average} long");
+    for (solid, want) in [(0, 1.0), (1, 1.0), (2, 4.0)] {
+        let area: f64 = (0..r.triangles.len()).filter(|t| r.solid[*t] == solid).map(|t| norm(r.area(t))).sum();
+        assert!((area - want).abs() < 1e-9);
+    }
+}
+
+#[test]
+fn triangles_are_turned_the_right_way() {
+    let good = together(&skin(4), &{
+        let mut hole = skin(2);
+        hole.points.iter_mut().for_each(|p| *p = add(mul(*p, 0.4), [0.3; 3]));
+        hole.triangles.iter_mut().for_each(|t| t.swap(1, 2));
+        hole
+    });
+    let mut s = good.clone();
+    for t in (0..s.triangles.len()).filter(|t| t % 3 == 0 || *t < 50) {
+        s.triangles[t].swap(1, 2);
+    }
+    assert!(surface::orient(&mut s) > 0);
+    closed(&s);
+    assert!((s.volume() - (1.0 - 0.064)).abs() < 1e-9, "volume {}", s.volume());
 }
