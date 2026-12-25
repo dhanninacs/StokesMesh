@@ -1,11 +1,22 @@
 cff-version: 1.2.0
-title: "cfMesh-OpenFOAM13"
-message: "If you use this software, please cite it using the metadata from this file."
+title: "StokesMesh"
+message: "If you use this software, please cite it and the cfMesh projects it is built on."
 type: software
 authors:
-  - family-names: Stolk
-    given-names: Mitchell
-year: 2026
+  - name: "StokesMesh contributors"
 license: GPL-3.0-only
-repository-code: "https://github.com/Ultravis66/cfMesh-OpenFOAM13"
-abstract: "OpenFOAM 13 compatibility and robustness-focused fork of cfMesh, including build fixes and topology-aware boundary-layer meshing improvements."
+repository-code: "https://github.com/dhanninacs/StokesMesh"
+abstract: "Automatic volume meshing for OpenFOAM 14 on Windows and Linux, forked from cfMesh."
+references:
+  - type: software
+    title: "cfMesh"
+    authors:
+      - family-names: Juretić
+        given-names: Franjo
+    url: "https://sourceforge.net/projects/cfmesh/"
+  - type: software
+    title: "cfMesh-OpenFOAM13"
+    authors:
+      - family-names: Stolk
+        given-names: Mitchell
+    url: "https://github.com/Ultravis66/cfMesh-OpenFOAM13"
