@@ -23,6 +23,8 @@
 - **Swept meshes.** Hexahedra carried through ducts, pipes and plates.
 - **`stokesmesh`.** A tool for finished meshes and STL surfaces: improve, convert, repeat, mirror, extrude,
   cut along a plane, thin plates, periodic sides, wrap, remesh, export.
+- **Bodies that share their faces.** `stokesmesh share` meshes a flow and its solids as one and cuts them apart, so both
+  sides of a wall have the same faces. Each body is a region and a cell zone of its own name, and layers grow in the flow.
 - **Bodies meshed one at a time.** `stokesmesh couple` joins a flow and its solids, whether or not their faces match.
 - **Same names as cfMesh.** Programs and dictionaries are unchanged, so scripts keep working.
 

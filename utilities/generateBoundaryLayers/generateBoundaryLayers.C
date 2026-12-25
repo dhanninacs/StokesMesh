@@ -82,7 +82,16 @@ void meshOptimisation(polyMeshGen& mesh, const bool holdWalls)
     meshOptimizer mOpt(mesh);
 
     if( holdWalls )
+    {
+        //- The few faces that cannot be mended with the walls held would be
+        //- tried again and again, for minutes on a small mesh of polyhedra
         mOpt.lockPoints(plainLayers::wallPoints(mesh));
+        mOpt.optimizeMeshFV(2, 2, 10, 1);
+        mOpt.untangleMeshFV(1, 10, 1);
+        mOpt.optimizeBoundaryLayer();
+        mOpt.untangleMeshFV(1, 10, 1);
+        return;
+    }
 
     mOpt.optimizeMeshFV();
     mOpt.optimizeLowQualityFaces();
@@ -148,7 +157,10 @@ int main(int argc, char *argv[])
     //- optimisation of mesh quality
     //- The walls stay as they are: this mesh was finished, and another one may
     //- share them
+    const plainLayers::heldWalls walls(pmg);
     meshOptimisation(pmg, !is2DLayer);
+    if( !is2DLayer )
+        walls.restore();
 
     //- perform layer refinement
     if( is2DLayer )

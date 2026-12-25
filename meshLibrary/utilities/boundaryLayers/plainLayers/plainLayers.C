@@ -14,6 +14,7 @@ License
 #include "classicRefineBoundaryLayers.H"
 #include "meshOptimizer.H"
 #include "polyMeshGenChecks.H"
+#include "polyMeshGenModifier.H"
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
@@ -107,6 +108,26 @@ labelLongList plainLayers::wallPoints(const polyMeshGen& mesh)
     return found;
 }
 
+plainLayers::heldWalls::heldWalls(polyMeshGen& mesh)
+:
+    mesh_(mesh),
+    points_(wallPoints(mesh)),
+    where_(points_.size())
+{
+    forAll(points_, i)
+        where_[i] = mesh_.points()[points_[i]];
+}
+
+void plainLayers::heldWalls::restore() const
+{
+    pointFieldPMG& points = polyMeshGenModifier(mesh_).pointsAccess();
+
+    forAll(points_, i)
+        points[points_[i]] = where_[i];
+
+    mesh_.clearAddressingData();
+}
+
 void plainLayers::refine
 (
     polyMeshGen& mesh,
@@ -124,6 +145,8 @@ void plainLayers::refine
         layers.refineLayers();
         layers.pointsInBndLayer(pointsInLayer);
     }
+
+    const heldWalls walls(mesh);
 
     {
         meshOptimizer optimizer(mesh);
@@ -144,8 +167,11 @@ void plainLayers::refine
         meshOptimizer optimizer(mesh);
         if( holdWalls )
             optimizer.lockPoints(wallPoints(mesh));
-        optimizer.untangleMeshFV(2, 50, 1, true);
+        optimizer.untangleMeshFV(holdWalls ? 1 : 2, holdWalls ? 10 : 50, 1, true);
     }
+
+    if( holdWalls )
+        walls.restore();
 }
 
 } // End namespace Foam

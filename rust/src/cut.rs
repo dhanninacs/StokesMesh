@@ -431,9 +431,17 @@ fn attempt(mesh: &Mesh, level: &dyn Level, heights: &[f64], within: &impl Fn(V3)
             return attempt(&whole, level, &unmoved, within, &fixed);
         }
     }
-    let sum = |cell: &[(u32, bool)], side: &[i8], mesh: &Mesh| -> i32 { cell.iter().flat_map(|(f, _)| mesh.faces[*f as usize].iter()).map(|p| side[*p as usize] as i32).sum() };
+    // A cell in a corner can have all its points on the surface: its middle says where it is
+    let lower = |cell: &[(u32, bool)], side: &[i8], mesh: &Mesh| -> bool {
+        let points = || cell.iter().flat_map(|(f, _)| mesh.faces[*f as usize].iter().copied());
+        if points().all(|p| side[p as usize] == 0) {
+            let middle = mean(points().map(|p| mesh.points[p as usize]));
+            return level.height(middle, middle) < 0.0;
+        }
+        points().map(|p| side[p as usize] as i32).sum::<i32>() < 0
+    };
     if crossed.is_empty() {
-        let below = cells.iter().map(|c| sum(c, &side, &mesh) < 0).collect();
+        let below = cells.iter().map(|c| lower(c, &side, &mesh)).collect();
         return Ok((Cut { mesh, cells: 0, left: 0, below }, vec![], vec![]));
     }
     let normals = boundary_normals(&mesh, |_| true);
@@ -487,46 +495,60 @@ fn attempt(mesh: &Mesh, level: &dyn Level, heights: &[f64], within: &impl Fn(V3)
         if !split {
             return vec![whole];
         }
-        // Once round the face: one stretch above, one below, and corners on the surface between them
+        // Once round the face, in stretches of one side. The stretch that is the only one of its side is cut off, along
+        // the line between the corners on the surface at its ends. The rest may touch the surface in between, as long as
+        // that line lies on the surface: where it does not, the face goes round an edge of it (see `Fold`)
         let n = whole.len();
         let sign = |i: usize| side[whole[i % n] as usize];
-        let Some(start) = (0..n).find(|i| sign(*i) == 1 && sign(i + n - 1) != 1) else { return vec![whole] };
-        let mut runs: Vec<(i8, usize, usize)> = vec![];
+        let Some(start) = (0..n).find(|i| sign(*i) != sign(i + n - 1)) else { return vec![whole] };
+        let mut runs: Vec<(i8, Vec<usize>)> = vec![];
         for i in start..start + n {
             match runs.last_mut() {
-                Some(r) if r.0 == sign(i) => r.2 = i,
-                _ => runs.push((sign(i), i, i)),
+                Some(r) if r.0 == sign(i) => r.1.push(i % n),
+                _ => runs.push((sign(i), vec![i % n])),
             }
         }
-        if runs.iter().map(|r| r.0).ne([1, 0, -1, 0]) {
-            return vec![whole];
-        }
-        // Several corners there, where the surface has an edge along the face's own: the cut is the line that stays on
-        // the surface. Both cells of the face have to choose the same one, so equals go by number
-        let mut best = (f64::MAX, (u32::MAX, u32::MAX), (0, 0));
-        for a in runs[1].1..=runs[1].2 {
-            for b in runs[3].1..=runs[3].2 {
-                let (p, q) = (whole[a % n], whole[b % n]);
-                let off = if runs[1].1 == runs[1].2 && runs[3].1 == runs[3].2 {
-                    0.0
-                } else {
-                    let middle = mul(add(b_points[p as usize], b_points[q as usize]), 0.5);
-                    let size = dist(b_points[p as usize], b_points[q as usize]).max(1e-300);
-                    (dist(middle, level.onto(middle)) / size * 1e6).round()
-                };
-                let key = (off, (p.min(q), p.max(q)), (a, b));
-                if key < best {
-                    best = key;
+        for s in [1, -1] {
+            let others = runs.iter().filter(|r| r.0 == -s).count();
+            let mine: Vec<usize> = (0..runs.len()).filter(|k| runs[*k].0 == s).collect();
+            if mine.len() != 1 || others == 0 {
+                continue;
+            }
+            let (before, after) = (&runs[(mine[0] + runs.len() - 1) % runs.len()], &runs[(mine[0] + 1) % runs.len()]);
+            if before.0 != 0 || after.0 != 0 {
+                return vec![whole];
+            }
+            // Several corners there, where the surface has an edge along the face's own: the cut is the line that stays
+            // on the surface. Both cells of the face have to choose the same one, so equals go by number
+            let mut best = (f64::MAX, (u32::MAX, u32::MAX), (0, 0));
+            for a in &before.1 {
+                for b in &after.1 {
+                    let (p, q) = (whole[*a], whole[*b]);
+                    let off = if before.1.len() == 1 && after.1.len() == 1 && others == 1 {
+                        0.0
+                    } else {
+                        let middle = mul(add(b_points[p as usize], b_points[q as usize]), 0.5);
+                        let size = dist(b_points[p as usize], b_points[q as usize]).max(1e-300);
+                        (dist(middle, level.onto(middle)) / size * 1e6).round()
+                    };
+                    let key = (off, (p.min(q), p.max(q)), (*a, *b));
+                    if key < best {
+                        best = key;
+                    }
                 }
             }
+            if others > 1 && best.0 > 2e4 {
+                continue;
+            }
+            let (a, b) = best.2;
+            let walk = |from: usize, to: usize| (0..=(to + n - from) % n).map(|i| whole[(from + i) % n]).collect::<Vec<u32>>();
+            let (one, two) = (walk(a, b), walk(b, a));
+            if one.len() < 3 || two.len() < 3 {
+                return vec![whole];
+            }
+            return vec![one, two];
         }
-        let (a, b) = best.2;
-        let walk = |from: usize, to: usize| (from..=to).map(|i| whole[i % n]).collect::<Vec<u32>>();
-        let (one, two) = (walk(a, b), walk(b, a + n));
-        if one.len() < 3 || two.len() < 3 {
-            return vec![whole];
-        }
-        vec![one, two]
+        vec![whole]
     };
     for f in mesh.n_internal()..mesh.faces.len() {
         let patch = mesh.patch_of(f);
@@ -599,7 +621,7 @@ fn attempt(mesh: &Mesh, level: &dyn Level, heights: &[f64], within: &impl Fn(V3)
             }
         }
         new_cells.push(faces);
-        below_.push(sum(cell, &side, &mesh) < 0);
+        below_.push(lower(cell, &side, &mesh));
     }
     let cut = added.len();
     for (from, faces) in added {

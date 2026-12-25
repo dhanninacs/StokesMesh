@@ -21,6 +21,7 @@ SourceFiles
 #define plainLayers_H
 
 #include "polyMeshGen.H"
+#include "pointField.H"
 #include "wordList.H"
 
 namespace Foam
@@ -38,6 +39,21 @@ void add(polyMeshGen& mesh, const dictionary& meshDict);
 
 //- The points on patches of type wall
 labelLongList wallPoints(const polyMeshGen& mesh);
+
+//- Where those points are, to put them back: not every step of the optimisers
+//- leaves a locked point alone
+class heldWalls
+{
+    polyMeshGen& mesh_;
+    const labelLongList points_;
+    pointField where_;
+
+public:
+
+    explicit heldWalls(polyMeshGen& mesh);
+
+    void restore() const;
+};
 
 //- Split it into the layers asked for, report what each patch got, and
 //- repair the cells that came out badly. With holdWalls no point of a wall
