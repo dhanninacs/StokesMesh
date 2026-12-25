@@ -169,6 +169,10 @@ fn tolerance(args: &Args, mesh: &Mesh) -> Result<f64> {
 
 fn run() -> Result<()> {
     let mut words: Vec<String> = std::env::args().skip(1).collect();
+    if words == ["--version"] {
+        println!("stokesmesh {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     if words.is_empty() || words.iter().any(|w| w == "--help" || w == "-h" || w == "help") {
         print!("{HELP}");
         return Ok(());

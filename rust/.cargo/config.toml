@@ -1,0 +1,5 @@
+# Windows without MinGW or Visual Studio: use the gnullvm toolchain and the linker it brings.
+# The program then needs the toolchain's libunwind.dll beside it.
+[target.x86_64-pc-windows-gnullvm]
+linker = "rust-lld"
+rustflags = ["-Clinker-flavor=ld.lld", "-Clink-self-contained=yes"]
