@@ -111,6 +111,13 @@ private:
         //- this list contains ref level for each surface triangle
         List<DynList<std::pair<direction, scalar> > > surfRefLevel_;
 
+        //- keep the planes between boxes away from flat walls
+        bool avoidWalls_;
+
+        //- how far to move the root box, so that no large flat wall lies
+        //- on a plane between boxes of the given size, or of its halves
+        vector shiftFromWalls(const point& c, const scalar size) const;
+
         //- set the boundBox such that maxCellSize is achieved
         void setRootCubeSizeAndRefParameters();
 
@@ -144,6 +151,12 @@ public:
         //- for refinement in case a single son is marked for refinement
         //- this type of refinement is necessary for creating hex meshes
         void activateHexRefinement();
+
+        //- keep the planes between boxes away from flat walls. A mesher that
+        //- keeps the boxes a wall crosses needs this: a wall on such a plane
+        //- leaves it a row of boxes outside the part, whose cells would have
+        //- to be pressed flat
+        void avoidWalls();
 
         //- create octree boxes
         void createOctreeBoxes();

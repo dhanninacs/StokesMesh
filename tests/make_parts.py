@@ -138,6 +138,24 @@ def box(low, high):
     return {names[k]: [tuple(tuple(up + q) for q in t) for t in f] for k, f in faces.items()}, np.array(corners) + up
 
 
+def drilled():
+    """A 3 x 3 x 4 block with a 1 x 1 hole through it, square to the axes, and the core that fills the hole.
+    The walls of the hole are patch hole_to_core on the block and core_to_hole on the core."""
+    outer, _ = box((-1.5, -1.5, 0), (1.5, 1.5, 4))
+    core, corners = box((-0.5, -0.5, 0), (0.5, 0.5, 4))
+    sides = [t for k in ("low_x", "high_x", "low_y", "high_y") for t in core[k]]
+    block = {"walls": [t for k in ("low_x", "high_x", "low_y", "high_y") for t in outer[k]]}
+    big, small = [(-1.5, -1.5), (1.5, -1.5), (1.5, 1.5), (-1.5, 1.5)], [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)]
+    ring = []
+    for i in range(4):
+        j = (i + 1) % 4
+        ring += [(big[i], big[j], small[j]), (big[i], small[j], small[i])]
+    block["high_z"] = [tuple((x, y, 4.0) for x, y in t) for t in ring]
+    block["low_z"] = inside_out([tuple((x, y, 0.0) for x, y in t) for t in ring])
+    block["hole_to_core"] = inside_out(sides)
+    return block, {"low_z": core["low_z"], "high_z": core["high_z"], "core_to_hole": sides}, corners
+
+
 def write(path, faces):
     with open(path, "w") as out:
         for name, triangles in faces.items():
@@ -184,6 +202,9 @@ def main(folder):
     add("wedge", *turned(*prism(wedge, [(0, 1, 2)], 1.0)))
     add("pipe", {k: [rotate(t) for t in v] for k, v in pipe(0.5, 3.0).items()})
     add("gyroid", {"walls": list(gyroid())})
+    block, core, corners = drilled()
+    add("drilled", block, corners)
+    add("core", core, corners)
     (folder / "parts.json").write_text(json.dumps(facts, indent=1))
     for name, f in facts.items():
         print(name, "volume %.6f" % f["volume"], len(f["corners"]), "corners")
