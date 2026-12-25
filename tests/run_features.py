@@ -281,6 +281,48 @@ def narrow_places_are_kept(b):
         assert ("The mesh is not the whole part" in (r["case"] / "log.mesh").read_text()) == warned
 
 
+def swept(b, name, part, size, more, *finish):
+    """Prepare, mesh in the plane, and carry through: the three steps of a swept mesh."""
+    case = b.work / name
+    shutil.rmtree(case, ignore_errors=True)
+    plain = b.mesh(f"{name}_plain", "cartesianMesh", part, f"maxCellSize {size};")["case"]
+    shutil.copytree(plain / "system", case / "system")
+    (case / "constant").mkdir()
+    shutil.copy(b.parts / f"{part}.stl", case / "constant/part.stl")
+    run_tool("sweep-prepare", case / "constant/part.stl", "-o", case / "constant/ribbon.stl", "--size", size)
+    head = run_parts.HEAD % "meshDict"
+    (case / "system/meshDict").write_text(f'{head}surfaceFile "constant/ribbon.stl";\nmaxCellSize {size};\n{more}\n')
+    done = subprocess.run(["cartesian2DMesh"], cwd=case, capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout[-600:]
+    run_tool("sweep-finish", case, "--surface", case / "constant/part.stl", *finish)
+    log = subprocess.run(["checkMesh"], cwd=case, capture_output=True, text=True).stdout
+    (case / "log.check").write_text(log)
+    assert "Mesh OK" in log, " ".join(re.findall(r"\*\*\*(.*)", log))[:300]
+    return case
+
+
+@feature
+def cells_swept_through_a_body(b):
+    case = swept(b, "sweep", "slot", 0.05, "", "--layers", 12, "--ratio", 1.2, "--both-ends")
+    centres, volumes = cells(case)
+    close(volumes.sum(), 1.05, 1e-3)
+    levels = np.unique(np.round(centres[:, 2], 6))
+    assert len(levels) == 12, f"{len(levels)} layers"
+    steps = np.diff(levels)
+    close(steps[1] / steps[0], 1.2, 0.02)
+    assert {"bottom", "top", "side3", "side8"} <= set(read(case)[4])
+
+
+@feature
+def cells_swept_with_layers(b):
+    walls = 'boundaryLayers { patchBoundaryLayers { "wall" { nLayers 5; thicknessRatio 1.2; firstLayerThickness 0.004; } } }'
+    case = swept(b, "sweep_pipe", "pipe", 0.08, walls, "--layers", 30)
+    close(cells(case)[1].sum(), b.facts["pipe"]["volume"], 5e-3)
+    found = stacks(case, "wall")
+    close(np.median([h[0] for h in found]), 0.004)
+    assert np.median([len(h) for h in found]) >= 5
+
+
 @feature
 def mesh_with_a_thin_plate(b):
     source = b.mesh("open", "cartesianMesh", "slot", SIZES % "cellsAcrossGaps 4; largestGap 0.2;")["case"]

@@ -10,6 +10,7 @@ mod mesh;
 mod quality;
 mod remesh;
 mod surface;
+mod sweep;
 #[cfg(test)]
 mod tests;
 mod vec3;
@@ -43,6 +44,10 @@ Cells
               --hex-core --walls a,b [--rows 3] [--layers 0]   tetrahedra near walls, hexahedra inside
               --tetrahedra | --all-hex
   keep        --cell-zone name | --box low high   [--patch name]
+
+Swept meshes (cartesian2DMesh runs between the two)
+  sweep-prepare   a.stl -o ribbon.stl --size h [--direction x,y,z | --thin]
+  sweep-finish    <case> --surface a.stl (--layers n | --size h) [--ratio r [--both-ends]] [--walls a,b]
 
 The whole mesh
   move        [--scale s|x,y,z] [--turn axis degrees [--about point]] [--by x,y,z]
@@ -82,12 +87,12 @@ struct Args {
 fn words_after(option: &str) -> Option<usize> {
     Some(match option {
         "--box" | "--turn" => 2,
-        "--hold-boundary" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" => 0,
+        "--hold-boundary" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" => 0,
         "-o" | "--worst" | "--json" | "--walls" | "--rows" | "--layers" | "--cell-zone" | "--patch" | "--scale"
         | "--about" | "--by" | "--mirror" | "--count" | "--tolerance" | "--thickness" | "--ratio" | "--along"
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
         | "--fluent" | "--cgns" | "--non-orthogonality" | "--skewness" | "--pyramid" | "--passes" | "--around"
-        | "--hold" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--radius" | "--to" => 1,
+        | "--hold" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--radius" | "--to" => 1,
         _ => return None,
     })
 }
@@ -179,7 +184,7 @@ fn run() -> Result<()> {
     }
     let command = words.remove(0);
     let args = Args::parse(words)?;
-    if command.starts_with("surface-") {
+    if command.starts_with("surface-") || command == "sweep-prepare" {
         return on_surface(&command, &args);
     }
     let case = PathBuf::from(args.plain(0, "The case folder")?);
@@ -326,6 +331,26 @@ fn run() -> Result<()> {
                 mesh.geometry().cell_centre.iter().map(|c| inside(*c)).collect()
             };
             write(&edit::keep_cells(&mesh, &keep, args.get("--patch").unwrap_or("cut"))?)
+        }
+        "sweep-finish" => {
+            let from = Path::new(args.need("--surface")?);
+            let surface = surface::Surface::read(from)?;
+            let ribbon = from.with_file_name("ribbon.sweep");
+            let w = sweep::load(&ribbon)?;
+            let n = match args.get("--size") {
+                Some(h) => ((w.to - w.from) / number("--size", h)?).ceil().clamp(1.0, 1e5) as usize,
+                None => args.count("--layers", 0)?,
+            };
+            if n == 0 {
+                return Err("--layers has to be one or more".into());
+            }
+            let at = sweep::heights(n, args.number("--ratio", 1.0)?, args.has("--both-ends"));
+            let mut new = sweep::finish(&mesh, &surface, &w, &at)?;
+            let walls: Vec<&str> = args.get("--walls").map_or(vec![], |w| w.split(',').collect());
+            for p in new.patches.iter_mut().filter(|p| walls.contains(&p.name.as_str())) {
+                p.kind = "wall".into();
+            }
+            write(&new)
         }
         "move" => {
             if let Some(s) = args.get("--scale") {
@@ -514,6 +539,13 @@ fn on_surface(command: &str, args: &Args) -> Result<()> {
                     l.way.iter().map(|p| list(*p)).collect::<Vec<_>>().join(", ")
                 ),
             }
+        }
+        "sweep-prepare" => {
+            let w = sweep::find(&s, args.point("--direction")?, args.has("--thin"))?;
+            let out = sweep::ribbon(&s, &w, size("--size")?)?;
+            sweep::save(&Path::new(args.need("-o")?).with_extension("sweep"), &w)?;
+            println!("Swept along {} over a length of {}", list(w.direction), w.to - w.from);
+            return write(&out);
         }
         "surface-orient" => {
             let mut new = s;

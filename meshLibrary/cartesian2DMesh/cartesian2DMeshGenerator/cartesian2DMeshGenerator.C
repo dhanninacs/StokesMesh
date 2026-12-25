@@ -39,8 +39,9 @@ Description
 #include "meshSurfaceEdgeExtractor2D.H"
 #include "meshSurfaceOptimizer.H"
 #include "topologicalCleaner.H"
-#include "boundaryLayers.H"
-#include "refineBoundaryLayers.H"
+#include "classicBoundaryLayers.H"
+#include "classicRefineBoundaryLayers.H"
+#include "polyMeshGenModifier.H"
 #include "renameBoundaryPatches.H"
 #include "checkMeshDict.H"
 #include "checkCellConnectionsOverFaces.H"
@@ -137,11 +138,15 @@ void cartesian2DMeshGenerator::optimiseMeshSurface()
 
 void cartesian2DMeshGenerator::generateBoundaryLayers()
 {
-    boundaryLayers bl(mesh_, meshDict_);
+    // cfMesh's own layer code, as the other meshers use by default
+    {
+        classicBoundaryLayers bl(mesh_);
+        bl.activate2DMode();
+        bl.addLayerForAllPatches();
+    }
 
-    bl.activate2DMode();
-
-    bl.addLayerForAllPatches();
+    // What follows counts points, and must not find any that no cell uses
+    polyMeshGenModifier(mesh_).removeUnusedVertices();
 
     if( modSurfacePtr_ )
     {
@@ -170,9 +175,9 @@ void cartesian2DMeshGenerator::refBoundaryLayers()
 {
     if( meshDict_.isDict("boundaryLayers") )
     {
-        refineBoundaryLayers refLayers(mesh_);
+        classicRefineBoundaryLayers refLayers(mesh_);
 
-        refineBoundaryLayers::readSettings(meshDict_, refLayers);
+        classicRefineBoundaryLayers::readSettings(meshDict_, refLayers);
 
         refLayers.activate2DMode();
 

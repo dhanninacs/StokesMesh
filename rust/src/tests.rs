@@ -4,7 +4,7 @@ use crate::build::*;
 use crate::mesh::*;
 use crate::vec3::*;
 use crate::surface::{self, Surface, Tree};
-use crate::{convert, edit, export, improve, quality, remesh, wrap};
+use crate::{convert, edit, export, improve, quality, remesh, sweep, wrap};
 
 /// A unit box of n x n x n cells with patches x0, x1 and sides.
 pub fn block(n: usize) -> Mesh {
@@ -426,4 +426,36 @@ fn triangles_are_turned_the_right_way() {
     assert!(surface::orient(&mut s) > 0);
     closed(&s);
     assert!((s.volume() - (1.0 - 0.064)).abs() < 1e-9, "volume {}", s.volume());
+}
+
+#[test]
+fn a_box_is_swept_the_way_asked() {
+    let mut s = skin(2);
+    let tilt = |p: V3| turn([p[0], p[1], 3.0 * p[2]], [1.0, 2.0, 0.5], 0.7);
+    s.points.iter_mut().for_each(|p| *p = tilt(*p));
+    let long = sweep::find(&s, None, false).unwrap();
+    assert!((long.to - long.from - 3.0).abs() < 1e-9 && dot(long.direction, tilt([0.0, 0.0, 1.0 / 3.0])).abs() > 0.999);
+    assert!((sweep::find(&s, None, true).map(|w| w.to - w.from).unwrap() - 1.0).abs() < 1e-9);
+    assert!(sweep::find(&s, Some([1.0, 0.0, 0.0]), false).is_err());
+    let r = sweep::ribbon(&s, &long, 0.1).unwrap();
+    assert_eq!((r.triangles.len(), r.edges().values().filter(|e| e.len() == 1).count()), (16, 16));
+}
+
+#[test]
+fn one_layer_becomes_a_body() {
+    // A stand-in for cartesian2DMesh: one layer of cells standing on the plane
+    let s = skin(3);
+    let w = sweep::find(&s, Some([0.0, 0.0, 1.0]), false).unwrap();
+    let mut layer = block(3);
+    let keep: Vec<bool> = layer.geometry().cell_centre.iter().map(|c| c[2] < 0.3).collect();
+    layer = edit::keep_cells(&layer, &keep, "topEmptyFaces").unwrap();
+    let at = sweep::heights(5, 1.3, true);
+    assert!((at[1] - (1.0 - at[4])).abs() < 1e-12 && (at[2] - at[1]) / at[1] > 1.29);
+    let m = sweep::finish(&layer, &s, &w, &at).unwrap();
+    sound(&m, 1.0);
+    assert_eq!(m.n_cells(), 45);
+    let sizes: std::collections::BTreeMap<_, _> = m.patches.iter().map(|p| (p.name.as_str(), p.size)).collect();
+    // The two ends are part of the solid called sides, as they are in the surface
+    assert_eq!(sizes["x0"] + sizes["x1"] + sizes["sides"], 60 + 18);
+    assert_eq!(sizes["x0"], 15);
 }

@@ -79,6 +79,18 @@ anisotropicSources
 }
 ```
 
+## Swept meshes
+
+A body whose outline is the same all the way through, straight or tilted, can be meshed in the plane and carried along:
+
+```bash
+stokesmesh sweep-prepare constant/part.stl -o constant/ribbon.stl --size 0.05     # finds the direction
+cartesian2DMesh                                                                   # surfaceFile "constant/ribbon.stl";
+stokesmesh sweep-finish . --surface constant/part.stl --layers 40 --ratio 1.1 --both-ends
+```
+
+`--thin` sweeps the short way, for a few layers through a plate. Layers on the sides go into `meshDict` as usual.
+
 ## Corners
 
 `cornerSnapping exact;` (the default) puts a mesh point on every corner. `damped` moves them part of the way, as
