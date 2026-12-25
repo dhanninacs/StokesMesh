@@ -153,14 +153,18 @@ impl Mesh {
     }
 
     pub fn read(case: &Path) -> Result<Mesh> {
-        let dir = find_mesh(case)?;
-        let points = Text::open(&dir, "points")?.vectors()?;
-        let faces = Text::open(&dir, "faces")?.faces()?;
-        let owner = Text::open(&dir, "owner")?.labels()?;
-        let mut neighbour = Text::open(&dir, "neighbour")?.labels()?;
+        Mesh::read_from(&find_mesh(case)?)
+    }
+
+    /// Read the folder that holds points, faces, owner, neighbour and boundary.
+    pub fn read_from(dir: &Path) -> Result<Mesh> {
+        let points = Text::open(dir, "points")?.vectors()?;
+        let faces = Text::open(dir, "faces")?.faces()?;
+        let owner = Text::open(dir, "owner")?.labels()?;
+        let mut neighbour = Text::open(dir, "neighbour")?.labels()?;
         // Some programs, cfMesh among them, list boundary faces too, with -1
         neighbour.truncate(neighbour.iter().position(|n| *n == u32::MAX).unwrap_or(neighbour.len()));
-        let patches = read_patches(&Text::open(&dir, "boundary")?)?;
+        let patches = read_patches(&Text::open(dir, "boundary")?)?;
         let mut mesh = Mesh { points, faces, owner, neighbour, patches, ..Default::default() };
         if mesh.owner.len() != mesh.faces.len() || mesh.neighbour.len() > mesh.owner.len() {
             return Err("The mesh files do not belong together: faces, owner and neighbour differ in length".into());
@@ -173,12 +177,12 @@ impl Mesh {
             return Err("The patches in boundary do not cover the faces".into());
         }
         if dir.join("cellZones").exists() {
-            for (name, _, body) in dictionaries(&Text::open(&dir, "cellZones")?)? {
+            for (name, _, body) in dictionaries(&Text::open(dir, "cellZones")?)? {
                 mesh.cell_zones.insert(name, body.labels_of(&["indices", "cellLabels"])?);
             }
         }
         if dir.join("faceZones").exists() {
-            for (name, _, body) in dictionaries(&Text::open(&dir, "faceZones")?)? {
+            for (name, _, body) in dictionaries(&Text::open(dir, "faceZones")?)? {
                 let labels = body.labels_of(&["indices", "faceLabels"])?;
                 let mut flips = body.flags_of("flipMap")?;
                 flips.resize(labels.len(), false);
@@ -190,8 +194,11 @@ impl Mesh {
 
     /// Write as ASCII. Files left in the folder that no longer fit the mesh are removed.
     pub fn write(&self, case: &Path) -> Result<()> {
-        let dir = case.join("constant/polyMesh");
-        fs::create_dir_all(&dir).map_err(|e| format!("Cannot make {}: {e}", dir.display()))?;
+        self.write_to(&case.join("constant/polyMesh"))
+    }
+
+    pub fn write_to(&self, dir: &Path) -> Result<()> {
+        fs::create_dir_all(dir).map_err(|e| format!("Cannot make {}: {e}", dir.display()))?;
         for old in ["cellZones", "faceZones", "pointZones", "cellLevel", "pointLevel", "level0Edge", "surfaceIndex"] {
             let _ = fs::remove_file(dir.join(old));
         }
@@ -202,7 +209,7 @@ impl Mesh {
         for p in &self.points {
             let _ = writeln!(s, "({} {} {})", p[0], p[1], p[2]);
         }
-        save(&dir, "points", "vectorField", "", &(s + ")\n"))?;
+        save(dir, "points", "vectorField", "", &(s + ")\n"))?;
 
         let mut s = String::with_capacity(self.faces.points.len() * 9);
         let _ = writeln!(s, "{}\n(", self.faces.len());
@@ -213,7 +220,7 @@ impl Mesh {
             }
             s.push_str(")\n");
         }
-        save(&dir, "faces", "faceList", "", &(s + ")\n"))?;
+        save(dir, "faces", "faceList", "", &(s + ")\n"))?;
 
         let note = format!(
             "    note        \"nPoints: {} nCells: {} nFaces: {} nInternalFaces: {}\";\n",
@@ -222,8 +229,8 @@ impl Mesh {
             self.faces.len(),
             self.n_internal()
         );
-        save(&dir, "owner", "labelList", &note, &label_list(&self.owner))?;
-        save(&dir, "neighbour", "labelList", &note, &label_list(&self.neighbour))?;
+        save(dir, "owner", "labelList", &note, &label_list(&self.owner))?;
+        save(dir, "neighbour", "labelList", &note, &label_list(&self.neighbour))?;
 
         let mut s = format!("{}\n(\n", self.patches.len());
         for p in &self.patches {
@@ -233,7 +240,7 @@ impl Mesh {
             }
             let _ = writeln!(s, "        nFaces          {};\n        startFace       {};\n    }}", p.size, p.start);
         }
-        save(&dir, "boundary", "polyBoundaryMesh", "", &(s + ")\n"))?;
+        save(dir, "boundary", "polyBoundaryMesh", "", &(s + ")\n"))?;
 
         if !self.cell_zones.is_empty() {
             let mut s = format!("{}\n(\n", self.cell_zones.len());
@@ -241,7 +248,7 @@ impl Mesh {
                 let list = label_list(cells);
                 let _ = writeln!(s, "{name}\n{{\n    type cellZone;\n    cellLabels List<label>\n{list};\n}}");
             }
-            save(&dir, "cellZones", "cellZoneList", "", &(s + ")\n"))?;
+            save(dir, "cellZones", "cellZoneList", "", &(s + ")\n"))?;
         }
         if !self.face_zones.is_empty() {
             let mut s = format!("{}\n(\n", self.face_zones.len());
@@ -254,7 +261,7 @@ impl Mesh {
                 }
                 s.push_str(")\n;\n}\n");
             }
-            save(&dir, "faceZones", "faceZoneList", "", &(s + ")\n"))?;
+            save(dir, "faceZones", "faceZoneList", "", &(s + ")\n"))?;
         }
         Ok(())
     }

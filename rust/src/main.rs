@@ -2,6 +2,7 @@
 
 mod build;
 mod convert;
+mod couple;
 mod edit;
 mod export;
 mod hdf5;
@@ -56,6 +57,11 @@ The whole mesh
   join        <other case> ... [--tolerance t]
   extrude     --patch name --thickness t [--layers n] [--ratio r] [--along x,y,z]
 
+Bodies meshed one at a time
+  region-start <case> --name a            its system/a/meshDict becomes system/meshDict
+  region-store <case> --name a            constant/polyMesh becomes constant/a/polyMesh
+  couple       <case> --regions a,b,c     join them across patches a_to_b and b_to_a, whose faces need not match
+
 Boundary
   split-patch --patch name (--angle degrees | --box low high --name new)
   merge-patches a,b,c --into name
@@ -92,7 +98,7 @@ fn words_after(option: &str) -> Option<usize> {
         | "--about" | "--by" | "--mirror" | "--count" | "--tolerance" | "--thickness" | "--ratio" | "--along"
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
         | "--fluent" | "--cgns" | "--non-orthogonality" | "--skewness" | "--pyramid" | "--passes" | "--around"
-        | "--hold" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--radius" | "--to" => 1,
+        | "--hold" | "--regions" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--radius" | "--to" => 1,
         _ => return None,
     })
 }
@@ -188,6 +194,16 @@ fn run() -> Result<()> {
         return on_surface(&command, &args);
     }
     let case = PathBuf::from(args.plain(0, "The case folder")?);
+    match command.as_str() {
+        "region-start" => return couple::start(&case, args.need("--name")?),
+        "region-store" => return couple::store(&case, args.need("--name")?),
+        "couple" => {
+            let names: Vec<&str> = args.need("--regions")?.split(',').collect();
+            print!("{}", couple::couple(&case, &names)?);
+            return Ok(());
+        }
+        _ => {}
+    }
     let mut mesh = Mesh::read(&case)?;
     let to = args.get("-o").map_or(case, PathBuf::from);
     let write = |mesh: &Mesh| -> Result<()> {

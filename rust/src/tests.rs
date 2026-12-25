@@ -4,7 +4,7 @@ use crate::build::*;
 use crate::mesh::*;
 use crate::vec3::*;
 use crate::surface::{self, Surface, Tree};
-use crate::{convert, edit, export, improve, quality, remesh, sweep, wrap};
+use crate::{convert, couple, edit, export, improve, quality, remesh, sweep, wrap};
 
 /// A unit box of n x n x n cells with patches x0, x1 and sides.
 pub fn block(n: usize) -> Mesh {
@@ -458,4 +458,43 @@ fn one_layer_becomes_a_body() {
     // The two ends are part of the solid called sides, as they are in the surface
     assert_eq!(sizes["x0"] + sizes["x1"] + sizes["sides"], 60 + 18);
     assert_eq!(sizes["x0"], 15);
+}
+
+/// Two unit boxes side by side, four cells across one and three across the other.
+#[test]
+fn bodies_are_coupled_where_their_faces_do_not_match() {
+    let case = std::env::temp_dir().join(format!("stokesmesh-couple-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&case);
+    for (n, matching) in [(3, false), (4, true)] {
+        let mut left = block(4);
+        let mut right = block(n);
+        edit::map_points(&mut right, |p| add(p, [1.0, 0.0, 0.0]));
+        left.patches[1].name = "left_to_right".into();
+        right.patches[0].name = "right_to_left".into();
+        for (mesh, name) in [(&left, "left"), (&right, "right")] {
+            mesh.write(&case).unwrap();
+            couple::store(&case, name).unwrap();
+        }
+        let said = couple::couple(&case, &["left", "right"]).unwrap();
+        assert!(said.contains("left_to_right  left  right  16"), "{said}");
+        assert_eq!(said.contains("do not match"), !matching);
+        let one = Mesh::read_from(&case.join("constant/left/polyMesh")).unwrap();
+        let p = &one.patches[one.patch("left_to_right").unwrap()];
+        assert_eq!((p.kind.as_str(), p.size), ("mappedWall", 16));
+        assert!(p.extra.contains(&("neighbourPatch".into(), "right_to_left".into())), "{:?}", p.extra);
+        assert_eq!(p.extra.iter().any(|(k, _)| k == "method"), !matching);
+        let whole = Mesh::read(&case).unwrap();
+        assert_eq!(whole.n_cells(), 64 + n * n * n);
+        sound(&whole, 2.0);
+        assert_eq!(whole.patches.iter().any(|p| p.name == "left_to_right" && p.size > 0), !matching);
+    }
+    // One side twice as large as the other is a wall the mesh lost, not one to couple
+    let mut half = block(4);
+    edit::map_points(&mut half, |p| [p[0] + 1.0, 0.5 * p[1], p[2]]);
+    half.patches[0].name = "right_to_left".into();
+    half.write(&case).unwrap();
+    couple::store(&case, "right").unwrap();
+    assert!(couple::couple(&case, &["left", "right"]).unwrap_err().contains("smaller cells"));
+    assert!(couple::store(&case, "../away").is_err());
+    let _ = std::fs::remove_dir_all(&case);
 }
