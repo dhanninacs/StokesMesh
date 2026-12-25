@@ -520,10 +520,7 @@ static word selectedBoundaryLayerArchitecture
     // cfMesh's own layers unless the case asks for something only the other
     // methods read. On plain walls they keep the shape better, leave better
     // cells and are several times faster (tests/README.md).
-    word architecture
-    (
-        meshDict.isDict("boundaryLayers") ? "classicCfMesh" : "legacyEnhanced"
-    );
+    word architecture("classicCfMesh");
 
     if( meshDict.isDict("boundaryLayers") )
     {

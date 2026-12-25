@@ -117,7 +117,8 @@ void tetMeshGenerator::optimiseMeshSurface()
 
 void tetMeshGenerator::generateBoundaryLayers()
 {
-    plainLayers::add(mesh_, meshDict_);
+    if( meshDict_.isDict("boundaryLayers") )
+        plainLayers::add(mesh_, meshDict_);
 }
 
 void tetMeshGenerator::optimiseFinalMesh()

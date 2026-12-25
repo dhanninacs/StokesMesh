@@ -59,6 +59,14 @@ wordList plainLayers::patches
 
 void plainLayers::add(polyMeshGen& mesh, const dictionary& meshDict)
 {
+    // Without any settings every wall still gets one row of cells of its own,
+    // which is what makes the cells there follow the surface
+    if( !meshDict.isDict("boundaryLayers") )
+    {
+        classicBoundaryLayers(mesh).addLayerForAllPatches();
+        return;
+    }
+
     const wordList names = patches(mesh, meshDict);
     if( names.empty() )
         return;

@@ -147,7 +147,8 @@ void voronoiMeshGenerator::optimiseMeshSurface()
 
 void voronoiMeshGenerator::generateBoudaryLayers()
 {
-    plainLayers::add(mesh_, meshDict_);
+    if( meshDict_.isDict("boundaryLayers") )
+        plainLayers::add(mesh_, meshDict_);
 }
 
 void voronoiMeshGenerator::refBoundaryLayers()
