@@ -254,6 +254,7 @@ $(decomposeCells)/decomposeCells.C
 $(decomposeCells)/decomposeCellsPyramids.C
 $(decomposeCells)/decomposeCellsDecomposition.C
 
+$(topology)/flatCellRemover/flatCellRemover.C
 $(topologicalCleaner)/topologicalCleaner.C
 $(topologicalCleaner)/topologyCleanerNonConsecutiveBoundaryVertices.C
 $(topologicalCleaner)/topologicalCleanerInvalidVertices.C

@@ -25,6 +25,7 @@ Description
 
 \*---------------------------------------------------------------------------*/
 
+#include "flatCellRemover.H"
 #include "tetMeshGenerator.H"
 #include "triSurf.H"
 #include "demandDrivenData.H"
@@ -264,6 +265,9 @@ void tetMeshGenerator::generateMesh()
             mapEdgesAndCorners();
 
             optimiseMeshSurface();
+
+            if( flatCellRemover(mesh_).remove() )
+                optimiseMeshSurface();
         }
 
         if( controller_.runCurrentStep("boundaryLayerGeneration") )

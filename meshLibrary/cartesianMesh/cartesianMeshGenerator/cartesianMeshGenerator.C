@@ -25,6 +25,7 @@ Description
 
 \*---------------------------------------------------------------------------*/
 
+#include "flatCellRemover.H"
 #include "diagnosticFile.H"
 #include "cartesianMeshGenerator.H"
 #include "pyramidPointFaceRef.H"
@@ -21610,6 +21611,20 @@ void cartesianMeshGenerator::generateMesh()
             earlyLineageCSV("postMapEdgesAndCorners");
 
             optimiseMeshSurface();
+
+            if( flatCellRemover(mesh_).remove() )
+            {
+                // The sets below hold boundary-point labels, which have
+                // changed with the surface
+                boundaryLayers blDetect(mesh_, meshDict_);
+                blDetect.detectBLNoBlTransitionEdges();
+                blNoBlEdgePoints_ = blDetect.blNoBlEdgePoints();
+                blNoBlPointPatch_ = blDetect.blNoBlPointPatch();
+                blNeutralEdgePoints_ = blDetect.blNeutralEdgePoints();
+                blNeutralPointPatch_ = blDetect.blNeutralPointPatch();
+
+                optimiseMeshSurface();
+            }
 
             cfmitchV10DStageSkewAudit
             (

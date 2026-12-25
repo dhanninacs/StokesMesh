@@ -25,6 +25,7 @@ Description
 
 \*---------------------------------------------------------------------------*/
 
+#include "flatCellRemover.H"
 #include "voronoiMeshGenerator.H"
 #include "triSurf.H"
 #include "demandDrivenData.H"
@@ -326,6 +327,9 @@ void voronoiMeshGenerator::generateMesh()
             mapEdgesAndCorners();
 
             optimiseMeshSurface();
+
+            if( flatCellRemover(mesh_).remove() )
+                optimiseMeshSurface();
         }
 
         if( controller_.runCurrentStep("boundaryLayerGeneration") )
