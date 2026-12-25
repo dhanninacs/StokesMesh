@@ -359,6 +359,42 @@ def bodies_meshed_apart_and_coupled(b):
     close(json.loads((case / "quality.json").read_text())["volume"], 36.0, 1e-4)
 
 
+@feature
+def plate_where_it_is_drawn(b):
+    """A plate on no plane of the mesh: the cells it crosses are cut in two."""
+    source = b.mesh("plain", "cartesianMesh", "core", "maxCellSize 0.1;", marked=True)["case"]
+    where = ("--point", "0.03,0,2", "--normal", "1,0,0", "--box", "-1,-1,0.96", "1,1,3.04", "--wall", "core_to_hole")
+    case, _, volume = tool(b, "cut", source, "cut-plane", *where)
+    close(volume, 4.0, 1e-6)
+    close(patch_area(case, "core_to_hole") - patch_area(source, "core_to_hole"), 2 * 2.1, 0.06)
+
+
+@feature
+def sides_become_periodic(b):
+    """checkMesh reads the pair and would stop at faces that do not answer each other."""
+    source = b.mesh("ends", "cartesianMesh", "core", "maxCellSize 0.1;", marked=True)["case"]
+    case, _, volume = tool(b, "pair", source, "pair-sides", "--patches", "low_z,high_z")
+    close(volume, 4.0, 1e-4)
+    assert (case / "constant/polyMesh/boundary").read_text().count("cyclic;") == 2
+
+
+@feature
+def mesh_and_its_mirror_image(b):
+    source = b.mesh("half", "cartesianMesh", "core", "maxCellSize 0.1;", marked=True)["case"]
+    case, _, volume = tool(b, "whole", source, "reflect", "--normal", "0,0,1")
+    close(volume, 8.0, 1e-6)
+    close(patch_area(case, "core_to_hole"), 32.0, 1e-4)
+
+
+def patch_area(case, patch):
+    points, faces, _, _, patches = read(case)
+    total = 0.0
+    for f in patches[patch]:
+        p = points[faces[f]]
+        total += 0.5 * np.linalg.norm(np.cross(p - p[0], np.roll(p, -1, 0) - p[0]).sum(0))
+    return total
+
+
 def run_tool(*words):
     done = subprocess.run(["stokesmesh", *map(str, words)], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
