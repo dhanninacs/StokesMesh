@@ -26,6 +26,7 @@ Description
 \*---------------------------------------------------------------------------*/
 
 #include "flatCellRemover.H"
+#include "plainLayers.H"
 #include "diagnosticFile.H"
 #include "cartesianMeshGenerator.H"
 #include "pyramidPointFaceRef.H"
@@ -516,12 +517,44 @@ static word selectedBoundaryLayerArchitecture
     const dictionary& meshDict
 )
 {
-    word architecture("legacyEnhanced");
+    // cfMesh's own layers unless the case asks for something only the other
+    // methods read. On plain walls they keep the shape better, leave better
+    // cells and are several times faster (tests/README.md).
+    word architecture
+    (
+        meshDict.isDict("boundaryLayers") ? "classicCfMesh" : "legacyEnhanced"
+    );
 
     if( meshDict.isDict("boundaryLayers") )
     {
         const dictionary& bndLayers =
             meshDict.subDict("boundaryLayers");
+
+        const wordList classicKeys
+        {
+            "nLayers",
+            "thicknessRatio",
+            "maxFirstLayerThickness",
+            "allowDiscontinuity",
+            "patchBoundaryLayers",
+            "optimiseLayer",
+            "optimiseLayerBuffer",
+            "untangleLayers",
+            "optimisationParameters",
+            "cornerSnapRelaxation",
+            "boundaryLayerArchitecture"
+        };
+
+        forAllConstIter(dictionary, bndLayers, iter)
+        {
+            bool known(false);
+            forAll(classicKeys, i)
+                if( iter().keyword() == classicKeys[i] )
+                    known = true;
+
+            if( !known )
+                architecture = "legacyEnhanced";
+        }
 
         if( bndLayers.found("boundaryLayerArchitecture") )
         {
@@ -3598,101 +3631,7 @@ void cartesianMeshGenerator::generateBoundaryLayers()
 
     if( architecture == "classicCfMesh" )
     {
-        Info
-            << "CFMITCH ARCHITECTURE: classicCfMesh"
-            << " boundary-layer generation"
-            << " baseline=9d60e8b"
-            << endl;
-
-        classicBoundaryLayers bl(mesh_);
-
-        // Modern patch selection adapter for the frozen 9d60e8b
-        // classic BL engine.
-        //
-        // Effective nLayers > 0  -> create BL topology.
-        // Effective nLayers <= 0 -> no BL topology at all.
-        //
-        // This fixes the historical behaviour where addLayerForAllPatches()
-        // created one initial layer even on patches later configured with
-        // nLayers=0.
-        const dictionary& bndLayers =
-            meshDict_.subDict("boundaryLayers");
-
-        label globalNLayers = 1;
-
-        if( bndLayers.found("nLayers") )
-            globalNLayers =
-                readLabel(bndLayers.lookup("nLayers"));
-
-        const dictionary* patchLayersPtr = NULL;
-
-        if( bndLayers.isDict("patchBoundaryLayers") )
-        {
-            patchLayersPtr =
-                &bndLayers.subDict("patchBoundaryLayers");
-        }
-
-        const PtrList<boundaryPatch>& boundaries =
-            mesh_.boundaries();
-
-        wordList activePatchNames(boundaries.size());
-        label nActive = 0;
-
-        forAll(boundaries, patchI)
-        {
-            const word& patchName =
-                boundaries[patchI].patchName();
-
-            label nLayers = globalNLayers;
-
-            if
-            (
-                patchLayersPtr
-             && patchLayersPtr->isDict(patchName)
-            )
-            {
-                const dictionary& patchDict =
-                    patchLayersPtr->subDict(patchName);
-
-                if( patchDict.found("nLayers") )
-                {
-                    nLayers =
-                        readLabel
-                        (
-                            patchDict.lookup("nLayers")
-                        );
-                }
-            }
-
-            if( nLayers > 0 )
-            {
-                activePatchNames[nActive++] =
-                    patchName;
-            }
-
-            Info
-                << "CLASSIC_PATCH_SELECTION patch="
-                << patchName
-                << " nLayers=" << nLayers
-                << " createInitialLayer="
-                << (nLayers > 0 ? "yes" : "no")
-                << endl;
-        }
-
-        activePatchNames.setSize(nActive);
-
-        Info
-            << "CLASSIC_PATCH_SELECTION activePatches="
-            << activePatchNames
-            << endl;
-
-        bl.addLayerForPatches(activePatchNames);
-
-        Info
-            << "CFMITCH ARCHITECTURE: classicCfMesh"
-            << " boundary-layer generation complete"
-            << endl;
-
+        plainLayers::add(mesh_, meshDict_);
         return;
     }
 
@@ -4154,34 +4093,7 @@ void cartesianMeshGenerator::refBoundaryLayers()
      && selectedBoundaryLayerArchitecture(meshDict_) == "classicCfMesh"
     )
     {
-        Info
-            << "CFMITCH ARCHITECTURE: classicCfMesh"
-            << " boundary-layer refinement"
-            << " baseline=9d60e8b"
-            << endl;
-
-        classicRefineBoundaryLayers refLayers(mesh_);
-
-        classicRefineBoundaryLayers::readSettings
-        (
-            meshDict_,
-            refLayers
-        );
-
-        refLayers.refineLayers();
-
-        labelLongList pointsInLayer;
-        refLayers.pointsInBndLayer(pointsInLayer);
-
-        meshOptimizer mOpt(mesh_);
-        mOpt.lockPoints(pointsInLayer);
-
-        Info
-            << "CFMITCH ARCHITECTURE: classicCfMesh"
-            << " boundary-layer refinement complete"
-            << " lockedPoints=" << pointsInLayer.size()
-            << endl;
-
+        plainLayers::refine(mesh_, meshDict_);
         return;
     }
 

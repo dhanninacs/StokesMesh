@@ -1,0 +1,104 @@
+/*---------------------------------------------------------------------------*\
+License
+    This file is part of StokesMesh, a fork of cfMesh.
+
+    StokesMesh is free software; you can redistribute it and/or modify it
+    under the terms of the GNU General Public License as published by the
+    Free Software Foundation; either version 3 of the License, or (at your
+    option) any later version. See the file COPYING.
+
+\*---------------------------------------------------------------------------*/
+
+#include "plainLayers.H"
+#include "classicBoundaryLayers.H"
+#include "classicRefineBoundaryLayers.H"
+#include "meshOptimizer.H"
+#include "polyMeshGenChecks.H"
+
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+namespace Foam
+{
+
+wordList plainLayers::patches
+(
+    const polyMeshGen& mesh,
+    const dictionary& meshDict
+)
+{
+    const PtrList<boundaryPatch>& boundaries = mesh.boundaries();
+    wordList names(boundaries.size());
+    label n(0);
+
+    if( meshDict.isDict("boundaryLayers") )
+    {
+        const dictionary& layers = meshDict.subDict("boundaryLayers");
+        const label everywhere =
+            layers.found("nLayers") ? readLabel(layers.lookup("nLayers")) : 0;
+
+        forAll(boundaries, patchI)
+        {
+            const word& name = boundaries[patchI].patchName();
+            label wanted(everywhere);
+
+            if( layers.isDict("patchBoundaryLayers") )
+            {
+                const dictionary& own = layers.subDict("patchBoundaryLayers");
+                if( own.isDict(name) && own.subDict(name).found("nLayers") )
+                    wanted = readLabel(own.subDict(name).lookup("nLayers"));
+            }
+
+            if( wanted > 0 )
+                names[n++] = name;
+        }
+    }
+
+    names.setSize(n);
+    return names;
+}
+
+void plainLayers::add(polyMeshGen& mesh, const dictionary& meshDict)
+{
+    const wordList names = patches(mesh, meshDict);
+    if( names.empty() )
+        return;
+
+    Info << "Putting layers on " << names << endl;
+
+    classicBoundaryLayers(mesh).addLayerForPatches(names);
+}
+
+void plainLayers::refine(polyMeshGen& mesh, const dictionary& meshDict)
+{
+    if( patches(mesh, meshDict).empty() )
+        return;
+
+    labelLongList pointsInLayer;
+    {
+        classicRefineBoundaryLayers layers(mesh);
+        classicRefineBoundaryLayers::readSettings(meshDict, layers);
+        layers.refineLayers();
+        layers.pointsInBndLayer(pointsInLayer);
+    }
+
+    {
+        meshOptimizer optimizer(mesh);
+        optimizer.lockPoints(pointsInLayer);
+        optimizer.untangleBoundaryLayer();
+    }
+
+    // With the layers held still a few cells between them can stay inside
+    // out. Those are worth more than exact layer heights just there.
+    labelHashSet wrong;
+    polyMeshGenChecks::checkFacePyramids(mesh, false, VSMALL, &wrong);
+    if( returnReduce(wrong.size(), sumOp<label>()) )
+    {
+        Info << "Letting the layers move at " << wrong.size()
+             << " faces that are still wrong" << endl;
+        meshOptimizer(mesh).untangleMeshFV(2, 50, 1, true);
+    }
+}
+
+} // End namespace Foam
+
+// ************************************************************************* //

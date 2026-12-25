@@ -25,6 +25,7 @@ Description
 
 \*---------------------------------------------------------------------------*/
 
+#include "layerCoverage.H"
 #include "refineBoundaryLayers.H"
 #include "meshSurfaceEngine.H"
 #include "demandDrivenData.H"
@@ -340,75 +341,6 @@ void refineBoundaryLayers::activateSpecialMode()
     specialMode_ = true;
 }
 
-void refineBoundaryLayers::reportCoverage
-(
-    const labelList& facePatch,
-    const label nCellsAdded
-) const
-{
-    const PtrList<boundaryPatch>& patches = mesh_.boundaries();
-
-    labelList nFaces(patches.size(), 0);
-    labelList nFull(patches.size(), 0);
-    labelList nLayered(patches.size(), 0);
-    labelList nLayers(patches.size(), 0);
-    label nExpected(0);
-
-    labelList wanted(patches.size(), globalNumLayers_);
-    forAll(patches, patchI)
-    {
-        const std::map<word, label>::const_iterator it =
-            numLayersForPatch_.find(patches[patchI].patchName());
-        if( it != numLayersForPatch_.end() )
-            wanted[patchI] = it->second;
-    }
-
-    forAll(facePatch, bfI)
-    {
-        const label patchI = facePatch[bfI];
-        const label n =
-            bfI < nLayersAtBndFace_.size() ? nLayersAtBndFace_[bfI] : 0;
-
-        nExpected += Foam::max(n - 1, 0);
-
-        if( patchI < 0 || patchI >= patches.size() )
-            continue;
-
-        ++nFaces[patchI];
-        nLayers[patchI] += Foam::max(n, 0);
-        if( n >= 2 )
-            ++nLayered[patchI];
-        if( n >= wanted[patchI] )
-            ++nFull[patchI];
-    }
-
-    reduce(nExpected, sumOp<label>());
-
-    Info << "Boundary layer coverage, by faces:" << endl;
-    forAll(patches, patchI)
-    {
-        const label total = returnReduce(nFaces[patchI], sumOp<label>());
-        if( wanted[patchI] < 2 || total == 0 )
-            continue;
-
-        const label full = returnReduce(nFull[patchI], sumOp<label>());
-        const label some = returnReduce(nLayered[patchI], sumOp<label>());
-        const label layers = returnReduce(nLayers[patchI], sumOp<label>());
-
-        Info << "    " << patches[patchI].patchName()
-             << ": asked " << wanted[patchI]
-             << ", mean " << scalar(layers) / total
-             << ", all layers on " << 100.0 * full / total << " %"
-             << ", at least two on " << 100.0 * some / total << " %"
-             << " of " << total << " faces" << endl;
-    }
-
-    const label nAdded = returnReduce(nCellsAdded, sumOp<label>());
-    if( nAdded != nExpected )
-        Info << "    (" << nAdded << " cells were added where these figures"
-             << " give " << nExpected << ")" << endl;
-}
-
 void refineBoundaryLayers::refineLayers()
 {
     bool refinePatch(false);
@@ -486,7 +418,15 @@ void refineBoundaryLayers::refineLayers()
 
     done_ = true;
 
-    reportCoverage(facePatch, mesh_.cells().size() - nCellsBefore);
+    reportLayerCoverage
+    (
+        mesh_,
+        facePatch,
+        nLayersAtBndFace_,
+        numLayersForPatch_,
+        globalNumLayers_,
+        mesh_.cells().size() - nCellsBefore
+    );
 
     Info << "Finished refining boundary layers" << endl;
 }

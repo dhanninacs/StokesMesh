@@ -26,6 +26,7 @@ Description
 \*---------------------------------------------------------------------------*/
 
 #include "flatCellRemover.H"
+#include "plainLayers.H"
 #include "voronoiMeshGenerator.H"
 #include "triSurf.H"
 #include "demandDrivenData.H"
@@ -146,55 +147,12 @@ void voronoiMeshGenerator::optimiseMeshSurface()
 
 void voronoiMeshGenerator::generateBoudaryLayers()
 {
-    boundaryLayers bl(mesh_, meshDict_);
-
-    if( meshDict_.found("boundaryLayers") )
-    {
-        boundaryLayers bl(mesh_, meshDict_);
-
-        const dictionary& bndLayers = meshDict_.subDict("boundaryLayers");
-
-        if( bndLayers.found("nLayers") )
-        {
-            const label nLayers = readLabel(bndLayers.lookup("nLayers"));
-
-            if( nLayers > 0 )
-                bl.addLayerForAllPatches();
-        }
-        else if( bndLayers.found("patchBoundaryLayers") )
-        {
-            const dictionary& patchLayers =
-                bndLayers.subDict("patchBoundaryLayers");
-            const wordList createLayers = patchLayers.toc();
-
-            forAll(createLayers, patchI)
-                bl.addLayerForPatch(createLayers[patchI]);
-        }
-    }
-
-    # ifdef DEBUG
-    mesh_.write();
-    //::exit(EXIT_FAILURE);
-    # endif
+    plainLayers::add(mesh_, meshDict_);
 }
 
 void voronoiMeshGenerator::refBoundaryLayers()
 {
-    if( meshDict_.isDict("boundaryLayers") )
-    {
-        refineBoundaryLayers refLayers(mesh_);
-
-        refineBoundaryLayers::readSettings(meshDict_, refLayers);
-
-        refLayers.refineLayers();
-
-        labelLongList pointsInLayer;
-        refLayers.pointsInBndLayer(pointsInLayer);
-
-        meshOptimizer mOpt(mesh_);
-        mOpt.lockPoints(pointsInLayer);
-        mOpt.untangleBoundaryLayer();
-    }
+    plainLayers::refine(mesh_, meshDict_);
 }
 
 void voronoiMeshGenerator::optimiseFinalMesh()

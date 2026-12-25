@@ -54,8 +54,7 @@ void polyMeshGenAddressing::updateGeometry
         vectorField& fAreas = *faceAreasPtr_;
 
         # ifdef USE_OMP
-        # pragma omp parallel for if( false ) \
-        schedule(dynamic, 10)
+        # pragma omp parallel for schedule(static)
         # endif
         forAll(faces, faceI)
         {
@@ -136,8 +135,7 @@ void polyMeshGenAddressing::updateGeometry
         const cellListPMG& cells = mesh_.cells();
 
         # ifdef USE_OMP
-        # pragma omp parallel for if( false ) \
-        schedule(dynamic, 10)
+        # pragma omp parallel for schedule(static)
         # endif
         forAll(cells, cellI)
         {

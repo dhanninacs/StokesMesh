@@ -305,14 +305,6 @@ class refineBoundaryLayers
         //- generate new cells and add them to the mesh
         void generateNewCells();
 
-        //- write how many of the layers asked for each patch received,
-        //- counted on the faces the layers were made on
-        void reportCoverage
-        (
-            const labelList& facePatch,
-            const label nCellsAdded
-        ) const;
-
     // Nested classes
         class refineEdgeHexCell
         {
