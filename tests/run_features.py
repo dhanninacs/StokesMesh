@@ -5,6 +5,9 @@
 """
 
 import json
+import re
+import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -218,6 +221,75 @@ def stretching_from_a_plane(b):
     middle = np.argmin(np.abs(levels - 0.25))
     assert steps[middle] < 0.03 and steps[0] > 0.04 and steps[-1] > 0.04, f"steps {np.round(steps, 3)}"
     assert max(np.max(steps[1:] / steps[:-1]), np.max(steps[:-1] / steps[1:])) < 2.6, f"steps {np.round(steps, 3)}"
+
+
+def tool(b, name, source, *words):
+    """Run the stokesmesh program on a finished case, into a new one, and have checkMesh look at it."""
+    case = b.work / name
+    shutil.rmtree(case, ignore_errors=True)
+    shutil.copytree(source / "system", case / "system")
+    done = subprocess.run(["stokesmesh", words[0], source, *words[1:], "-o", case], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    log = subprocess.run(["checkMesh"], cwd=case, capture_output=True, text=True).stdout
+    assert "Mesh OK" in log, f"{name}: " + " ".join(re.findall(r"\*\*\*(.*)", log))[:300]
+    find = lambda what: float(re.search(what + r"[:=]?\s*=?\s*([\d.eE+-]+\d|\d)", log).group(1))  # noqa: E731
+    kinds = ("hexahedra", "prisms", "pyramids", "tetrahedra", "polyhedra")
+    return case, {k: int(find(rf"\n\s+{k}")) for k in kinds}, find("Total volume")
+
+
+@feature
+def cells_of_standard_shapes(b):
+    source = b.mesh("mixed", "cartesianMesh", "slot", SIZES % "cellsAcrossGaps 4; largestGap 0.2;")["case"]
+    _, kinds, volume = tool(b, "standard", source, "convert", "--standard-shapes")
+    assert kinds["polyhedra"] == 0 and kinds["hexahedra"] > 5000
+    close(volume, 1.05, 1e-6)
+
+
+@feature
+def cells_hex_core(b):
+    source = b.mesh("round", "cartesianMesh", "pipe", "maxCellSize 0.08;")["case"]
+    walls = ("--walls", "wall,inlet,outlet", "--rows", "2")
+    _, kinds, _ = tool(b, "hexcore", source, "convert", "--hex-core", *walls)
+    assert kinds["polyhedra"] == kinds["prisms"] == 0 and kinds["hexahedra"] > 2000 and kinds["tetrahedra"] > 20000
+
+
+@feature
+def cells_only_hexahedra(b):
+    for mesher in ("tetMesh", "pMesh"):
+        source = b.mesh(f"to_hex_{mesher}", mesher, "pipe", "maxCellSize 0.15;")["case"]
+        _, kinds, _ = tool(b, f"allhex_{mesher}", source, "convert", "--all-hex")
+        assert kinds.pop("hexahedra") > 10000 and not any(kinds.values()), kinds
+
+
+@feature
+def mesh_extruded_and_repeated(b):
+    source = b.mesh("one", "cartesianMesh", "slot", SIZES % "cellsAcrossGaps 2; largestGap 0.2;")["case"]
+    _, _, longer = tool(b, "longer", source, "extrude", "--patch", "side5", "--thickness", "0.5", "--layers", "5")
+    close(longer, 1.05 + 0.5 * 0.5, 1e-6)
+    _, _, three = tool(b, "three", source, "repeat", "--count", "3", "--by", "0,0,0.5")
+    close(three, 3 * 1.05, 1e-6)
+
+
+@feature
+def narrow_places_are_kept(b):
+    """One cell across a channel is lost by default, and half of the part with it."""
+    lost = b.mesh("lost", "cartesianMesh", "slot", "maxCellSize 0.1;")
+    kept = b.mesh("kept", "cartesianMesh", "slot", "maxCellSize 0.1; keepCellsIntersectingBoundary 1;", ok=False)
+    assert lost["volume_error_pct"] < -50
+    assert abs(kept["volume_error_pct"]) < 8, f"{kept['volume_error_pct']} % off with the setting"
+    for r, warned in ((lost, True), (kept, False)):
+        assert ("The mesh is not the whole part" in (r["case"] / "log.mesh").read_text()) == warned
+
+
+@feature
+def mesh_with_a_thin_plate(b):
+    source = b.mesh("open", "cartesianMesh", "slot", SIZES % "cellsAcrossGaps 4; largestGap 0.2;")["case"]
+    where = ("--name", "plate", "--point", "1.5,0.5,0.25", "--normal", "0,0,1", "--box", "1.2,0,0", "1.8,1,1")
+    marked, _, _ = tool(b, "marked", source, "zone-from-plane", *where)
+    case, _, volume = tool(b, "plate", marked, "open-faces", "--zone", "plate", "--apart")
+    sides = read(case)[4]["plate"]
+    assert len(sides) % 2 == 0 and len(sides) >= 12, len(sides)
+    close(volume, 1.05, 1e-6)
 
 
 def main():

@@ -19,6 +19,7 @@ def read(case):
     faces = [np.array(f.split(), int) for f in re.findall(r"\d+\s*\(([\d\s]+)\)", _body(mesh / "faces"))]
     owner = np.array(_body(mesh / "owner").split(), int)
     neighbour = np.array(_body(mesh / "neighbour").split(), int)
+    neighbour = neighbour[neighbour >= 0]
     patches = {}
     for name, inside in re.findall(r"(\S+)\s*\{([^}]*)\}", _body(mesh / "boundary")):
         n, start = (int(re.search(rf"{k}\s+(\d+)", inside).group(1)) for k in ("nFaces", "startFace"))

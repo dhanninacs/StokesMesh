@@ -25,6 +25,7 @@ Description
 
 \*---------------------------------------------------------------------------*/
 
+#include "volumeReport.H"
 #include "flatCellRemover.H"
 #include "plainLayers.H"
 #include "voronoiMeshGenerator.H"
@@ -411,6 +412,9 @@ voronoiMeshGenerator::~voronoiMeshGenerator()
 
 void voronoiMeshGenerator::writeMesh() const
 {
+    if( surfacePtr_ )
+        reportVolume(mesh_, *surfacePtr_);
+
     mesh_.write();
 }
 
