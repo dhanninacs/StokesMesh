@@ -343,6 +343,36 @@ def tetrahedra_where_walls_lie_on_the_grid(b):
 
 
 @feature
+def bodies_share_one_set_of_faces(b):
+    """A square and a round channel, meshed with what surrounds them and cut apart along the wall."""
+    exact = {"core": (4.0, 32.0), "tube": (b.facts["tube"]["volume"], 12.0 - b.facts["tube"]["volume"])}
+    for mesher in ("cartesianMesh", "tetMesh", "pMesh"):
+        for inner, outer, whole in (("core", "hole", "block_and_core"), ("tube", "shell", "shell_and_tube")):
+            size = 0.17 if inner == "core" else 0.09
+            source = b.mesh(f"one_{inner}_{mesher}", mesher, whole, f"maxCellSize {size};", marked=True)["case"]
+            case = b.work / f"share_{inner}_{mesher}"
+            shutil.rmtree(case, ignore_errors=True)
+            shutil.copytree(source, case)
+            (case / "constant/geometry").mkdir(parents=True, exist_ok=True)
+            shutil.copy(b.parts / f"{inner}.stl", case / f"constant/geometry/body_{inner}.stl")
+            said = run_tool("share", case, "--regions", f"{inner},{outer}")
+            log = subprocess.run(["checkMesh"], cwd=case, capture_output=True, text=True).stdout
+            faults = [line.strip()[:90] for line in log.splitlines() if "***" in line]
+            volumes = []
+            for region in (inner, outer):
+                run_tool("quality", case / "constant" / region, "--json", case / "quality.json")
+                volumes.append(json.loads((case / "quality.json").read_text())["volume"])
+            off = [100 * (v / e - 1) for v, e in zip(volumes, exact[inner])]
+            print(f"  {mesher} {inner}: {said.splitlines()[0]}; volumes off by {off[0]:.3f} % and {off[1]:.3f} %; {faults or 'Mesh OK'}")
+            assert " 0 left whole" in said and "faces of " + inner + "_to_" + outer + " match" in said, said
+            # Straight edges on a circle of radius 0.5 lose about 0.5 % of it at this size. Polyhedra have no straight
+            # runs of edges to put a corner on, and round it off a little
+            limit = 1.0 if inner == "tube" else 0.6 if mesher == "pMesh" else 0.1
+            assert abs(off[0]) < limit and abs(off[1]) < 0.3, off
+            assert not faults, faults
+
+
+@feature
 def bodies_meshed_apart_and_coupled(b):
     """The core in hexahedra and the block round it in tetrahedra: one wall, two sets of faces."""
     case = b.work / "apart"

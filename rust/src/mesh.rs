@@ -287,6 +287,10 @@ fn save(dir: &Path, name: &str, class: &str, note: &str, body: &str) -> Result<(
 
 /// The mesh of a case: in constant, or in the last time folder that has one.
 fn find_mesh(case: &Path) -> Result<std::path::PathBuf> {
+    // A region's own folder
+    if case.join("polyMesh/points").exists() {
+        return Ok(case.join("polyMesh"));
+    }
     let mut best = None;
     for entry in fs::read_dir(case).map_err(|e| format!("Cannot open {}: {e}", case.display()))?.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
