@@ -27,6 +27,7 @@ Description
 
 \*---------------------------------------------------------------------------*/
 
+#include "plainLayers.H"
 #include "argList.H"
 #include "polyMeshGenModifier.H"
 #include "meshOptimizer.H"
@@ -128,14 +129,31 @@ int main(int argc, char *argv[])
     if( args.options().found("2DLayers") )
         is2DLayer = true;
 
-    //- generate the initial boundary layer
-    generateLayer(pmg, meshDict, is2DLayer);
+    //- points that stay have to come back as they were
+    IOstream::defaultPrecision(12);
+
+    //- generate the initial boundary layer, the way the meshers do
+    if( is2DLayer )
+    {
+        generateLayer(pmg, meshDict, is2DLayer);
+    }
+    else
+    {
+        plainLayers::add(pmg, meshDict);
+    }
 
     //- optimisation of mesh quality
     meshOptimisation(pmg);
 
     //- perform layer refinement
-    layerRefinement(pmg, meshDict);
+    if( is2DLayer )
+    {
+        layerRefinement(pmg, meshDict);
+    }
+    else
+    {
+        plainLayers::refine(pmg, meshDict);
+    }
 
     Info << "Writing mesh" << endl;
     pmg.write();

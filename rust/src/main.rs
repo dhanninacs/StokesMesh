@@ -74,6 +74,9 @@ Bodies meshed as one, then cut apart along the walls they share
                                                 both sides of a wall get the same faces. Each region but the last needs
                                                 constant/geometry/body_<name>.stl with solids named <name>_to_<other>
 
+  layers-start  <case> --name a           region a becomes the case's mesh, for generateBoundaryLayers to grow layers in
+  layers-finish <case> --name a           and goes back with them; its shared walls stay as they were. Then couple again
+
 Boundary
   split-patch --patch name (--angle degrees | --box low high --name new)
   merge-patches a,b,c --into name
@@ -228,6 +231,8 @@ fn run() -> Result<()> {
     let case = PathBuf::from(args.plain(0, "The case folder")?);
     match command.as_str() {
         "region-start" => return couple::start(&case, args.need("--name")?),
+        "layers-start" => return couple::layers_start(&case, args.need("--name")?),
+        "layers-finish" => return couple::layers_finish(&case, args.need("--name")?),
         "region-store" => return couple::store(&case, args.need("--name")?),
         "couple" => {
             let names: Vec<&str> = args.need("--regions")?.split(',').collect();

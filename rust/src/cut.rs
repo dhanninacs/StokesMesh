@@ -96,7 +96,9 @@ fn sides(mesh: &mut Mesh, cells: &[Vec<(u32, bool)>], crossed: &[usize], level: 
     let mut side: Vec<i8> = heights.iter().map(|h| if *h >= 0.0 { 1 } else { -1 }).collect();
     for (p, s) in order {
         let at = p as usize;
-        if heights[at].abs() < 1e-6 * s {
+        // A point as good as on the surface counts as on it, whether or not it may move: a cut beside it leaves a cell
+        // of no volume
+        if heights[at].abs() < 0.01 * s && (fixed.contains(&p) || heights[at].abs() < 1e-6 * s) {
             side[at] = 0;
         } else if heights[at].abs() < NEAR * s && !fixed.contains(&p) {
             // A point on the boundary may only slide along it, so it takes a few steps to arrive
@@ -105,7 +107,9 @@ fn sides(mesh: &mut Mesh, cells: &[Vec<(u32, bool)>], crossed: &[usize], level: 
             for _ in 0..8 {
                 to = add(to, slide(sub(level.onto(to), to), held));
             }
-            if dist(to, level.onto(to)) < 1e-6 * s && dist(to, mesh.points[at]) < 1.6 * NEAR * s {
+            // The mesh's boundary and the surface's own rim are the same only to the numbers they were written with
+            let near = if held.is_empty() { 1e-6 } else { 1e-3 };
+            if dist(to, level.onto(to)) < near * s && dist(to, mesh.points[at]) < 1.6 * NEAR * s {
                 mesh.points[at] = to;
                 heights[at] = 0.0;
                 side[at] = 0;
@@ -123,9 +127,12 @@ pub fn cut(mesh: &Mesh, level: &dyn Level, within: impl Fn(V3) -> bool) -> Resul
     let mut fixed: HashSet<u32> = HashSet::new();
     let heights = heights(mesh, level);
     let (mut best, mut stuck) = attempt(mesh, level, &heights, &within, &fixed)?;
-    for _ in 0..6 {
+    for _round in 0..6 {
         if stuck.is_empty() {
             break;
+        }
+        if std::env::var("STOKESMESH_DIAGNOSTICS").is_ok() {
+            eprintln!("round {_round}: {} cells cut, {} left whole", best.cells, best.left);
         }
         fixed.extend(&stuck);
         let (new, still) = attempt(mesh, level, &heights, &within, &fixed)?;

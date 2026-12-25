@@ -373,6 +373,33 @@ def bodies_share_one_set_of_faces(b):
 
 
 @feature
+def layers_grow_at_a_shared_wall(b):
+    """Inside the flow only, at the height asked for; the wall stays one set of faces."""
+    source = b.mesh("one_for_layers", "cartesianMesh", "block_and_core", "maxCellSize 0.17;", marked=True)["case"]
+    case = b.work / "share_layers"
+    shutil.rmtree(case, ignore_errors=True)
+    shutil.copytree(source, case)
+    (case / "constant/geometry").mkdir(parents=True, exist_ok=True)
+    (case / "system/core").mkdir()
+    shutil.copy(b.parts / "core.stl", case / "constant/geometry/body_core.stl")
+    layers = "core_to_hole { nLayers 3; thicknessRatio 1.2; firstLayerThickness 0.01; }"
+    text = (case / "system/meshDict").read_text()
+    (case / "system/core/meshDict").write_text(text + f"\nboundaryLayers {{ patchBoundaryLayers {{ {layers} }} }}\n")
+    run_tool("share", case, "--regions", "core,hole")
+    run_tool("layers-start", case, "--name", "core")
+    done = subprocess.run(["generateBoundaryLayers"], cwd=case, capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout[-400:]
+    run_tool("layers-finish", case, "--name", "core")
+    assert "faces of core_to_hole match" in run_tool("couple", case, "--regions", "core,hole")
+    log = subprocess.run(["checkMesh"], cwd=case, capture_output=True, text=True).stdout
+    assert "Mesh OK" in log, log[-600:]
+    core = case / "only_core"
+    shutil.copytree(case / "constant/core/polyMesh", core / "constant/polyMesh")
+    found = stacks(core, "core_to_hole")
+    close(np.median(np.array([h[:3] for h in found]), axis=0), 0.01 * 1.2 ** np.arange(3))
+
+
+@feature
 def bodies_meshed_apart_and_coupled(b):
     """The core in hexahedra and the block round it in tetrahedra: one wall, two sets of faces."""
     case = b.work / "apart"
