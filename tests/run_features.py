@@ -342,6 +342,84 @@ def tetrahedra_where_walls_lie_on_the_grid(b):
         assert abs(r["volume_error_pct"]) < 0.02, f"{mesher}: {r['volume_error_pct']} %"
 
 
+def openings(case, region):
+    """The areas of a body's faces at its two ends along z."""
+    alone = case / "alone"
+    shutil.rmtree(alone, ignore_errors=True)
+    shutil.copytree(case / "constant" / region / "polyMesh", alone / "constant/polyMesh")
+    points, faces, _, neighbour, _ = read(alone)
+    z = points[np.unique(np.concatenate([np.asarray(f) for f in faces])), 2]
+    low, high = z.min(), z.max()
+    area = [0.0, 0.0]
+    for f in faces[len(neighbour):]:
+        p = points[f]
+        for i, end in enumerate((low, high)):
+            if np.abs(p[:, 2] - end).max() < 1e-6:
+                c = p.mean(axis=0)
+                area[i] += abs(0.5 * np.cross(p - c, np.roll(p, -1, axis=0) - c).sum(axis=0)[2])
+    return area
+
+
+@feature
+def bodies_share_one_set_of_faces(b):
+    """A square and a round channel, meshed with what surrounds them and cut apart along the wall."""
+    exact = {"core": (4.0, 32.0), "tube": (b.facts["tube"]["volume"], 12.0 - b.facts["tube"]["volume"])}
+    for mesher in ("cartesianMesh", "tetMesh", "pMesh"):
+        for inner, outer, whole in (("core", "hole", "block_and_core"), ("tube", "shell", "shell_and_tube")):
+            size = 0.17 if inner == "core" else 0.09
+            source = b.mesh(f"one_{inner}_{mesher}", mesher, whole, f"maxCellSize {size};", marked=True)["case"]
+            case = b.work / f"share_{inner}_{mesher}"
+            shutil.rmtree(case, ignore_errors=True)
+            shutil.copytree(source, case)
+            (case / "constant/geometry").mkdir(parents=True, exist_ok=True)
+            shutil.copy(b.parts / f"{inner}.stl", case / f"constant/geometry/body_{inner}.stl")
+            said = run_tool("share", case, "--regions", f"{inner},{outer}")
+            log = subprocess.run(["checkMesh"], cwd=case, capture_output=True, text=True).stdout
+            faults = [line.strip()[:90] for line in log.splitlines() if "***" in line]
+            volumes = []
+            for region in (inner, outer):
+                run_tool("quality", case / "constant" / region, "--json", case / "quality.json")
+                volumes.append(json.loads((case / "quality.json").read_text())["volume"])
+            off = [100 * (v / e - 1) for v, e in zip(volumes, exact[inner])]
+            print(f"  {mesher} {inner}: {said.splitlines()[0]}; volumes off by {off[0]:.3f} % and {off[1]:.3f} %; {faults or 'Mesh OK'}")
+            assert " 0 left whole" in said and "faces of " + inner + "_to_" + outer + " match" in said, said
+            # Straight edges on a circle of radius 0.5 lose about 0.5 % of it at this size
+            assert abs(off[0]) < (1.0 if inner == "tube" else 0.1) and abs(off[1]) < 0.3, off
+            if inner == "core":
+                # Its ends as well: a corner cut across there makes an opening too small, though the volume hardly shows it
+                ends = openings(case, inner)
+                print(f"  {mesher} {inner}: ends {ends[0]:.5f} and {ends[1]:.5f}, 1 each")
+                close(np.array(ends), np.ones(2), 0.002)
+            assert not faults, faults
+
+
+@feature
+def layers_grow_at_a_shared_wall(b):
+    """Inside the flow only, at the height asked for; the wall stays one set of faces."""
+    source = b.mesh("one_for_layers", "cartesianMesh", "block_and_core", "maxCellSize 0.17;", marked=True)["case"]
+    case = b.work / "share_layers"
+    shutil.rmtree(case, ignore_errors=True)
+    shutil.copytree(source, case)
+    (case / "constant/geometry").mkdir(parents=True, exist_ok=True)
+    (case / "system/core").mkdir()
+    shutil.copy(b.parts / "core.stl", case / "constant/geometry/body_core.stl")
+    layers = "core_to_hole { nLayers 3; thicknessRatio 1.2; firstLayerThickness 0.01; }"
+    text = (case / "system/meshDict").read_text()
+    (case / "system/core/meshDict").write_text(text + f"\nboundaryLayers {{ patchBoundaryLayers {{ {layers} }} }}\n")
+    run_tool("share", case, "--regions", "core,hole")
+    run_tool("layers-start", case, "--name", "core")
+    done = subprocess.run(["generateBoundaryLayers"], cwd=case, capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout[-400:]
+    run_tool("layers-finish", case, "--name", "core")
+    assert "faces of core_to_hole match" in run_tool("couple", case, "--regions", "core,hole")
+    log = subprocess.run(["checkMesh"], cwd=case, capture_output=True, text=True).stdout
+    assert "Mesh OK" in log, log[-600:]
+    core = case / "only_core"
+    shutil.copytree(case / "constant/core/polyMesh", core / "constant/polyMesh")
+    found = stacks(core, "core_to_hole")
+    close(np.median(np.array([h[:3] for h in found]), axis=0), 0.01 * 1.2 ** np.arange(3))
+
+
 @feature
 def bodies_meshed_apart_and_coupled(b):
     """The core in hexahedra and the block round it in tetrahedra: one wall, two sets of faces."""

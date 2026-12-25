@@ -4,7 +4,7 @@ use crate::build::*;
 use crate::mesh::*;
 use crate::vec3::*;
 use crate::surface::{self, Surface, Tree};
-use crate::{convert, couple, cut, edit, export, fit, improve, quality, periodic, remesh, sweep, wrap};
+use crate::{convert, couple, cut, edit, export, fit, improve, quality, periodic, remesh, share, sweep, wrap};
 
 /// A unit box of n x n x n cells with patches x0, x1 and sides.
 pub fn block(n: usize) -> Mesh {
@@ -210,7 +210,7 @@ fn a_displaced_point_is_put_right() {
     // Past its neighbour, so that cells are inside out
     m.points[i] = [0.95, 0.65, 0.5];
     assert!(quality::measure(&m).iter().any(|q| q.name == "smallest pyramid" && q.worst(1)[0].1 < 0.0));
-    let done = improve::improve(&m, LIMITS, 20, false);
+    let done = improve::improve(&m, LIMITS, 20, |_| false);
     assert!(done.bad_before > 0 && done.bad_after == 0, "{} left", done.bad_after);
     sound(&done.mesh, 1.0);
     assert!(done.moved < 40, "{} points moved for one that was wrong", done.moved);
@@ -221,11 +221,11 @@ fn boundary_points_stay_on_the_boundary() {
     let mut m = block(4);
     let i = m.points.iter().position(|p| dist(*p, [0.5, 0.5, 0.0]) < 1e-9).unwrap();
     m.points[i] = [0.74, 0.7, 0.0];
-    let done = improve::improve(&m, LIMITS, 30, false);
+    let done = improve::improve(&m, LIMITS, 30, |_| false);
     assert_eq!(done.bad_after, 0);
     sound(&done.mesh, 1.0);
     assert_eq!(done.mesh.points[i][2], 0.0);
-    assert_eq!(improve::improve(&m, LIMITS, 5, true).mesh.points[i], [0.74, 0.7, 0.0]);
+    assert_eq!(improve::improve(&m, LIMITS, 5, |_| true).mesh.points[i], [0.74, 0.7, 0.0]);
 }
 
 #[test]
@@ -504,7 +504,7 @@ fn bodies_are_coupled_where_their_faces_do_not_match() {
 fn a_plane_cuts_the_cells_it_crosses() {
     let m = block(4);
     let everywhere = |_: V3| true;
-    let flat = cut::cut(&m, [0.0, 0.0, 0.6], [0.0, 0.0, 1.0], everywhere).unwrap();
+    let flat = cut::cut(&m, &cut::Plane { point: [0.0, 0.0, 0.6], normal: [0.0, 0.0, 1.0] }, everywhere).unwrap();
     assert_eq!((flat.cells, flat.left, flat.mesh.n_cells()), (16, 0, 80));
     sound(&flat.mesh, 1.0);
     let on = cut::faces_on(&flat.mesh, [0.0, 0.0, 0.6], [0.0, 0.0, 1.0], everywhere);
@@ -515,7 +515,7 @@ fn a_plane_cuts_the_cells_it_crosses() {
 
     let n = unit([0.2, 0.1, 1.0]);
     let at = [0.5, 0.5, 0.5];
-    let leaning = cut::cut(&m, at, n, everywhere).unwrap();
+    let leaning = cut::cut(&m, &cut::Plane { point: at, normal: n }, everywhere).unwrap();
     assert_eq!(leaning.left, 0);
     sound(&leaning.mesh, 1.0);
     let on = cut::faces_on(&leaning.mesh, at, n, everywhere);
@@ -524,11 +524,11 @@ fn a_plane_cuts_the_cells_it_crosses() {
 
     // Only where it is wanted: the cells beside the cut get faces in two pieces and stay whole
     let corner = |p: V3| p[0] < 0.5 && p[1] < 0.5;
-    let part = cut::cut(&m, [0.0, 0.0, 0.6], [0.0, 0.0, 1.0], corner).unwrap();
+    let part = cut::cut(&m, &cut::Plane { point: [0.0, 0.0, 0.6], normal: [0.0, 0.0, 1.0] }, corner).unwrap();
     assert_eq!((part.cells, part.mesh.n_cells()), (4, 68));
     sound(&part.mesh, 1.0);
     // A plane that already lies on faces cuts nothing
-    assert_eq!(cut::cut(&m, [0.0, 0.0, 0.5], [0.0, 0.0, 1.0], everywhere).unwrap().cells, 0);
+    assert_eq!(cut::cut(&m, &cut::Plane { point: [0.0, 0.0, 0.5], normal: [0.0, 0.0, 1.0] }, everywhere).unwrap().cells, 0);
 }
 
 /// The ends of a block, and the sides of a 30 degree sector of a ring, as periodic pairs.
@@ -597,4 +597,61 @@ fn a_rounded_edge_is_told_from_a_sharp_one() {
     let bad = fit::check(&m, &part, 30.0, 0.05).unwrap();
     assert!(bad.missed >= 8 && (0.09..0.142).contains(&bad.worst.1), "{:?}", bad.worst);
     assert!(!bad.places.is_empty() && bad.places.len() < 6);
+}
+
+/// A box as a closed surface: its two ends along x in solid `ends`, its four sides in solid `sides`.
+fn tube(low: V3, high: V3, ends: &str, sides: &str) -> Surface {
+    let mut s = Surface { names: vec![ends.into(), sides.into()], ..Default::default() };
+    for f in 0..6 {
+        let (axis, up) = (f / 2, f % 2 == 1);
+        let (j, k) = ((axis + 1) % 3, (axis + 2) % 3);
+        let p = |u: bool, v: bool| {
+            let mut q = [0.0; 3];
+            q[axis] = if up { high } else { low }[axis];
+            q[j] = if u { high } else { low }[j];
+            q[k] = if v { high } else { low }[k];
+            q
+        };
+        let c = [p(false, false), p(true, false), p(true, true), p(false, true)];
+        for t in if up { [[0, 1, 2], [0, 2, 3]] } else { [[0, 2, 1], [0, 3, 2]] } {
+            let n = s.points.len() as u32;
+            s.points.extend(t.map(|i: usize| c[i]));
+            s.triangles.push([n, n + 1, n + 2]);
+            s.solid.push(if axis == 0 { 0 } else { 1 });
+        }
+    }
+    s
+}
+
+/// A channel through a block, on none of the mesh's own planes: both regions keep their exact volume, and the wall
+/// between them is one set of faces.
+#[test]
+fn bodies_share_the_faces_between_them() {
+    let case = std::env::temp_dir().join(format!("stokesmesh-share-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&case);
+    std::fs::create_dir_all(case.join("constant/geometry")).unwrap();
+    block(10).write(&case).unwrap();
+    let (low, high) = ([0.0, 0.313, 0.274], [1.0, 0.728, 0.661]);
+    tube(low, high, "ends", "water_to_metal").write(&case.join("constant/geometry/body_water.stl")).unwrap();
+    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 3.5, pyramid: 0.01 };
+    let said = share::share(&case, &["water", "metal"], 30.0, limits).unwrap();
+    assert!(said.contains(" 0 left whole") && said.contains("The faces of water_to_metal match"), "{said}");
+    let read = |r: &str| Mesh::read_from(&case.join("constant").join(r).join("polyMesh")).unwrap();
+    let (water, metal) = (read("water"), read("metal"));
+    let volume = (high[1] - low[1]) * (high[2] - low[2]);
+    sound(&water, volume);
+    sound(&metal, 1.0 - volume);
+    let wall = |m: &Mesh, n: &str| {
+        let p = &m.patches[m.patch(n).unwrap()];
+        let a: f64 = (p.start..p.start + p.size).map(|f| norm(face_geometry(&m.points, &m.faces[f]).1)).sum();
+        (p.size, a)
+    };
+    let ((n, a), (k, b)) = (wall(&water, "water_to_metal"), wall(&metal, "metal_to_water"));
+    assert_eq!(n, k);
+    let area = 2.0 * (high[1] - low[1] + high[2] - low[2]);
+    assert!((a - area).abs() < 1e-9 && (b - area).abs() < 1e-9, "{a} {b} for {area}");
+    let whole = Mesh::read(&case).unwrap();
+    assert_eq!(whole.n_cells(), water.n_cells() + metal.n_cells());
+    assert!(!whole.patches.iter().any(|p| p.name.contains("_to_") && p.size > 0), "the wall lies inside the whole mesh");
+    let _ = std::fs::remove_dir_all(&case);
 }

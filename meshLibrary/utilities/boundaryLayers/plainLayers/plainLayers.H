@@ -21,6 +21,7 @@ SourceFiles
 #define plainLayers_H
 
 #include "polyMeshGen.H"
+#include "pointField.H"
 #include "wordList.H"
 
 namespace Foam
@@ -36,9 +37,33 @@ wordList patches(const polyMeshGen& mesh, const dictionary& meshDict);
 //- Put the first layer of cells on those patches
 void add(polyMeshGen& mesh, const dictionary& meshDict);
 
+//- The points on patches of type wall
+labelLongList wallPoints(const polyMeshGen& mesh);
+
+//- Where those points are, to put them back: not every step of the optimisers
+//- leaves a locked point alone
+class heldWalls
+{
+    polyMeshGen& mesh_;
+    const labelLongList points_;
+    pointField where_;
+
+public:
+
+    explicit heldWalls(polyMeshGen& mesh);
+
+    void restore() const;
+};
+
 //- Split it into the layers asked for, report what each patch got, and
-//- repair the cells that came out badly
-void refine(polyMeshGen& mesh, const dictionary& meshDict);
+//- repair the cells that came out badly. With holdWalls no point of a wall
+//- moves, not even for a cell that stays bad: another mesh has that wall too
+void refine
+(
+    polyMeshGen& mesh,
+    const dictionary& meshDict,
+    const bool holdWalls = false
+);
 
 } // End namespace plainLayers
 

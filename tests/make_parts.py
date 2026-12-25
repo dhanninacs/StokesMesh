@@ -205,6 +205,13 @@ def main(folder):
     block, core, corners = drilled()
     add("drilled", block, corners)
     add("core", core, corners)
+    # The two as one body, and a round tube with the block round it
+    add("block_and_core", *box((-1.5, -1.5, 0), (1.5, 1.5, 4)))
+    tube = pipe(0.5, 3.0)
+    ends = [np.array([t for t in f]) for f in tube.values()]
+    low = min(float(np.min(np.array(f)[..., 2])) for f in ends)
+    add("tube", {("tube_to_shell" if k == "wall" else k): f for k, f in tube.items()})
+    add("shell_and_tube", *box((-1.0, -1.0, low), (1.0, 1.0, low + 3.0)))
     (folder / "parts.json").write_text(json.dumps(facts, indent=1))
     for name, f in facts.items():
         print(name, "volume %.6f" % f["volume"], len(f["corners"]), "corners")

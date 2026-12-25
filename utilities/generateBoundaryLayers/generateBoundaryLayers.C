@@ -27,6 +27,7 @@ Description
 
 \*---------------------------------------------------------------------------*/
 
+#include "plainLayers.H"
 #include "argList.H"
 #include "polyMeshGenModifier.H"
 #include "meshOptimizer.H"
@@ -76,9 +77,21 @@ void generateLayer
     }
 }
 
-void meshOptimisation(polyMeshGen& mesh)
+void meshOptimisation(polyMeshGen& mesh, const bool holdWalls)
 {
     meshOptimizer mOpt(mesh);
+
+    if( holdWalls )
+    {
+        //- The few faces that cannot be mended with the walls held would be
+        //- tried again and again, for minutes on a small mesh of polyhedra
+        mOpt.lockPoints(plainLayers::wallPoints(mesh));
+        mOpt.optimizeMeshFV(2, 2, 10, 1);
+        mOpt.untangleMeshFV(1, 10, 1);
+        mOpt.optimizeBoundaryLayer();
+        mOpt.untangleMeshFV(1, 10, 1);
+        return;
+    }
 
     mOpt.optimizeMeshFV();
     mOpt.optimizeLowQualityFaces();
@@ -128,14 +141,36 @@ int main(int argc, char *argv[])
     if( args.options().found("2DLayers") )
         is2DLayer = true;
 
-    //- generate the initial boundary layer
-    generateLayer(pmg, meshDict, is2DLayer);
+    //- points that stay have to come back as they were
+    IOstream::defaultPrecision(12);
+
+    //- generate the initial boundary layer, the way the meshers do
+    if( is2DLayer )
+    {
+        generateLayer(pmg, meshDict, is2DLayer);
+    }
+    else
+    {
+        plainLayers::add(pmg, meshDict);
+    }
 
     //- optimisation of mesh quality
-    meshOptimisation(pmg);
+    //- The walls stay as they are: this mesh was finished, and another one may
+    //- share them
+    const plainLayers::heldWalls walls(pmg);
+    meshOptimisation(pmg, !is2DLayer);
+    if( !is2DLayer )
+        walls.restore();
 
     //- perform layer refinement
-    layerRefinement(pmg, meshDict);
+    if( is2DLayer )
+    {
+        layerRefinement(pmg, meshDict);
+    }
+    else
+    {
+        plainLayers::refine(pmg, meshDict, true);
+    }
 
     Info << "Writing mesh" << endl;
     pmg.write();

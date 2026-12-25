@@ -13,6 +13,7 @@ mod mesh;
 mod periodic;
 mod quality;
 mod remesh;
+mod share;
 mod surface;
 mod sweep;
 #[cfg(test)]
@@ -67,6 +68,14 @@ Bodies meshed one at a time
   region-start <case> --name a            its system/a/meshDict becomes system/meshDict
   region-store <case> --name a            constant/polyMesh becomes constant/a/polyMesh
   couple       <case> --regions a,b,c     join them across patches a_to_b and b_to_a, whose faces need not match
+
+Bodies meshed as one, then cut apart along the walls they share
+  share        <case> --regions a,b,c [--angle 30] [--non-orthogonality 65] [--skewness 3.5]
+                                                both sides of a wall get the same faces. Each region but the last needs
+                                                constant/geometry/body_<name>.stl with solids named <name>_to_<other>
+
+  layers-start  <case> --name a           region a becomes the case's mesh, for generateBoundaryLayers to grow layers in
+  layers-finish <case> --name a           and goes back with them; its shared walls stay as they were. Then couple again
 
 Boundary
   split-patch --patch name (--angle degrees | --box low high --name new)
@@ -173,6 +182,14 @@ fn vector(name: &str, text: &str) -> Result<V3> {
     v.try_into().map_err(|_| format!("{name}: expected three numbers as x,y,z, got {text}"))
 }
 
+fn limits(args: &Args) -> Result<improve::Limits> {
+    Ok(improve::Limits {
+        non_orthogonality: args.number("--non-orthogonality", 65.0)?,
+        skewness: args.number("--skewness", 3.5)?,
+        pyramid: args.number("--pyramid", 0.01)?,
+    })
+}
+
 fn turned(mesh: &mut Mesh, (axis, angle, about): (V3, f64, V3), times: f64) {
     edit::map_points(mesh, |p| add(turn(sub(p, about), axis, angle * times), about));
 }
@@ -214,10 +231,17 @@ fn run() -> Result<()> {
     let case = PathBuf::from(args.plain(0, "The case folder")?);
     match command.as_str() {
         "region-start" => return couple::start(&case, args.need("--name")?),
+        "layers-start" => return couple::layers_start(&case, args.need("--name")?),
+        "layers-finish" => return couple::layers_finish(&case, args.need("--name")?, limits(&args)?),
         "region-store" => return couple::store(&case, args.need("--name")?),
         "couple" => {
             let names: Vec<&str> = args.need("--regions")?.split(',').collect();
             print!("{}", couple::couple(&case, &names)?);
+            return Ok(());
+        }
+        "share" => {
+            let names: Vec<&str> = args.need("--regions")?.split(',').collect();
+            print!("{}", share::share(&case, &names, args.number("--angle", 30.0)?, limits(&args)?)?);
             return Ok(());
         }
         _ => {}
@@ -251,12 +275,10 @@ fn run() -> Result<()> {
             }
         }
         "improve" => {
-            let limits = improve::Limits {
-                non_orthogonality: args.number("--non-orthogonality", 65.0)?,
-                skewness: args.number("--skewness", 3.5)?,
-                pyramid: args.number("--pyramid", 0.01)?,
-            };
-            let done = improve::improve(&mesh, limits, args.count("--passes", 20)?, args.has("--hold-boundary"));
+            let done = improve::improve(&mesh, limits(&args)?, args.count("--passes", 20)?, {
+                let hold = args.has("--hold-boundary");
+                move |_| hold
+            });
             println!("{} faces over the limits before, {} after; {} points moved", done.bad_before, done.bad_after, done.moved);
             write(&done.mesh)
         }
@@ -537,7 +559,7 @@ fn run() -> Result<()> {
             let n = unit(args.point("--normal")?.ok_or("--normal is missing")?);
             let inside = args.inside()?;
             let within = |c: V3| inside.as_ref().map_or(true, |f| f(c));
-            let done = cut::cut(&mesh, p, n, within)?;
+            let done = cut::cut(&mesh, &cut::Plane { point: p, normal: n }, within)?;
             println!("{} cells cut", done.cells);
             if done.left > 0 {
                 println!("Warning: {} cells there could not be cut, so the plane has holes", done.left);

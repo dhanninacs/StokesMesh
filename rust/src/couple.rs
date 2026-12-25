@@ -3,7 +3,9 @@
 //! A patch named `a_to_b` in region `a` and `b_to_a` in region `b` are the two sides of one wall. Their faces need
 //! not match: OpenFOAM's `mappedWall` works out the shares between them (`method intersection`).
 
+use crate::build::{outward, Builder};
 use crate::edit;
+use crate::improve::{mend, Limits};
 use crate::mesh::{face_geometry, Mesh, Result};
 use crate::vec3::*;
 use std::fs;
@@ -46,6 +48,47 @@ pub fn store(case: &Path, name: &str) -> Result<()> {
     gone(&to)?;
     fs::create_dir_all(to.parent().unwrap()).map_err(|e| e.to_string())?;
     fs::rename(&from, &to).map_err(|e| format!("Cannot move {}: {e}", from.display()))
+}
+
+/// Make one region's mesh the case's, its coupled walls plain ones, and its `system/<name>/meshDict` the case's: what
+/// `generateBoundaryLayers` reads.
+pub fn layers_start(case: &Path, name: &str) -> Result<()> {
+    let mut mesh = Mesh::read_from(&region(case, name)?.join("polyMesh"))?;
+    for p in mesh.patches.iter_mut().filter(|p| p.kind == "mappedWall") {
+        p.kind = "wall".into();
+        p.extra.clear();
+    }
+    let from = case.join("system").join(name).join("meshDict");
+    fs::copy(&from, case.join("system/meshDict")).map_err(|e| format!("Cannot copy {}: {e}", from.display()))?;
+    gone(&case.join("constant/polyMesh"))?;
+    mesh.write(case)
+}
+
+/// Put the case's mesh, with its new layers, back as the region's. The layers grow inwards, so the walls have to be the
+/// same as before; a mesh whose walls changed is not taken. Cells worse than the limits are improved, every wall held.
+pub fn layers_finish(case: &Path, name: &str, limits: Limits) -> Result<()> {
+    let to = region(case, name)?.join("polyMesh");
+    let (old, new) = (Mesh::read_from(&to)?, Mesh::read(case)?);
+    for p in old.patches.iter().filter(|p| p.kind == "mappedWall") {
+        let now = new.patches.iter().find(|q| q.name == p.name).map_or(0, |q| q.size);
+        if now != p.size {
+            return Err(format!(
+                "The wall {} had {} faces and has {now} with its layers: a wall beside it cannot have layers when this one is shared",
+                p.name, p.size
+            ));
+        }
+        if !same(&side(&old, old.patch(&p.name)?), &side(&new, new.patch(&p.name)?)) {
+            return Err(format!("The wall {} moved while its layers were made: use fewer or thinner layers", p.name));
+        }
+    }
+    // Numbered again, because layer cells are added at the end and OpenFOAM wants faces in the order of their cells
+    let mut b = Builder { points: new.points.clone(), patches: new.patches.clone(), ..Default::default() };
+    for f in new.n_internal()..new.faces.len() {
+        b.boundary(&new.faces[f], new.patch_of(f));
+    }
+    b.cells = new.cells().iter().map(|c| outward(&new, c)).collect();
+    let shared: Vec<&str> = old.patches.iter().filter(|p| p.kind == "mappedWall").map(|p| p.name.as_str()).collect();
+    mend(&b.finish()?, limits, |p| shared.contains(&p.name.as_str()))?.0.write_to(&to)
 }
 
 struct Side {

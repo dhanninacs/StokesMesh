@@ -14,6 +14,7 @@ License
 #include "classicRefineBoundaryLayers.H"
 #include "meshOptimizer.H"
 #include "polyMeshGenChecks.H"
+#include "polyMeshGenModifier.H"
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
@@ -76,7 +77,63 @@ void plainLayers::add(polyMeshGen& mesh, const dictionary& meshDict)
     classicBoundaryLayers(mesh).addLayerForPatches(names);
 }
 
-void plainLayers::refine(polyMeshGen& mesh, const dictionary& meshDict)
+labelLongList plainLayers::wallPoints(const polyMeshGen& mesh)
+{
+    const PtrList<boundaryPatch>& boundaries = mesh.boundaries();
+    const faceListPMG& faces = mesh.faces();
+    boolList isOn(mesh.points().size(), false);
+
+    forAll(boundaries, patchI)
+    {
+        if( boundaries[patchI].patchType() != "wall" )
+            continue;
+
+        const label start = boundaries[patchI].patchStart();
+        const label end = start + boundaries[patchI].patchSize();
+        for(label faceI=start;faceI<end;++faceI)
+        {
+            const face& f = faces[faceI];
+            forAll(f, pI)
+                isOn[f[pI]] = true;
+        }
+    }
+
+    labelLongList found;
+    forAll(isOn, pointI)
+    {
+        if( isOn[pointI] )
+            found.append(pointI);
+    }
+
+    return found;
+}
+
+plainLayers::heldWalls::heldWalls(polyMeshGen& mesh)
+:
+    mesh_(mesh),
+    points_(wallPoints(mesh)),
+    where_(points_.size())
+{
+    forAll(points_, i)
+        where_[i] = mesh_.points()[points_[i]];
+}
+
+void plainLayers::heldWalls::restore() const
+{
+    pointFieldPMG& points = polyMeshGenModifier(mesh_).pointsAccess();
+
+    forAll(points_, i)
+        points[points_[i]] = where_[i];
+
+    mesh_.clearAddressingData();
+}
+
+void plainLayers::refine
+(
+    polyMeshGen& mesh,
+    const dictionary& meshDict,
+    const bool holdWalls
+)
 {
     if( patches(mesh, meshDict).empty() )
         return;
@@ -89,9 +146,13 @@ void plainLayers::refine(polyMeshGen& mesh, const dictionary& meshDict)
         layers.pointsInBndLayer(pointsInLayer);
     }
 
+    const heldWalls walls(mesh);
+
     {
         meshOptimizer optimizer(mesh);
         optimizer.lockPoints(pointsInLayer);
+        if( holdWalls )
+            optimizer.lockPoints(wallPoints(mesh));
         optimizer.untangleBoundaryLayer();
     }
 
@@ -103,8 +164,14 @@ void plainLayers::refine(polyMeshGen& mesh, const dictionary& meshDict)
     {
         Info << "Letting the layers move at " << wrong.size()
              << " faces that are still wrong" << endl;
-        meshOptimizer(mesh).untangleMeshFV(2, 50, 1, true);
+        meshOptimizer optimizer(mesh);
+        if( holdWalls )
+            optimizer.lockPoints(wallPoints(mesh));
+        optimizer.untangleMeshFV(holdWalls ? 1 : 2, holdWalls ? 10 : 50, 1, true);
     }
+
+    if( holdWalls )
+        walls.restore();
 }
 
 } // End namespace Foam
