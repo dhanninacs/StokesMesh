@@ -229,6 +229,9 @@ void tetMeshGenerator::replaceBoundaries()
 
 void tetMeshGenerator::renumberMesh()
 {
+    //- the layer step can leave points that belong to no cell, some of them
+    //- never given a position: checkMesh then fails or cannot read the mesh
+    polyMeshGenModifier(mesh_).removeUnusedVertices();
     polyMeshGenModifier(mesh_).renumberMesh();
 }
 

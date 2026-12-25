@@ -1,0 +1,48 @@
+# Builds the meshers against OpenFOAM 14 and meshes the parts in tests/, on every pull request.
+name: build and mesh
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install OpenFOAM 14
+        run: |
+          sudo wget -qO /etc/apt/trusted.gpg.d/openfoam.asc https://dl.openfoam.org/gpg.key
+          sudo add-apt-repository -y http://dl.openfoam.org/ubuntu
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends openfoam14 python3-numpy
+      - name: Build
+        run: |
+          source /opt/openfoam14/etc/bashrc
+          export WM_NCOMPPROCS=$(nproc)
+          ./Allwmake > build.log 2>&1 || { tail -60 build.log; exit 1; }
+          test -x "$FOAM_USER_APPBIN/cartesianMesh"
+        shell: bash
+      - name: Mesh the test parts
+        run: |
+          source /opt/openfoam14/etc/bashrc
+          python3 tests/make_parts.py parts
+          python3 tests/run_parts.py parts work --against tests/expected.json --json results.json
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: results
+          path: |
+            results.json
+            work/*/log.*

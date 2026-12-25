@@ -74,6 +74,12 @@ class meshSurfaceMapper
         //- relaxation factor for corner snapping (0=no move, 1=full)
         scalar cornerSnapRelaxation_ = 0.25;
 
+        //- Put a corner of the mesh exactly on the corner of the surface
+        //- (the default). `cornerSnapping damped;` in meshDict moves it a
+        //- quarter of the way and leaves corners of three or more patches
+        //- where they are, as cfMesh-OpenFOAM13 did for blade passages.
+        bool exactCorners_ = true;
+
         // ------------------------------------------------------------
         // v7 (2026-08-09): narrow blade+periodic+hub/shroud triple-
         // junction fix, built after v3-v6 established that (a) a real
@@ -208,6 +214,9 @@ class meshSurfaceMapper
 
         //- delete demand-driven mapper addressing
         void clearOut();
+
+        //- read cornerSnapping from meshDict
+        void readSettings();
 
     // Private member functions
         //- map corner nodes to the boundary

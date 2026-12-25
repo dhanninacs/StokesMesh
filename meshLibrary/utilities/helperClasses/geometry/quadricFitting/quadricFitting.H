@@ -36,6 +36,7 @@ SourceFiles
 #ifndef quadricFitting_H
 #define quadricFitting_H
 
+#include "symmEigen.H"
 #include "DynList.H"
 #include "plane.H"
 #include "simpleMatrix.H"

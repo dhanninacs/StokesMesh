@@ -25,6 +25,7 @@ Description
 
 \*---------------------------------------------------------------------------*/
 
+#include "diagnosticFile.H"
 #include "cartesianMeshGenerator.H"
 #include "pyramidPointFaceRef.H"
 #include "tetPointRef.H"
@@ -5014,7 +5015,7 @@ refLayers.setNeutralLayerScaleAtMeshPoint
             const labelList& prov = refLayers.cellToBaseBndFace();
             if( prov.size() > 0 )
             {
-                OFstream provOs("postRefBL_cellProvenance.csv");
+                diagnosticFile provOs("postRefBL_cellProvenance.csv");
                 provOs << "cellI,primaryBfI" << nl;
 
                 label nMapped = 0;
@@ -5027,7 +5028,7 @@ refLayers.setNeutralLayerScaleAtMeshPoint
                 }
 
                 Info << "postRefBL provenance: mappedCells=" << nMapped
-                     << " wrote postRefBL_cellProvenance.csv" << endl;
+                     << (diagnosticFile::enabled() ? " wrote postRefBL_cellProvenance.csv" : " (diagnostics are off)") << endl;
 
                 // ---- BLCOVERAGE_AUDIT PROV_BASE (construction coverage) ----
                 {
@@ -5086,7 +5087,7 @@ refLayers.setNeutralLayerScaleAtMeshPoint
                 label nWithProv = 0;
                 label nNoProv = 0;
 
-                OFstream seedOs("postRefBL_badPyramidProvenance.csv");
+                diagnosticFile seedOs("postRefBL_badPyramidProvenance.csv");
                 seedOs << "badFaceI,side,cellI,primaryBfI" << nl;
 
                 const labelList& own = mesh_.owner();
@@ -5141,16 +5142,16 @@ refLayers.setNeutralLayerScaleAtMeshPoint
                      << " withProv=" << nWithProv
                      << " noProv=" << nNoProv
                      << " uniqueSeedBfI=" << provenanceSeedBfI.size()
-                     << " wrote postRefBL_badPyramidProvenance.csv"
+                     << (diagnosticFile::enabled() ? " wrote postRefBL_badPyramidProvenance.csv" : " (diagnostics are off)")
                      << endl;
 
-                OFstream seedBfOs("postRefBL_provenanceSeedBfI.csv");
+                diagnosticFile seedBfOs("postRefBL_provenanceSeedBfI.csv");
                 seedBfOs << "bfI" << nl;
                 forAllConstIter(labelHashSet, provenanceSeedBfI, sit)
                     seedBfOs << sit.key() << nl;
 
                 Info << "postRefBL provenance seed bfI written to "
-                     << "postRefBL_provenanceSeedBfI.csv" << endl;
+                     << (diagnosticFile::enabled() ? "postRefBL_provenanceSeedBfI.csv" : " (diagnostics are off)") << endl;
 
                 // Junction classification diagnostic.
                 // Local PatchRoleMap -- no persistent state, no mesh change.
@@ -11887,7 +11888,7 @@ refLayers3.setNeutralLayerScaleAtMeshPoint
                     );
                 };
 
-                OFstream v10fCsv
+                diagnosticFile v10fCsv
                 (
                     "CFMITCH_V10F_internalSkewProvenance.csv"
                 );
@@ -20428,7 +20429,7 @@ void cartesianMeshGenerator::optimiseFinalMesh()
             // Write causal CSV
             if( blockedReprojMeshPts.size() > 0 )
             {
-                OFstream csvOs("postOptimizerReprojCausalPoints.csv");
+                diagnosticFile csvOs("postOptimizerReprojCausalPoints.csv");
                 csvOs << "meshPtI,bpI,patchI,"
                       << "oldX,oldY,oldZ,snapX,snapY,snapZ,dispMag" << nl;
                 forAll(bPtsR, bpI)
@@ -20457,7 +20458,7 @@ void cartesianMeshGenerator::optimiseFinalMesh()
                 }
                 Info << "postOptimizerReproj: "
                      << blockedReprojMeshPts.size()
-                     << " blocked points written to postOptimizerReprojCausalPoints.csv"
+                     << (diagnosticFile::enabled() ? " blocked points written to postOptimizerReprojCausalPoints.csv" : " (diagnostics are off)")
                      << endl;
             }
         }
@@ -27796,7 +27797,7 @@ void cartesianMeshGenerator::generateMesh()
                     tjPtPos.setSize(ti);
                 }
 
-                OFstream negVolFile("negVolCellCentres.csv");
+                diagnosticFile negVolFile("negVolCellCentres.csv");
                 negVolFile << "cellI,cx,cy,cz,nFaces,nUniquePoints,"
                            << "nearestPatch,isLoserPatch,"
                            << "distGapAction,distTripleJunction" << nl;
@@ -27891,7 +27892,7 @@ void cartesianMeshGenerator::generateMesh()
                                << distGap << ","
                                << distTJ << nl;
                 }
-                Info << "negVol cell centres written to negVolCellCentres.csv"
+                Info << (diagnosticFile::enabled() ? "negVol cell centres written to negVolCellCentres.csv" : " (diagnostics are off)")
                      << endl;
             }
             // Defect atlas: bad pyramid face centroids with full patch
@@ -27915,7 +27916,7 @@ void cartesianMeshGenerator::generateMesh()
                 // owner/neighbour for internal face attribution
                 const labelList& own = mesh_.owner();
                 const labelList& nei = mesh_.neighbour();
-                OFstream badPyrFile("badPyrFaceCentres.csv");
+                diagnosticFile badPyrFile("badPyrFaceCentres.csv");
                 badPyrFile << "faceI,cx,cy,cz,nPts,faceType,"
                            << "directPatch,nearestBoundaryPatch,"
                            << "distGapAction,distTripleJunction,"
@@ -28008,13 +28009,15 @@ void cartesianMeshGenerator::generateMesh()
                                << neiCell << nl;
                 }
                 Info << "Bad pyramid face centres written to"
-                     << " badPyrFaceCentres.csv"
+                     << (diagnosticFile::enabled() ? " badPyrFaceCentres.csv" : " (diagnostics are off)")
                      << " (" << finalBadPyrFaces.size() << " faces)" << endl;
             }
         }
 
         // BL effective coverage report
-        if( blLayerScale_.size() > 0 )
+        // Only with layers in the meshDict: the scale starts at one, so
+        // without them this read 100 % on a mesh that has none.
+        if( blLayerScale_.size() > 0 && meshDict_.isDict("boundaryLayers") )
         {
             const meshSurfaceEngine mse(mesh_);
             const labelList& bPoints = mse.boundaryPoints();
@@ -28043,7 +28046,7 @@ void cartesianMeshGenerator::generateMesh()
                 }
             }
 
-            Info << "BL effective coverage per patch:" << endl;
+            Info << "Points that keep some layer thickness, per patch:" << endl;
             forAll(boundaries, patchI)
             {
                 const scalar pct =
