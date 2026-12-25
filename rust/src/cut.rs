@@ -4,11 +4,14 @@
 use crate::build::{outward, reversed, Builder};
 use crate::mesh::{face_geometry, Mesh, Result};
 use crate::vec3::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
-/// A point this close to the cutting surface, as a share of its shortest edge, is moved onto it instead of leaving a
-/// sliver.
+/// A point this close to the cutting surface, as a share of its edges, is moved onto it instead of leaving a sliver.
 const NEAR: f64 = 0.25;
+/// Its shortest edge counts, but not below this share of the mean one: polyhedra have a few that are next to nothing.
+const SHORT: f64 = 0.4;
+/// Two points nearer to each other than this share of an edge are in the same place.
+const SAME: f64 = 0.03;
 
 /// What a mesh is cut along.
 pub trait Level: Sync {
@@ -74,9 +77,37 @@ pub fn slide(step: V3, normals: &[V3]) -> V3 {
     }
 }
 
+/// The places on the surface that have a point. Everything outside a corner has that corner as its nearest place, so
+/// without this two points could end up in one place and the cell between them with no size.
+struct Places {
+    size: f64,
+    held: HashMap<[i64; 3], Vec<V3>>,
+}
+
+impl Places {
+    /// `edge` is the longest edge that will ask.
+    fn new(edge: f64) -> Self {
+        Places { size: (SAME * edge).max(1e-300), held: HashMap::new() }
+    }
+    fn cell(&self, p: V3) -> [i64; 3] {
+        p.map(|x| (x / self.size).floor() as i64)
+    }
+    fn add(&mut self, p: V3) {
+        self.held.entry(self.cell(p)).or_default().push(p);
+    }
+    fn free(&self, p: V3, edge: f64) -> bool {
+        let k = self.cell(p);
+        !(-1..=1).any(|i| {
+            (-1..=1).any(|j| {
+                (-1..=1).any(|l| self.held.get(&[k[0] + i, k[1] + j, k[2] + l]).is_some_and(|v| v.iter().any(|q| dist(*q, p) < SAME * edge)))
+            })
+        })
+    }
+}
+
 /// Which side every point is on, after moving those that are nearly on the surface onto it.
-fn sides(mesh: &mut Mesh, cells: &[Vec<(u32, bool)>], crossed: &[usize], level: &dyn Level, heights: &mut [f64], fixed: &HashSet<u32>) -> Vec<i8> {
-    let mut shortest: HashMap<u32, f64> = HashMap::new();
+fn sides(mesh: &mut Mesh, cells: &[Vec<(u32, bool)>], crossed: &[usize], level: &dyn Level, heights: &mut [f64], fixed: &HashSet<u32>, places: &mut Places) -> Vec<i8> {
+    let mut lengths: HashMap<u32, (f64, f64, f64)> = HashMap::new();
     for c in crossed {
         for (f, _) in &cells[*c] {
             let f = &mesh.faces[*f as usize];
@@ -84,16 +115,21 @@ fn sides(mesh: &mut Mesh, cells: &[Vec<(u32, bool)>], crossed: &[usize], level: 
                 let b = f[(i + 1) % f.len()];
                 let l = norm(sub(mesh.points[*a as usize], mesh.points[b as usize]));
                 for p in [*a, b] {
-                    let s = shortest.entry(p).or_insert(l);
-                    *s = s.min(l);
+                    let s = lengths.entry(p).or_insert((l, 0.0, 0.0));
+                    *s = (s.0.min(l), s.1 + l, s.2 + 1.0);
                 }
             }
         }
     }
-    let normals = boundary_normals(mesh, |p| shortest.contains_key(&p));
-    let mut order: Vec<(u32, f64)> = shortest.into_iter().collect();
+    let normals = boundary_normals(mesh, |p| lengths.contains_key(&p));
+    let mut order: Vec<(u32, f64)> = lengths.into_iter().map(|(p, (least, sum, n))| (p, least.max(SHORT * sum / n))).collect();
     order.sort_unstable_by_key(|x| x.0);
     let mut side: Vec<i8> = heights.iter().map(|h| if *h >= 0.0 { 1 } else { -1 }).collect();
+    for (p, s) in &order {
+        if heights[*p as usize].abs() < 1e-6 * s {
+            places.add(mesh.points[*p as usize]);
+        }
+    }
     for (p, s) in order {
         let at = p as usize;
         // A point as good as on the surface counts as on it, whether or not it may move: a cut beside it leaves a cell
@@ -109,7 +145,8 @@ fn sides(mesh: &mut Mesh, cells: &[Vec<(u32, bool)>], crossed: &[usize], level: 
             }
             // The mesh's boundary and the surface's own rim are the same only to the numbers they were written with
             let near = if held.is_empty() { 1e-6 } else { 1e-3 };
-            if dist(to, level.onto(to)) < near * s && dist(to, mesh.points[at]) < 1.6 * NEAR * s {
+            if dist(to, level.onto(to)) < near * s && dist(to, mesh.points[at]) < 1.6 * NEAR * s && places.free(to, s) {
+                places.add(to);
                 mesh.points[at] = to;
                 heights[at] = 0.0;
                 side[at] = 0;
@@ -125,8 +162,18 @@ fn sides(mesh: &mut Mesh, cells: &[Vec<(u32, bool)>], crossed: &[usize], level: 
 /// single line across it. Its points then stay where they were, and the cut is made again.
 pub fn cut(mesh: &Mesh, level: &dyn Level, within: impl Fn(V3) -> bool) -> Result<Cut> {
     let mut fixed: HashSet<u32> = HashSet::new();
-    let heights = heights(mesh, level);
-    let (mut best, mut stuck) = attempt(mesh, level, &heights, &within, &fixed)?;
+    let mut height = heights(mesh, level);
+    let (mut best, mut stuck, mut folds) = attempt(mesh, level, &height, &within, &fixed)?;
+    // Cells round an edge of the surface come apart along it first. That numbers the points anew
+    let mut opened = None;
+    for _ in 0..8 {
+        let Some(next) = open_folds(opened.as_ref().unwrap_or(mesh), &folds)? else { break };
+        height = heights(&next, level);
+        let (new, still, more) = attempt(&next, level, &height, &within, &fixed)?;
+        opened = Some(next);
+        (best, stuck, folds) = (new, still, more);
+    }
+    let mesh = opened.as_ref().unwrap_or(mesh);
     for _round in 0..6 {
         if stuck.is_empty() {
             break;
@@ -135,7 +182,7 @@ pub fn cut(mesh: &Mesh, level: &dyn Level, within: impl Fn(V3) -> bool) -> Resul
             eprintln!("round {_round}: {} cells cut, {} left whole", best.cells, best.left);
         }
         fixed.extend(&stuck);
-        let (new, still) = attempt(mesh, level, &heights, &within, &fixed)?;
+        let (new, still, _) = attempt(mesh, level, &height, &within, &fixed)?;
         if new.left < best.left {
             best = new;
         }
@@ -171,9 +218,184 @@ fn heights(mesh: &Mesh, level: &dyn Level) -> Vec<f64> {
     out
 }
 
-/// The cut, and the points of the cells it left whole.
-fn attempt(mesh: &Mesh, level: &dyn Level, heights: &[f64], within: &impl Fn(V3) -> bool, fixed: &HashSet<u32>) -> Result<(Cut, Vec<u32>)> {
+/// The volume between a cell's middle and the side nearest to it: below zero when the cell is folded, which its whole
+/// volume need not show.
+pub fn flattest(mesh: &Mesh, cell: &[(u32, bool)]) -> f64 {
+    let faces: Vec<(V3, V3)> = cell.iter().map(|(f, _)| face_geometry(&mesh.points, &mesh.faces[*f as usize])).collect();
+    let centre = mean(faces.iter().map(|f| f.0));
+    faces.iter().zip(cell).map(|((c, a), (_, out))| if *out { 1.0 } else { -1.0 } * dot(*a, sub(*c, centre))).fold(f64::MAX, f64::min)
+}
+
+/// The points that moved at cells whose flattest side came to nearly nothing.
+fn crushed(old: &Mesh, new: &Mesh, cells: &[Vec<(u32, bool)>]) -> Vec<u32> {
+    let moved = |p: u32| old.points[p as usize] != new.points[p as usize];
+    let mut out = vec![];
+    for cell in cells {
+        let points = || cell.iter().flat_map(|(f, _)| mesh_face(new, *f)).filter(|p| moved(*p));
+        if points().next().is_some() && flattest(new, cell) < 0.15 * flattest(old, cell) {
+            out.extend(points());
+        }
+    }
+    out
+}
+
+fn mesh_face(mesh: &Mesh, f: u32) -> impl Iterator<Item = u32> + '_ {
+    mesh.faces[f as usize].iter().copied()
+}
+
+/// A cell with an edge of its own on an edge of the surface, and both its faces there on one side of it. The surface
+/// leaves the edge two ways, so the cell has more than two parts.
+struct Fold {
+    cell: usize,
+    /// The faces at the edge's two ends, the end each has, and its corners on the surface's other side.
+    ends: [(u32, u32, Vec<u32>); 2],
+}
+
+/// Divide folded cells in two, from the edge through corners on the surface's other side. None when there are none.
+fn open_folds(mesh: &Mesh, folds: &[Fold]) -> Result<Option<Mesh>> {
+    let cells = mesh.cells();
+    // A face has one line across it, whichever of its two cells asked first
+    let mut line: HashMap<u32, (u32, u32)> = HashMap::new();
+    let mut walls: HashMap<usize, Vec<u32>> = HashMap::new();
+    for fold in folds {
+        let mut near: HashMap<u32, Vec<u32>> = HashMap::new();
+        for (f, _) in &cells[fold.cell] {
+            let f = &mesh.faces[*f as usize];
+            for (i, p) in f.iter().enumerate() {
+                let q = f[(i + 1) % f.len()];
+                near.entry(*p).or_default().push(q);
+                near.entry(q).or_default().push(*p);
+            }
+        }
+        let [(f, u, from), (g, v, to)] = &fold.ends;
+        let other: HashSet<u32> = from.iter().chain(to).copied().collect();
+        let may = |face: &u32, end: u32, p: u32| !near[&end].contains(&p) && line.get(face).map_or(true, |l| *l == (end, p));
+        // The shortest way from one face to the other over corners there
+        let mut came: BTreeMap<u32, u32> = from.iter().filter(|p| may(f, *u, **p)).map(|p| (*p, *p)).collect();
+        let mut queue: VecDeque<u32> = came.keys().copied().collect();
+        let mut last = None;
+        while let Some(p) = queue.pop_front() {
+            if to.contains(&p) && may(g, *v, p) {
+                last = Some(p);
+                break;
+            }
+            for q in near[&p].iter().filter(|q| other.contains(q)) {
+                if !came.contains_key(q) {
+                    came.insert(*q, p);
+                    queue.push_back(*q);
+                }
+            }
+        }
+        let Some(last) = last else { continue };
+        let mut wall = vec![*u, *v, last];
+        let mut p = last;
+        while came[&p] != p {
+            p = came[&p];
+            wall.push(p);
+        }
+        line.insert(*f, (*u, p));
+        line.insert(*g, (*v, last));
+        walls.insert(fold.cell, wall);
+    }
+    if walls.is_empty() {
+        return Ok(None);
+    }
+    let split = |f: u32, loop_: &[u32]| -> Vec<Vec<u32>> {
+        let Some((u, a)) = line.get(&f) else { return vec![loop_.to_vec()] };
+        let n = loop_.len();
+        let at = |p: &u32| loop_.iter().position(|q| q == p).unwrap();
+        let walk = |i: usize, j: usize| (0..=(j + n - i) % n).map(|k| loop_[(i + k) % n]).collect::<Vec<u32>>();
+        vec![walk(at(u), at(a)), walk(at(a), at(u))]
+    };
+    let mut b = Builder::from(mesh);
+    for f in mesh.n_internal()..mesh.faces.len() {
+        for piece in split(f as u32, &mesh.faces[f]) {
+            b.boundary(&piece, mesh.patch_of(f));
+        }
+    }
+    let mut new_cells: Vec<Vec<Vec<u32>>> = vec![];
+    let mut added: Vec<(u32, Vec<Vec<u32>>)> = vec![];
+    for (c, cell) in cells.iter().enumerate() {
+        let faces: Vec<Vec<u32>> = cell.iter().zip(outward(mesh, cell)).flat_map(|((f, _), l)| split(*f, &l)).collect();
+        let Some(wall) = walls.get(&c) else {
+            new_cells.push(faces);
+            continue;
+        };
+        let edges = |f: &[u32]| (0..f.len()).map(|i| (f[i], f[(i + 1) % f.len()])).collect::<Vec<_>>();
+        let border: HashSet<(u32, u32)> = edges(wall).into_iter().flat_map(|(p, q)| [(p, q), (q, p)]).collect();
+        let mut mine = vec![false; faces.len()];
+        mine[0] = true;
+        let mut todo = vec![0];
+        while let Some(i) = todo.pop() {
+            for (p, q) in edges(&faces[i]).into_iter().filter(|e| !border.contains(e)) {
+                for j in 0..faces.len() {
+                    if !mine[j] && edges(&faces[j]).contains(&(q, p)) {
+                        mine[j] = true;
+                        todo.push(j);
+                    }
+                }
+            }
+        }
+        let (mut one, mut two): (Vec<_>, Vec<_>) = (vec![], vec![]);
+        for (f, m) in faces.into_iter().zip(&mine) {
+            if *m { &mut one } else { &mut two }.push(f);
+        }
+        if two.is_empty() {
+            return Err("A cell round an edge did not come apart".into());
+        }
+        // Each edge of the wall is run along once each way in a closed half
+        let runs = one.iter().any(|f| edges(f).contains(&(wall[0], wall[1])));
+        one.push(if runs { reversed(wall) } else { wall.clone() });
+        two.push(if runs { wall.clone() } else { reversed(wall) });
+        new_cells.push(one);
+        added.push((c as u32, two));
+    }
+    for (from, faces) in added {
+        for zone in b.cell_zones.values_mut() {
+            if zone.contains(&from) {
+                zone.push(new_cells.len() as u32);
+            }
+        }
+        new_cells.push(faces);
+    }
+    b.cells = new_cells;
+    Ok(Some(b.finish()?))
+}
+
+/// Where a cell that cannot be cut in two folds round an edge of the surface.
+fn fold_of(cell: usize, faces: &[(u32, Vec<u32>)], side: &[i8], points: usize) -> Option<Fold> {
+    let mut ends: Vec<(u32, u32, Vec<u32>)> = vec![];
+    for (f, loop_) in faces {
+        let n = loop_.len();
+        let sign = |i: usize| side[loop_[i % n] as usize];
+        for i in 0..n {
+            let (last, next) = (sign(i + n - 1), sign(i + 1));
+            if sign(i) == 0 && last != 0 && last == next && (loop_[i] as usize) < points {
+                let other: Vec<u32> = loop_.iter().copied().filter(|p| side[*p as usize] == -last).collect();
+                if !other.is_empty() {
+                    ends.push((*f, loop_[i], other));
+                }
+            }
+        }
+    }
+    for i in 0..ends.len() {
+        for j in i + 1..ends.len() {
+            let (u, v) = (ends[i].1, ends[j].1);
+            let joined = faces.iter().any(|(_, f)| (0..f.len()).any(|k| (f[k], f[(k + 1) % f.len()]) == (u, v)));
+            if ends[i].0 != ends[j].0 && u != v && joined {
+                return Some(Fold { cell, ends: [ends[i].clone(), ends[j].clone()] });
+            }
+        }
+    }
+    None
+}
+
+/// What one try gives: the cut, the points of the cells it left whole, and which of those are folded.
+type Tried = (Cut, Vec<u32>, Vec<Fold>);
+
+fn attempt(mesh: &Mesh, level: &dyn Level, heights: &[f64], within: &impl Fn(V3) -> bool, fixed: &HashSet<u32>) -> Result<Tried> {
     let mut mesh = mesh.clone();
+    let unmoved = heights;
     let mut heights = heights.to_vec();
     let cells = mesh.cells();
     let middle = mesh.geometry().cell_centre;
@@ -190,11 +412,29 @@ fn attempt(mesh: &Mesh, level: &dyn Level, heights: &[f64], within: &impl Fn(V3)
             above && below && within(level.onto(middle[*c]))
         })
         .collect();
-    let mut side = sides(&mut mesh, &cells, &crossed, level, &mut heights, fixed);
+    let longest = crossed
+        .iter()
+        .flat_map(|c| &cells[*c])
+        .map(|(f, _)| &mesh.faces[*f as usize])
+        .flat_map(|f| (0..f.len()).map(|i| dist(mesh.points[f[i] as usize], mesh.points[f[(i + 1) % f.len()] as usize])))
+        .fold(0.0, f64::max);
+    let mut places = Places::new(longest);
+    let whole = mesh.clone();
+    let mut side = sides(&mut mesh, &cells, &crossed, level, &mut heights, fixed, &mut places);
+    // A move that crushes a cell is not made, and everything is done again without it
+    let crushed = crushed(&whole, &mesh, &cells);
+    if !crushed.is_empty() {
+        let mut fixed = fixed.clone();
+        let before = fixed.len();
+        fixed.extend(crushed);
+        if fixed.len() > before {
+            return attempt(&whole, level, &unmoved, within, &fixed);
+        }
+    }
     let sum = |cell: &[(u32, bool)], side: &[i8], mesh: &Mesh| -> i32 { cell.iter().flat_map(|(f, _)| mesh.faces[*f as usize].iter()).map(|p| side[*p as usize] as i32).sum() };
     if crossed.is_empty() {
         let below = cells.iter().map(|c| sum(c, &side, &mesh) < 0).collect();
-        return Ok((Cut { mesh, cells: 0, left: 0, below }, vec![]));
+        return Ok((Cut { mesh, cells: 0, left: 0, below }, vec![], vec![]));
     }
     let normals = boundary_normals(&mesh, |_| true);
 
@@ -223,7 +463,9 @@ fn attempt(mesh: &Mesh, level: &dyn Level, heights: &[f64], within: &impl Fn(V3)
                         for _ in 0..4 {
                             to = add(to, slide(sub(level.onto(to), to), &held));
                         }
-                        b.point(if dist(to, on) < 0.2 * dist(x, y) { to } else { on })
+                        let at = if dist(to, on) < 0.2 * dist(x, y) && places.free(to, dist(x, y)) { to } else { on };
+                        places.add(at);
+                        b.point(at)
                     });
                 }
             }
@@ -298,6 +540,7 @@ fn attempt(mesh: &Mesh, level: &dyn Level, heights: &[f64], within: &impl Fn(V3)
     let mut added: Vec<(u32, Vec<Vec<u32>>)> = vec![];
     let mut left = 0;
     let mut stuck: Vec<u32> = vec![];
+    let mut folds: Vec<Fold> = vec![];
     let mut below_: Vec<bool> = Vec::with_capacity(cells.len() + crossed.len());
     for (c, cell) in cells.iter().enumerate() {
         let mut faces = vec![];
@@ -320,17 +563,19 @@ fn attempt(mesh: &Mesh, level: &dyn Level, heights: &[f64], within: &impl Fn(V3)
             } else if mixed {
                 left += 1;
                 stuck.extend(cell.iter().flat_map(|(f, _)| mesh.faces[*f as usize].iter().copied()));
+                let whole: Vec<(u32, Vec<u32>)> =
+                    cell.iter().zip(outward(&mesh, cell)).map(|((f, _), l)| (*f, pieces(&l, false).swap_remove(0))).collect();
+                folds.extend(fold_of(c, &whole, &side, mesh.points.len()));
                 None
             } else if let Some(found) = {
-                let flatness = |cap: &[u32]| {
-                    let c = mean(cap.iter().map(|p| b_points[*p as usize]));
-                    let parts: Vec<V3> = (0..cap.len())
-                        .map(|i| cross(sub(b_points[cap[i] as usize], c), sub(b_points[cap[(i + 1) % cap.len()] as usize], c)))
-                        .collect();
-                    norm(parts.iter().fold([0.0; 3], |s, a| add(s, *a))) / parts.iter().map(|a| norm(*a)).sum::<f64>().max(1e-300)
+                let flatness = |cap: &[u32]| flatness(&b_points, cap);
+                // A cell that has the cut as a face of its own only touches the surface there: a half would be flat
+                let new = |cap: &Vec<u32>| {
+                    let same: HashSet<u32> = cap.iter().copied().collect();
+                    !faces.iter().any(|f| f.len() == cap.len() && f.iter().all(|p| same.contains(p)))
                 };
-                let up = rim(&with(&above), &side).map(|cap| (flatness(&cap), (with(&above), below.clone(), cap)));
-                let down = if flat.is_empty() { None } else { rim(&above, &side).map(|cap| (flatness(&cap), (above.clone(), with(&below), cap))) };
+                let up = rim(&with(&above), &side).filter(new).map(|cap| (flatness(&cap), (with(&above), below.clone(), cap)));
+                let down = if flat.is_empty() { None } else { rim(&above, &side).filter(new).map(|cap| (flatness(&cap), (above.clone(), with(&below), cap))) };
                 match (up, down) {
                     (Some(a), Some(b)) => Some(if b.0 > a.0 { b.1 } else { a.1 }),
                     (a, b) => a.or(b).map(|x| x.1),
@@ -367,7 +612,15 @@ fn attempt(mesh: &Mesh, level: &dyn Level, heights: &[f64], within: &impl Fn(V3)
         below_.push(true);
     }
     b.cells = new_cells;
-    Ok((Cut { mesh: b.finish()?, cells: cut, left, below: below_ }, stuck))
+    Ok((Cut { mesh: b.finish()?, cells: cut, left, below: below_ }, stuck, folds))
+}
+
+/// One for a flat face, less the more it bends.
+fn flatness(points: &[V3], face: &[u32]) -> f64 {
+    let c = mean(face.iter().map(|p| points[*p as usize]));
+    let parts: Vec<V3> =
+        (0..face.len()).map(|i| cross(sub(points[face[i] as usize], c), sub(points[face[(i + 1) % face.len()] as usize], c))).collect();
+    norm(parts.iter().fold([0.0; 3], |s, a| add(s, *a))) / parts.iter().map(|a| norm(*a)).sum::<f64>().max(1e-300)
 }
 
 /// The loop where one half of a cell ends on the plane, in the direction its own faces run along it.

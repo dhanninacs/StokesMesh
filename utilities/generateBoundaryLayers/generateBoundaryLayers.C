@@ -77,9 +77,12 @@ void generateLayer
     }
 }
 
-void meshOptimisation(polyMeshGen& mesh)
+void meshOptimisation(polyMeshGen& mesh, const bool holdWalls)
 {
     meshOptimizer mOpt(mesh);
+
+    if( holdWalls )
+        mOpt.lockPoints(plainLayers::wallPoints(mesh));
 
     mOpt.optimizeMeshFV();
     mOpt.optimizeLowQualityFaces();
@@ -143,7 +146,9 @@ int main(int argc, char *argv[])
     }
 
     //- optimisation of mesh quality
-    meshOptimisation(pmg);
+    //- The walls stay as they are: this mesh was finished, and another one may
+    //- share them
+    meshOptimisation(pmg, !is2DLayer);
 
     //- perform layer refinement
     if( is2DLayer )
@@ -152,7 +157,7 @@ int main(int argc, char *argv[])
     }
     else
     {
-        plainLayers::refine(pmg, meshDict);
+        plainLayers::refine(pmg, meshDict, true);
     }
 
     Info << "Writing mesh" << endl;

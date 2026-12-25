@@ -5,6 +5,7 @@
 
 use crate::build::{outward, Builder};
 use crate::edit;
+use crate::improve::{mend, Limits};
 use crate::mesh::{face_geometry, Mesh, Result};
 use crate::vec3::*;
 use std::fs;
@@ -64,14 +65,20 @@ pub fn layers_start(case: &Path, name: &str) -> Result<()> {
 }
 
 /// Put the case's mesh, with its new layers, back as the region's. The layers grow inwards, so the walls have to be the
-/// same as before; a mesh whose walls changed is not taken.
-pub fn layers_finish(case: &Path, name: &str) -> Result<()> {
+/// same as before; a mesh whose walls changed is not taken. Cells worse than the limits are improved, every wall held.
+pub fn layers_finish(case: &Path, name: &str, limits: Limits) -> Result<()> {
     let to = region(case, name)?.join("polyMesh");
     let (old, new) = (Mesh::read_from(&to)?, Mesh::read(case)?);
     for p in old.patches.iter().filter(|p| p.kind == "mappedWall") {
         let now = new.patches.iter().find(|q| q.name == p.name).map_or(0, |q| q.size);
-        if now != p.size || !same(&side(&old, old.patch(&p.name)?), &side(&new, new.patch(&p.name)?)) {
-            return Err(format!("The wall {} changed while its layers were made: use fewer or thinner layers", p.name));
+        if now != p.size {
+            return Err(format!(
+                "The wall {} had {} faces and has {now} with its layers: a wall beside it cannot have layers when this one is shared",
+                p.name, p.size
+            ));
+        }
+        if !same(&side(&old, old.patch(&p.name)?), &side(&new, new.patch(&p.name)?)) {
+            return Err(format!("The wall {} moved while its layers were made: use fewer or thinner layers", p.name));
         }
     }
     // Numbered again, because layer cells are added at the end and OpenFOAM wants faces in the order of their cells
@@ -80,7 +87,8 @@ pub fn layers_finish(case: &Path, name: &str) -> Result<()> {
         b.boundary(&new.faces[f], new.patch_of(f));
     }
     b.cells = new.cells().iter().map(|c| outward(&new, c)).collect();
-    b.finish()?.write_to(&to)
+    let shared: Vec<&str> = old.patches.iter().filter(|p| p.kind == "mappedWall").map(|p| p.name.as_str()).collect();
+    mend(&b.finish()?, limits, |p| shared.contains(&p.name.as_str()))?.0.write_to(&to)
 }
 
 struct Side {

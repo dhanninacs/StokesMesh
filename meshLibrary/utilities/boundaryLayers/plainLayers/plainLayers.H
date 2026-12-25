@@ -36,9 +36,18 @@ wordList patches(const polyMeshGen& mesh, const dictionary& meshDict);
 //- Put the first layer of cells on those patches
 void add(polyMeshGen& mesh, const dictionary& meshDict);
 
+//- The points on patches of type wall
+labelLongList wallPoints(const polyMeshGen& mesh);
+
 //- Split it into the layers asked for, report what each patch got, and
-//- repair the cells that came out badly
-void refine(polyMeshGen& mesh, const dictionary& meshDict);
+//- repair the cells that came out badly. With holdWalls no point of a wall
+//- moves, not even for a cell that stays bad: another mesh has that wall too
+void refine
+(
+    polyMeshGen& mesh,
+    const dictionary& meshDict,
+    const bool holdWalls = false
+);
 
 } // End namespace plainLayers
 

@@ -342,6 +342,24 @@ def tetrahedra_where_walls_lie_on_the_grid(b):
         assert abs(r["volume_error_pct"]) < 0.02, f"{mesher}: {r['volume_error_pct']} %"
 
 
+def openings(case, region):
+    """The areas of a body's faces at its two ends along z."""
+    alone = case / "alone"
+    shutil.rmtree(alone, ignore_errors=True)
+    shutil.copytree(case / "constant" / region / "polyMesh", alone / "constant/polyMesh")
+    points, faces, _, neighbour, _ = read(alone)
+    z = points[np.unique(np.concatenate([np.asarray(f) for f in faces])), 2]
+    low, high = z.min(), z.max()
+    area = [0.0, 0.0]
+    for f in faces[len(neighbour):]:
+        p = points[f]
+        for i, end in enumerate((low, high)):
+            if np.abs(p[:, 2] - end).max() < 1e-6:
+                c = p.mean(axis=0)
+                area[i] += abs(0.5 * np.cross(p - c, np.roll(p, -1, axis=0) - c).sum(axis=0)[2])
+    return area
+
+
 @feature
 def bodies_share_one_set_of_faces(b):
     """A square and a round channel, meshed with what surrounds them and cut apart along the wall."""
@@ -365,10 +383,13 @@ def bodies_share_one_set_of_faces(b):
             off = [100 * (v / e - 1) for v, e in zip(volumes, exact[inner])]
             print(f"  {mesher} {inner}: {said.splitlines()[0]}; volumes off by {off[0]:.3f} % and {off[1]:.3f} %; {faults or 'Mesh OK'}")
             assert " 0 left whole" in said and "faces of " + inner + "_to_" + outer + " match" in said, said
-            # Straight edges on a circle of radius 0.5 lose about 0.5 % of it at this size. Polyhedra have no straight
-            # runs of edges to put a corner on, and round it off a little
-            limit = 1.0 if inner == "tube" else 0.6 if mesher == "pMesh" else 0.1
-            assert abs(off[0]) < limit and abs(off[1]) < 0.3, off
+            # Straight edges on a circle of radius 0.5 lose about 0.5 % of it at this size
+            assert abs(off[0]) < (1.0 if inner == "tube" else 0.1) and abs(off[1]) < 0.3, off
+            if inner == "core":
+                # Its ends as well: a corner cut across there makes an opening too small, though the volume hardly shows it
+                ends = openings(case, inner)
+                print(f"  {mesher} {inner}: ends {ends[0]:.5f} and {ends[1]:.5f}, 1 each")
+                close(np.array(ends), np.ones(2), 0.002)
             assert not faults, faults
 
 

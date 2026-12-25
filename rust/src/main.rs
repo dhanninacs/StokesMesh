@@ -232,7 +232,7 @@ fn run() -> Result<()> {
     match command.as_str() {
         "region-start" => return couple::start(&case, args.need("--name")?),
         "layers-start" => return couple::layers_start(&case, args.need("--name")?),
-        "layers-finish" => return couple::layers_finish(&case, args.need("--name")?),
+        "layers-finish" => return couple::layers_finish(&case, args.need("--name")?, limits(&args)?),
         "region-store" => return couple::store(&case, args.need("--name")?),
         "couple" => {
             let names: Vec<&str> = args.need("--regions")?.split(',').collect();
@@ -275,7 +275,10 @@ fn run() -> Result<()> {
             }
         }
         "improve" => {
-            let done = improve::improve(&mesh, limits(&args)?, args.count("--passes", 20)?, args.has("--hold-boundary"));
+            let done = improve::improve(&mesh, limits(&args)?, args.count("--passes", 20)?, {
+                let hold = args.has("--hold-boundary");
+                move |_| hold
+            });
             println!("{} faces over the limits before, {} after; {} points moved", done.bad_before, done.bad_after, done.moved);
             write(&done.mesh)
         }

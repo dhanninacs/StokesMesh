@@ -210,7 +210,7 @@ fn a_displaced_point_is_put_right() {
     // Past its neighbour, so that cells are inside out
     m.points[i] = [0.95, 0.65, 0.5];
     assert!(quality::measure(&m).iter().any(|q| q.name == "smallest pyramid" && q.worst(1)[0].1 < 0.0));
-    let done = improve::improve(&m, LIMITS, 20, false);
+    let done = improve::improve(&m, LIMITS, 20, |_| false);
     assert!(done.bad_before > 0 && done.bad_after == 0, "{} left", done.bad_after);
     sound(&done.mesh, 1.0);
     assert!(done.moved < 40, "{} points moved for one that was wrong", done.moved);
@@ -221,11 +221,11 @@ fn boundary_points_stay_on_the_boundary() {
     let mut m = block(4);
     let i = m.points.iter().position(|p| dist(*p, [0.5, 0.5, 0.0]) < 1e-9).unwrap();
     m.points[i] = [0.74, 0.7, 0.0];
-    let done = improve::improve(&m, LIMITS, 30, false);
+    let done = improve::improve(&m, LIMITS, 30, |_| false);
     assert_eq!(done.bad_after, 0);
     sound(&done.mesh, 1.0);
     assert_eq!(done.mesh.points[i][2], 0.0);
-    assert_eq!(improve::improve(&m, LIMITS, 5, true).mesh.points[i], [0.74, 0.7, 0.0]);
+    assert_eq!(improve::improve(&m, LIMITS, 5, |_| true).mesh.points[i], [0.74, 0.7, 0.0]);
 }
 
 #[test]
