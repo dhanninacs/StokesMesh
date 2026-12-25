@@ -334,6 +334,31 @@ def mesh_with_a_thin_plate(b):
     close(volume, 1.05, 1e-6)
 
 
+@feature
+def tetrahedra_where_walls_lie_on_the_grid(b):
+    """Flat walls on the planes of the octree once left the mesh a cell outside the part, 13 % too large."""
+    for mesher in ("tetMesh", "pMesh"):
+        r = b.mesh(f"grid_{mesher}", mesher, "drilled", "maxCellSize 0.1;", marked=True)
+        assert abs(r["volume_error_pct"]) < 0.02, f"{mesher}: {r['volume_error_pct']} %"
+
+
+@feature
+def bodies_meshed_apart_and_coupled(b):
+    """The core in hexahedra and the block round it in tetrahedra: one wall, two sets of faces."""
+    case = b.work / "apart"
+    for name, mesher, part in (("core", "cartesianMesh", "core"), ("hole", "tetMesh", "drilled")):
+        made = b.mesh(f"apart_{name}", mesher, part, "maxCellSize 0.2;", marked=True)["case"]
+        to = case / "constant" / name / "polyMesh"
+        shutil.rmtree(to, ignore_errors=True)
+        shutil.copytree(made / "constant/polyMesh", to)
+    said = run_tool("couple", case, "--regions", "core,hole")
+    assert "do not match" in said, said
+    boundary = (case / "constant/core/polyMesh/boundary").read_text()
+    assert "mappedWall" in boundary and "intersection" in boundary
+    run_tool("quality", case, "--json", case / "quality.json")
+    close(json.loads((case / "quality.json").read_text())["volume"], 36.0, 1e-4)
+
+
 def run_tool(*words):
     done = subprocess.run(["stokesmesh", *map(str, words)], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr

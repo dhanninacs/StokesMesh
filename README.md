@@ -22,6 +22,7 @@
 - **Cell sizes.** By curvature, by the cells wanted across a gap, by patch, box, sphere, cone, line, surface or edge.
 - **Swept meshes.** Hexahedra carried through ducts, pipes and plates.
 - **`stokesmesh`.** A tool for finished meshes and STL surfaces: improve, convert, repeat, extrude, wrap, remesh, export.
+- **Bodies meshed one at a time.** `stokesmesh couple` joins a flow and its solids, whether or not their faces match.
 - **Same names as cfMesh.** Programs and dictionaries are unchanged, so scripts keep working.
 
 ## Start
@@ -75,7 +76,7 @@ fork did for blade passages. [tests](tests) has the parts these figures come fro
 
 ## What comes next
 
-Those faults, and meshes of several bodies that share faces. No single step of the mesher takes more than about an eighth
+Those faults. No single step of the mesher takes more than about an eighth
 of the time any more, so moving parts of it to a GPU would gain little; a much faster one needs a new core.
 
 ## Licence

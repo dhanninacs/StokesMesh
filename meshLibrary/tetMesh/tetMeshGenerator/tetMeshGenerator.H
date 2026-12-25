@@ -97,6 +97,9 @@ class tetMeshGenerator
         //- optimise surface mesh
         void optimiseMeshSurface();
 
+        //- bring the last points onto the surface
+        void finishMapping();
+
         //- add boundary layers
         void generateBoundaryLayers();
 

@@ -1529,6 +1529,88 @@ void meshSurfaceMapper::mapVerticesOntoSurfacePatches
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
+label meshSurfaceMapper::approachSurface(const scalar tolerance)
+{
+    const labelList& bPoints = surfaceEngine_.boundaryPoints();
+    const pointFieldPMG& points = surfaceEngine_.points();
+    const VRWGraph& pointPoints = surfaceEngine_.pointPoints();
+    const VRWGraph& pPatches = meshPartitioner().pointPatches();
+
+    meshSurfaceEngineModifier modifier(surfaceEngine_);
+    labelLongList moved;
+    label nAway(0);
+
+    forAll(bPoints, bpI)
+    {
+        if( protectedPoints_.found(bpI) || pointPoints.sizeOfRow(bpI) == 0 )
+            continue;
+
+        const point p = points[bPoints[bpI]];
+
+        scalar length(0.0);
+        forAllRow(pointPoints, bpI, ppI)
+            length += mag(points[bPoints[pointPoints(bpI, ppI)]] - p);
+        length /= pointPoints.sizeOfRow(bpI);
+
+        const DynList<label> patches = pPatches[bpI];
+        point target(p);
+        scalar distSq(GREAT);
+        label nearest;
+        bool found(false);
+
+        if( patches.size() > 2 )
+            found =
+                meshOctree_.findNearestCorner
+                (
+                    target, distSq, nearest, p, patches
+                );
+        if( !found && patches.size() > 1 )
+            found =
+                meshOctree_.findNearestEdgePoint
+                (
+                    target, distSq, nearest, p, patches
+                );
+        if( !found && patches.size() == 1 )
+        {
+            meshOctree_.findNearestSurfacePointInRegion
+            (
+                target, distSq, nearest, patches[0], p
+            );
+            found = distSq < GREAT/10;
+        }
+
+        //- further than two edges away is another part of the surface
+        const scalar dist = mag(target - p);
+        if( !found || dist <= tolerance * length || dist > 2.0 * length )
+            continue;
+
+        ++nAway;
+
+        for(scalar share=1.0;share>0.05;share*=0.5)
+        {
+            bool touchesBad;
+            scalar ratio;
+            const point candidate = p + share * (target - p);
+            if
+            (
+                modifier.candidatePreservesPositiveCellVolumes
+                (
+                    bpI, candidate, touchesBad, ratio
+                ) && (ratio > 0.1 || share < 0.1)
+            )
+            {
+                modifier.moveBoundaryVertexNoUpdate(bpI, candidate);
+                moved.append(bpI);
+                break;
+            }
+        }
+    }
+
+    modifier.updateGeometry(moved);
+
+    return nAway;
+}
+
 void meshSurfaceMapper::repairRejectedPoints()
 {
     if( rejectedBpI_.empty() ) return;

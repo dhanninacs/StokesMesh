@@ -393,7 +393,9 @@ voronoiMeshGenerator::voronoiMeshGenerator(const Time& time)
         octreePtr_ = new meshOctree(*surfacePtr_);
     }
 
-    meshOctreeCreator(*octreePtr_, meshDict_).createOctreeBoxes();
+    meshOctreeCreator creator(*octreePtr_, meshDict_);
+    creator.avoidWalls();
+    creator.createOctreeBoxes();
 
     generateMesh();
 }

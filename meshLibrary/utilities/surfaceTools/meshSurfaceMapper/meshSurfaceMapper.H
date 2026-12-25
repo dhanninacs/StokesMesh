@@ -450,6 +450,13 @@ public:
         //- Two-patch-edge: project to nearest feature curve point.
         //- Corners/BL/nonmanifold: locked.
         void repairRejectedPoints();
+
+        //- Bring points that are still away from the surface closer to it, to
+        //- the edge or corner they belong to where they have one. A point goes
+        //- as far as its cells allow, so calling this in turns with a volume
+        //- smoother gets it there. Returns the number still away, by more
+        //- than the given share of the edges around it.
+        label approachSurface(const scalar tolerance = 0.02);
 };
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //

@@ -69,7 +69,7 @@ void meshOctreeCreator::setRootCubeSizeAndRefParameters()
 
     const triSurf& surface = octree_.surface();
     boundBox& rootBox = octreeModifier.rootBoxAccess();
-    const point c = (rootBox.max() + rootBox.min()) / 2.0;
+    point c = (rootBox.max() + rootBox.min()) / 2.0;
 
     scalar size = rootBox.max().x() - rootBox.min().x();
     if( (rootBox.max().y() - rootBox.min().y()) > size )
@@ -78,6 +78,19 @@ void meshOctreeCreator::setRootCubeSizeAndRefParameters()
         size = rootBox.max().z() - rootBox.min().z();
 
     size += 0.5 * maxSize;
+
+    if( avoidWalls_ )
+    {
+        const vector shift = shiftFromWalls(c, maxSize);
+
+        if( mag(shift) > VSMALL )
+        {
+            c += shift;
+            size += 2.0 * maxSize;
+            Info << "Moving the octree by " << shift
+                << " to keep flat walls between its planes" << endl;
+        }
+    }
 
     globalRefLevel_ = 0;
     bool finished;
@@ -654,6 +667,91 @@ void meshOctreeCreator::refineInsideAndUnknownBoxes()
     const direction cType = meshOctreeCube::INSIDE + meshOctreeCube::UNKNOWN;
 
     refineBoxes(globalRefLevel_, cType);
+}
+
+void meshOctreeCreator::avoidWalls()
+{
+    avoidWalls_ = true;
+}
+
+vector meshOctreeCreator::shiftFromWalls
+(
+    const point& c,
+    const scalar size
+) const
+{
+    const triSurf& surface = octree_.surface();
+    const pointField& pts = surface.points();
+
+    //- area of the walls square to each axis, by their position in boxes
+    std::map<label, scalar> walls[3];
+    const label nBins = 1000;
+    scalar total(0.0);
+
+    forAll(surface, triI)
+    {
+        const labelledTri& tri = surface[triI];
+        const point& p = pts[tri[0]];
+        const vector a = 0.5 * ((pts[tri[1]] - p) ^ (pts[tri[2]] - p));
+        const scalar area = mag(a);
+        total += area;
+
+        for(direction d=0;d<3;++d)
+        {
+            if( mag(a[d]) > 0.9999 * area )
+            {
+                //- only the position between two planes matters
+                const scalar x = (p[d] - c[d]) / size;
+                walls[d][label((x - std::floor(x)) * nBins + 0.5) % nBins]
+                    += area;
+            }
+        }
+    }
+
+    //- distance to the closest plane, as a share of the boxes' size, for
+    //- boxes of this size and the next two
+    const auto clearance = [&](const direction d, const scalar shift)
+    {
+        scalar least(0.5);
+        for
+        (
+            std::map<label, scalar>::const_iterator it=walls[d].begin();
+            it!=walls[d].end();
+            ++it
+        )
+        {
+            if( it->second < 0.005 * total )
+                continue;
+
+            for(label level=1;level<=4;level*=2)
+            {
+                const scalar x = (scalar(it->first) / nBins - shift) * level;
+                const scalar f = x - std::floor(x);
+                least = Foam::min(least, Foam::min(f, 1.0 - f));
+            }
+        }
+        return least;
+    };
+
+    vector shift(vector::zero);
+    for(direction d=0;d<3;++d)
+    {
+        scalar best = clearance(d, 0.0);
+        if( best > 0.1 )
+            continue;
+
+        for(label i=1;i<48;++i)
+        {
+            const scalar found = clearance(d, scalar(i) / 48.0);
+            if( found > best + 1e-6 )
+            {
+                best = found;
+                shift[d] = size * i / 48.0;
+            }
+        }
+    }
+
+    return shift;
 }
 
 void meshOctreeCreator::createOctreeBoxes()

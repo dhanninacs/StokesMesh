@@ -116,6 +116,24 @@ void tetMeshGenerator::optimiseMeshSurface()
     meshSurfaceOptimizer(mse, *octreePtr_).optimizeSurface();
 }
 
+void tetMeshGenerator::finishMapping()
+{
+    //- Points whose move to the surface was refused, because a cell would have
+    //- turned inside out, get there in turns with the smoother
+    meshOptimizer optimizer(mesh_);
+
+    for(label i=0;i<15;++i)
+    {
+        meshSurfaceEngine mse(mesh_);
+        const label nAway =
+            meshSurfaceMapper(mse, *octreePtr_).approachSurface();
+        Info << "Points away from the surface: " << nAway << endl;
+        if( nAway == 0 )
+            break;
+        optimizer.optimizeMeshFV();
+    }
+}
+
 void tetMeshGenerator::generateBoundaryLayers()
 {
     if( meshDict_.isDict("boundaryLayers") )
@@ -235,6 +253,8 @@ void tetMeshGenerator::generateMesh()
 
             if( flatCellRemover(mesh_).remove() )
                 optimiseMeshSurface();
+
+            finishMapping();
         }
 
         if( controller_.runCurrentStep("boundaryLayerGeneration") )
@@ -342,7 +362,9 @@ tetMeshGenerator::tetMeshGenerator(const Time& time)
         octreePtr_ = new meshOctree(*surfacePtr_);
     }
 
-    meshOctreeCreator(*octreePtr_, meshDict_).createOctreeBoxes();
+    meshOctreeCreator creator(*octreePtr_, meshDict_);
+    creator.avoidWalls();
+    creator.createOctreeBoxes();
 
     generateMesh();
 }

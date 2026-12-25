@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The two sides may differ in area by this share: a curved wall has slightly different facets on each.
-const AREA: f64 = 0.1;
+const AREA: f64 = 0.05;
 
 fn region(case: &Path, name: &str) -> Result<PathBuf> {
     let good = name.starts_with(|c: char| c.is_ascii_alphabetic()) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
@@ -119,6 +119,8 @@ pub fn couple(case: &Path, names: &[&str]) -> Result<String> {
                 p.extra = vec![("neighbourRegion".into(), region.into()), ("neighbourPatch".into(), other.clone())];
                 if !matching {
                     p.extra.push(("method".into(), "intersection".into()));
+                    // Two meshes of a curved wall have their middles a little apart; the areas are checked above
+                    p.extra.push(("matchTolerance".into(), "0.01".into()));
                 }
             }
             rows.push((here, i, j, one.centres.len(), matching));
