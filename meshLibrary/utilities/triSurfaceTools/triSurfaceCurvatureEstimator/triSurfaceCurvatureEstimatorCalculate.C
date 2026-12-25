@@ -344,7 +344,7 @@ void triSurfaceCurvatureEstimator::calculateSurfaceCurvatures()
                     continue;
 
                 otherLabels[regionI].insert(pI);
-                normals[regionI] += surface_[triI].normal(points);
+                normals[regionI] += surface_[triI].area(points);
             }
         }
 
@@ -604,7 +604,7 @@ void triSurfaceCurvatureEstimator::calculateGaussianCurvature()
         const labelledTri& tri = surface_[triI];
         const label region = tri.region();
 
-        const scalar A = mag(tri.normal(points)) + VSMALL;
+        const scalar A = mag(tri.area(points)) + VSMALL;
 
         const edgeList edges = tri.edges();
         vectorField ev(3);

@@ -585,7 +585,10 @@ void correctEdgesBetweenPatches::patchCorrection()
                     // coherence test.
 
                     //- decompose into triangles
-                    const point p = bf.centre(mesh_.points());
+                    // The cast is needed: without it OpenFOAM 14 takes every point of
+                    // the mesh for the corners of this one face
+                    const point p =
+                        bf.centre(static_cast<const pointField&>(mesh_.points()));
 
                     // Diagnostic only: compare the OpenFOAM
                     // area-weighted face centre with the raw vertex

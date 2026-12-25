@@ -104,7 +104,7 @@ inline vector partTet::Sa(const PointField& points) const
         points[data_[3]]
     );
 
-    return tria.normal();
+    return tria.area();
     //return triangle<point, point>(b_, c_, d_).normal();
 }
 
@@ -118,7 +118,7 @@ inline vector partTet::Sb(const PointField& points) const
         points[data_[2]]
     );
 
-    return tria.normal();
+    return tria.area();
     //return triangle<point, point>(a_, d_, c_).normal();
 }
 
@@ -132,7 +132,7 @@ inline vector partTet::Sc(const PointField& points) const
         points[data_[3]]
     );
 
-    return tria.normal();
+    return tria.area();
     //return triangle<point, point>(a_, b_, d_).normal();
 }
 
@@ -146,7 +146,7 @@ inline vector partTet::Sd(const PointField& points) const
         points[data_[1]]
     );
 
-    return tria.normal();
+    return tria.area();
     //return triangle<point, point>(a_, c_, b_).normal();
 }
 

@@ -41,17 +41,26 @@ cartesianMesh
 checkMesh
 ```
 
+## What differs from cfMesh
+
+- Sharp corners and edges are kept: a corner of the mesh sits on the corner of the part.
+- Cells squashed flat against a wall are removed instead of failing `checkMesh`.
+- One layer method for all three volume meshers, with the coverage of each wall reported in the log.
+- About 2.5 times faster than cfMesh-OpenFOAM13 on a 350,000-cell block with four cores.
+- `cornerSnapping damped;` and `boundaryLayerArchitecture` bring back that fork's own behaviour.
+
+[tests](tests) has the parts these are measured on.
+
 ## Known faults
 
-- `tetMesh` can't grow working boundary layers, and can stop on lattice shapes.
-- `pMesh` can leave a broken mesh on lattice shapes.
-- Corners where sharp edges meet can be missed by up to about one cell, even with the edges marked.
-- `cartesianMesh` reports 100% layer coverage when no layers were asked for, and leaves debug files in the case.
+- Narrow wedges, below about 30 degrees, stop a few cells short of the tip.
+- Thin curved passages, as in lattices, need at least four cells across; layers there can leave a few bad faces.
+- Two runs of the same case can differ slightly, because the threads do not always meet in the same order.
 
 ## What comes next
 
-Those faults first. Then faster meshing: checking only what changed, with the heaviest steps rewritten in Rust and run on
-a GPU where that helps. None of that is in this repository yet.
+Those faults, and faster meshing: checking only what changed, with the heaviest steps in Rust and on a GPU where that
+helps. None of that is in this repository yet.
 
 ## Licence
 

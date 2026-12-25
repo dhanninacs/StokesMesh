@@ -236,7 +236,7 @@ scalar meshSurfaceMapper::faceMetricInPatch
     const pointFieldPMG& points = surfaceEngine_.points();
 
     vector centre=vector::zero; forAll(bf,_pi) centre+=points[bf[_pi]]; centre/=bf.size();
-    vector area=vector::zero; const point& _p0a=points[bf[0]]; for(label _pi=1;_pi<bf.size()-1;++_pi) area+=(points[bf[_pi]]-_p0a)^(points[bf[_pi+1]]-_p0a);
+    vector area=vector::zero; const point& _p0a=points[bf[0]]; for(label _pi=1;_pi<bf.size()-1;++_pi) area+=0.5*((points[bf[_pi]]-_p0a)^(points[bf[_pi+1]]-_p0a));
 
     point projCentre;
     scalar dSq;
@@ -273,7 +273,7 @@ scalar meshSurfaceMapper::faceMetricInPatch
                 projPoints[pI],
                 projPoints[bf.fcIndex(pI)],
                 projCentre
-            ).normal();
+            ).area();
     }
 
     return magSqr(centre - projCentre) + mag(mag(projArea) - mag(area));

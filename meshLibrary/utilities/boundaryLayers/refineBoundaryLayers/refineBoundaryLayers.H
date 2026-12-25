@@ -196,7 +196,7 @@ class refineBoundaryLayers
         // ============================================================
 
         labelHashSet neutralSeamBackoffMeshPoints_;
-        label neutralSeamBackoffMaxLayers_;
+        label neutralSeamBackoffMaxLayers_ = 5;
 
 
         //- gap conflict arbitration data for local split-edge layer capping.

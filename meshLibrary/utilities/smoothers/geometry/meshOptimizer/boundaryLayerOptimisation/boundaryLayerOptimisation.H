@@ -111,11 +111,11 @@ class boundaryLayerOptimisation
 
         //- minimum thickness as fraction of initial hair length
         //- default 1e-4; prevents catastrophic near-zero BL collapse
-        scalar minThicknessFraction_;
+        scalar minThicknessFraction_ = 1e-4;
 
         //- maximum thickness variation propagation iterations
         //- default 100
-        label maxThicknessIterations_;
+        label maxThicknessIterations_ = 100;
 
     // Private member functions
         //- access to mesh surface
