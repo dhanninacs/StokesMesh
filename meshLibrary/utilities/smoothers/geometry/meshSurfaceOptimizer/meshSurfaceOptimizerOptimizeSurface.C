@@ -25,6 +25,7 @@ Description
 
 \*---------------------------------------------------------------------------*/
 
+#include "diagnosticFile.H"
 #include "demandDrivenData.H"
 #include "meshSurfaceOptimizer.H"
 #include "meshSurfaceEngineModifier.H"
@@ -648,6 +649,9 @@ bool meshSurfaceOptimizer::untangleSurface
     auto untangleVolumeLineage =
     [&](const word& stageName, const label outerI, const label innerI)
     {
+        if( !diagnosticFile::enabled() )
+            return;
+
         labelHashSet negVolCells;
 
         polyMeshGenChecks::checkCellVolumes

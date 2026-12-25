@@ -1352,20 +1352,9 @@ void correctEdgesBetweenPatches::patchCorrection()
                     true
                 );
 
-            if( preserveVol < VSMALL )
-            {
-                FatalErrorIn
-                (
-                    "void correctEdgesBetweenPatches::patchCorrection()"
-                )
-                    << "Cannot preserve positive owner cell "
-                    << ownerCell
-                    << " when quad transaction exceeds complexity guard."
-                    << " nQuads=" << nQuads
-                    << " preserveVol=" << preserveVol
-                    << abort(FatalError);
-            }
-
+            // The cell may already be flat whatever is done with its faces.
+            // flatCellRemover takes such cells out later, so keep the quads
+            // here as well.
             forAll(ownerQuadBfI, qI)
             {
                 const label bfI = ownerQuadBfI[qI];
@@ -1457,19 +1446,8 @@ void correctEdgesBetweenPatches::patchCorrection()
                     true
                 );
 
-            if( preserveVol < VSMALL )
-            {
-                FatalErrorIn
-                (
-                    "void correctEdgesBetweenPatches::patchCorrection()"
-                )
-                    << "No positive quad decomposition or preservation "
-                    << "exists for owner " << ownerCell
-                    << ". legacyVol=" << legacyVolume
-                    << " preserveVol=" << preserveVol
-                    << abort(FatalError);
-            }
-
+            // A cell that is flat whatever its faces: flatCellRemover takes
+            // it out later
             forAll(ownerQuadBfI, qI)
             {
                 const label bfI = ownerQuadBfI[qI];

@@ -348,6 +348,11 @@ bool checkCellVolumes
 
     label nNegVolCells = 0;
 
+    # ifdef USE_OMP
+    # pragma omp parallel for if( cells.size() > 1000 && !report ) \
+    schedule(static) reduction(min : minVolume) reduction(max : maxVolume) \
+    reduction(+ : nNegVolCells)
+    # endif
     forAll(cells, cellI)
     {
         const cell& c = cells[cellI];
@@ -378,7 +383,12 @@ bool checkCellVolumes
                     << cellI << ".  Volume = " << cellVol << endl;
 
             if( setPtr )
+            {
+                # ifdef USE_OMP
+                # pragma omp critical(negativeVolumeCells)
+                # endif
                 setPtr->insert(cellI);
+            }
 
             ++nNegVolCells;
         }

@@ -2421,6 +2421,10 @@ static void cfmitchV10DStageSkewAudit
     // Always force exact geometry reconstruction first.
     mesh.clearAddressingData();
 
+    // Checking the whole mesh takes longer than the stage it follows
+    if( !diagnosticFile::enabled() )
+        return;
+
     CFMitchOFHardQuality q;
 
     evaluateOpenFOAMHardQuality
@@ -2633,6 +2637,9 @@ void cartesianMeshGenerator::mapMeshToSurface()
     auto surfaceProjectionLineage =
     [&](const word& stageName)
     {
+        if( !diagnosticFile::enabled() )
+            return;
+
         labelHashSet negVolCells;
 
         polyMeshGenChecks::checkCellVolumes
@@ -21702,8 +21709,11 @@ void cartesianMeshGenerator::generateMesh()
             writeLineageCSV("preBL");
 
             CFMitchOFHardQuality preBLCreateOF;
-            evaluateOpenFOAMHardQuality(mesh_, preBLCreateOF);
-            printOpenFOAMCandidateQuality("PRE_BL_CREATE", preBLCreateOF);
+            if( diagnosticFile::enabled() )
+            {
+                evaluateOpenFOAMHardQuality(mesh_, preBLCreateOF);
+                printOpenFOAMCandidateQuality("PRE_BL_CREATE", preBLCreateOF);
+            }
 
             generateBoundaryLayers();
 
@@ -21714,8 +21724,11 @@ void cartesianMeshGenerator::generateMesh()
             );
 
             CFMitchOFHardQuality postBLCreateOF;
-            evaluateOpenFOAMHardQuality(mesh_, postBLCreateOF);
-            printOpenFOAMCandidateQuality("POST_BL_CREATE", postBLCreateOF);
+            if( diagnosticFile::enabled() )
+            {
+                evaluateOpenFOAMHardQuality(mesh_, postBLCreateOF);
+                printOpenFOAMCandidateQuality("POST_BL_CREATE", postBLCreateOF);
+            }
 
             writeLineageCSV("postBLCreate");
         }
@@ -21733,8 +21746,11 @@ void cartesianMeshGenerator::generateMesh()
                  << " negVol=" << meshOptNegBefore.size()
                  << endl;
             CFMitchOFHardQuality preFinalOptOF;
-            evaluateOpenFOAMHardQuality(mesh_, preFinalOptOF);
-            printOpenFOAMCandidateQuality("PRE_FINAL_OPT", preFinalOptOF);
+            if( diagnosticFile::enabled() )
+            {
+                evaluateOpenFOAMHardQuality(mesh_, preFinalOptOF);
+                printOpenFOAMCandidateQuality("PRE_FINAL_OPT", preFinalOptOF);
+            }
 
             cfmitchV10DStageSkewAudit
             (
@@ -21752,8 +21768,11 @@ void cartesianMeshGenerator::generateMesh()
 
             mesh_.clearAddressingData();
             CFMitchOFHardQuality postFinalOptOF;
-            evaluateOpenFOAMHardQuality(mesh_, postFinalOptOF);
-            printOpenFOAMCandidateQuality("POST_FINAL_OPT", postFinalOptOF);
+            if( diagnosticFile::enabled() )
+            {
+                evaluateOpenFOAMHardQuality(mesh_, postFinalOptOF);
+                printOpenFOAMCandidateQuality("POST_FINAL_OPT", postFinalOptOF);
+            }
 
             projectSurfaceAfterBackScaling();
 
@@ -23887,8 +23906,11 @@ void cartesianMeshGenerator::generateMesh()
                  << " badPyramids=" << pyrBeforeRenumber.size() << endl;
 
             CFMitchOFHardQuality preRenumberOF;
-            evaluateOpenFOAMHardQuality(mesh_, preRenumberOF);
-            printOpenFOAMCandidateQuality("PRE_RENUMBER", preRenumberOF);
+            if( diagnosticFile::enabled() )
+            {
+                evaluateOpenFOAMHardQuality(mesh_, preRenumberOF);
+                printOpenFOAMCandidateQuality("PRE_RENUMBER", preRenumberOF);
+            }
 
             // Print pre-renumber bad pyramid face/cell IDs so they can be
             // queried against postRefBL_cellProvenance.csv (also pre-renumber).

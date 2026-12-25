@@ -77,120 +77,68 @@ scalar meshSurfaceEngineModifier::rawCellVolumeWithPoint
 
     const pointFieldPMG& points = mesh.points();
     const faceListPMG& faces = mesh.faces();
-    const cellListPMG& cells = mesh.cells();
+    const cell& c = mesh.cells()[cellI];
     const labelList& owner = mesh.owner();
 
-    const cell& c = cells[cellI];
+    // The face areas of a closed cell sum to zero, so the pyramids may stand
+    // on any point. One of the cell's own keeps the numbers small, and saves
+    // the pass over the cell, and the memory, that its centre would need.
+    const point origin = points[faces[c[0]][0]];
 
-    List<point> localFCentres(c.size());
-    List<vector> localFAreas(c.size());
+    auto at = [&](const label ptI) -> vector
+    {
+        return
+            substituteCandidate && ptI == movedGlobalPtI
+          ? vector(candidate - origin)
+          : vector(points[ptI] - origin);
+    };
 
-    vector cEst = vector::zero;
+    scalar sum(0.0);
 
     forAll(c, cfI)
     {
         const label faceI = c[cfI];
         const face& f = faces[faceI];
-
-        auto pt =
-        [&]
-        (
-            const label ptI
-        ) -> point
-        {
-            if
-            (
-                substituteCandidate &&
-                ptI == movedGlobalPtI
-            )
-            {
-                return candidate;
-            }
-
-            return point(points[ptI]);
-        };
-
-        point fCtr;
-        vector fArea;
-
         const label nPoints = f.size();
+
+        scalar pyramid;
 
         if( nPoints == 3 )
         {
-            const point p0 = pt(f[0]);
-            const point p1 = pt(f[1]);
-            const point p2 = pt(f[2]);
+            const vector p0 = at(f[0]), p1 = at(f[1]), p2 = at(f[2]);
 
-            fCtr = (1.0/3.0)*(p0 + p1 + p2);
-            fArea = 0.5*((p1 - p0)^(p2 - p0));
+            pyramid = 0.5 * (((p1 - p0) ^ (p2 - p0)) & p0);
         }
         else
         {
-            vector sumN = vector::zero;
-            scalar sumA = 0.0;
-            vector sumAc = vector::zero;
+            vector middle = at(f[0]);
+            for(label pI=1;pI<nPoints;++pI)
+                middle += at(f[pI]);
+            middle /= nPoints;
 
-            point fCentre = pt(f[0]);
+            vector area(vector::zero), moment(vector::zero);
+            scalar size(0.0);
 
-            for(label pi=1; pi<nPoints; ++pi)
+            vector current = at(f[nPoints-1]);
+            for(label pI=0;pI<nPoints;++pI)
             {
-                fCentre += pt(f[pi]);
-            }
-
-            fCentre /= nPoints;
-
-            for(label pi=0; pi<nPoints; ++pi)
-            {
-                const point curPoint = pt(f[pi]);
-                const point nextPoint = pt(f.nextLabel(pi));
-
-                const vector fc3 =
-                    curPoint + nextPoint + fCentre;
-
-                const vector n =
-                    (nextPoint - curPoint)^
-                    (fCentre - curPoint);
-
+                const vector next = at(f[pI]);
+                const vector n = (next - current) ^ (middle - current);
                 const scalar a = mag(n);
 
-                sumN += n;
-                sumA += a;
-                sumAc += a*fc3;
+                area += n;
+                size += a;
+                moment += a * (current + next + middle);
+                current = next;
             }
 
-            fCtr =
-                (1.0/3.0)*sumAc/(sumA + VSMALL);
-
-            fArea = 0.5*sumN;
+            pyramid = 0.5 * (area & moment) / (3.0 * (size + VSMALL));
         }
 
-        localFCentres[cfI] = fCtr;
-        localFAreas[cfI] = fArea;
-
-        cEst += fCtr;
+        sum += owner[faceI] == cellI ? pyramid : -pyramid;
     }
 
-    cEst /= scalar(c.size());
-
-    scalar cellVol = 0.0;
-
-    forAll(c, cfI)
-    {
-        const label faceI = c[cfI];
-
-        scalar pyr3Vol =
-            localFAreas[cfI] &
-            (localFCentres[cfI] - cEst);
-
-        if( owner[faceI] != cellI )
-        {
-            pyr3Vol *= -1.0;
-        }
-
-        cellVol += pyr3Vol;
-    }
-
-    return cellVol/3.0;
+    return sum / 3.0;
 }
 
 
@@ -259,8 +207,10 @@ bool meshSurfaceEngineModifier::candidatePreservesPositiveCellVolumes
 
         if
         (
+            // Not just positive: a millionth of a cell is only rounding away
+            // from inside out
             oldVol >= VSMALL &&
-            newVol < VSMALL
+            newVol < Foam::max(1e-6*oldVol, VSMALL)
         )
         {
             return false;
