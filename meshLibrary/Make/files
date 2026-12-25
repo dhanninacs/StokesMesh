@@ -168,6 +168,7 @@ $(polyMeshGen2DEngine)/polyMeshGen2DEngine.C
 $(coordinateModification)/coordinateModification.C
 $(coordinateModification)/newCoordinateModification.C
 $(coordinateModification)/planeScaling.C
+$(coordinateModification)/gradedPlane.C
 $(coordinateModification)/boxScaling.C
 
 $(edgeMeshGeometryModification)/edgeMeshGeometryModification.C
@@ -418,6 +419,7 @@ $(objectRefinement)/lineRefinement.C
 $(objectRefinement)/coneRefinement.C
 $(objectRefinement)/boxRefinement.C
 $(objectRefinement)/hollowConeRefinement.C
+$(objectRefinement)/taperedBoxRefinement.C
 
 $(triSurface2DCheck)/triSurface2DCheck.C
 

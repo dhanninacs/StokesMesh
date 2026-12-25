@@ -11,7 +11,7 @@ from pathlib import Path
 
 import numpy as np
 import run_parts
-from stacks import patch_width, read, stacks
+from stacks import cells, patch_width, read, stacks
 
 TESTS = {}
 
@@ -172,6 +172,52 @@ def sizes_from_a_file(b):
     cloud = run_parts.points_of(r["case"])
     near = np.all((cloud > (-0.6, 0.7, 0)) & (cloud < (-0.42, 0.78, 0.08)), axis=1).sum()
     assert near > 60 and r["cells"] < 2 * plain["cells"], f"{near} points there"
+
+
+def refined_volume(case, size):
+    """Volume of the region where cells are no larger than size, from the points' spacing."""
+    centres, volumes = cells(case)
+    return centres[volumes < 1.3 * size**3], volumes[volumes < 1.3 * size**3]
+
+
+@feature
+def sizes_in_a_tapered_box(b):
+    shape = "type taperedBox; cellSize 0.05; p0 (-0.9 0.6 0); p1 (1.6 0.6 0); side (0 1 0); size0 (0.1 0.2); size1 (0.4 1.2);"
+    r = b.mesh("taper", "cartesianMesh", "balls", "maxCellSize 0.1; objectRefinements { t { %s } }" % shape)
+    centres, _ = refined_volume(r["case"], 0.05)
+    centres = centres[centres[:, 1] > 0.35]
+    # The top of the box rises from 0.1 to 0.6 along its length, and one ring of cells is added around it
+    for x, top in ((-0.6, 0.16), (0.35, 0.35), (1.4, 0.56)):
+        reach = np.abs(centres[np.abs(centres[:, 0] - x) < 0.1][:, 2]).max()
+        assert top - 0.06 < reach < top + 0.16, f"refined up to {reach} at x = {x}, the box ends at {top}"
+
+
+@feature
+def sizes_inside_a_surface(b):
+    from make_parts import ball, write
+
+    path = (b.work / "influence.stl").resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write(path, {"ball": ball(np.array([1.1, 0.4, 0.4]), 0.35, 8)})
+    asked = 'maxCellSize 0.1; surfaceMeshRefinement { b { surfaceFile "%s"; cellSize 0.0499; refineInside yes; } }' % path
+    r = b.mesh("influence", "cartesianMesh", "balls", asked)
+    centres, volumes = cells(r["case"])
+    deep = np.linalg.norm(centres - (1.1, 0.4, 0.4), axis=1) < 0.25
+    assert volumes[deep].max() < 1.5 * 0.05**3, "large cells were left inside"
+    assert deep.sum() > 0.8 * 4.19 * 0.25**3 / 0.05**3
+
+
+@feature
+def stretching_from_a_plane(b):
+    asked = """maxCellSize 0.1; anisotropicSources { p { type gradedPlane; origin (0 0 0.25); normal (0 0 1);
+        scalingFactor 0.2; scalingDistance 0.04; gradingDistance 0.1; bothSides yes; } }"""
+    r = b.mesh("graded", "cartesianMesh", "slot", asked)
+    z = np.sort(cells(r["case"])[0][:, 2])
+    levels = np.array([g.mean() for g in np.split(z, np.where(np.diff(z) > 0.004)[0] + 1) if len(g) > 50])
+    steps = np.diff(levels)
+    middle = np.argmin(np.abs(levels - 0.25))
+    assert steps[middle] < 0.03 and steps[0] > 0.04 and steps[-1] > 0.04, f"steps {np.round(steps, 3)}"
+    assert max(np.max(steps[1:] / steps[:-1]), np.max(steps[:-1] / steps[1:])) < 2.6, f"steps {np.round(steps, 3)}"
 
 
 def main():

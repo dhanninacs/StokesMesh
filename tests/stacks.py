@@ -26,6 +26,32 @@ def read(case):
     return points, faces, owner, neighbour, patches
 
 
+def cells(case):
+    """Centre and volume of every cell."""
+    points, faces, owner, neighbour, _ = read(case)
+    n = max(owner.max(), neighbour.max()) + 1
+    middle, count = np.zeros((n, 3)), np.zeros(n)
+    centres, areas = np.zeros((len(faces), 3)), np.zeros((len(faces), 3))
+    for i, f in enumerate(faces):
+        p = points[f]
+        c = p.mean(0)
+        tri = np.cross(p - c, np.roll(p, -1, 0) - c) / 2
+        areas[i] = tri.sum(0)
+        w = np.linalg.norm(tri, axis=1)
+        centres[i] = ((p + np.roll(p, -1, 0) + c) / 3 * w[:, None]).sum(0) / max(w.sum(), 1e-300)
+    inner = len(neighbour)
+    for who, sel in ((owner, slice(None)), (neighbour, slice(0, inner))):
+        np.add.at(middle, who, centres[sel])
+        np.add.at(count, who, 1)
+    middle /= count[:, None]
+    volume, moment = np.zeros(n), np.zeros((n, 3))
+    for who, sel, sign in ((owner, slice(None), 1), (neighbour, slice(0, inner), -1)):
+        v = sign * np.einsum("ij,ij->i", areas[sel], centres[sel] - middle[who]) / 3
+        np.add.at(volume, who, v)
+        np.add.at(moment, who, v[:, None] * (0.75 * centres[sel] + 0.25 * middle[who]))
+    return moment / volume[:, None], volume
+
+
 def patch_width(case, patch, smallest=False):
     """Typical width of a patch's faces: the square root of their area."""
     points, faces, _, _, patches = read(case)
