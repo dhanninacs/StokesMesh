@@ -39,6 +39,13 @@ jobs:
           python3 tests/make_parts.py parts
           python3 tests/run_parts.py parts work --against tests/expected.json --json results.json
         shell: bash
+      - name: Test the stokesmesh tool
+        run: cargo test --release --manifest-path rust/Cargo.toml
+      - name: Measure each feature
+        run: |
+          source /opt/openfoam14/etc/bashrc
+          python3 tests/run_features.py parts features
+        shell: bash
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -46,3 +53,4 @@ jobs:
           path: |
             results.json
             work/*/log.*
+            features/*/log.*

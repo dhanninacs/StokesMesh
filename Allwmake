@@ -7,3 +7,11 @@ wmake all executables
 
 # Compile utilities
 wmake all utilities
+
+# The stokesmesh tool, where Rust is installed
+if command -v cargo > /dev/null 2>&1; then
+    cargo build --release --manifest-path rust/Cargo.toml \
+     && cp "${CARGO_TARGET_DIR:-rust/target}/release/stokesmesh" "$FOAM_USER_APPBIN/"
+else
+    echo "Rust is not installed: skipping the stokesmesh tool (see rust/README.md)"
+fi
