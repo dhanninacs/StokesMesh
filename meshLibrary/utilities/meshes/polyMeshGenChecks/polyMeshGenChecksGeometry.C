@@ -23,6 +23,7 @@ License
 
 \*---------------------------------------------------------------------------*/
 
+#include "inOrder.H"
 #include "polyMeshGenChecks.H"
 #include "polyMeshGenAddressing.H"
 #include "pyramidPointFaceRef.H"
@@ -2242,6 +2243,8 @@ label findBadFacesRelaxed
         activeFacePtr
     );
 
+    help::inOrder(badFaces);
+
     const label nBadFaces = returnReduce(badFaces.size(), sumOp<label>());
 
     return nBadFaces;
@@ -2293,6 +2296,8 @@ label findBadFaces
         activeFacePtr
     );
 
+    help::inOrder(badFaces);
+
     const label nBadFaces = returnReduce(badFaces.size(), sumOp<label>());
 
     return nBadFaces;
@@ -2325,6 +2330,8 @@ label findLowQualityFaces
         &badFaces,
         activeFacePtr
     );
+
+    help::inOrder(badFaces);
 
     const label nBadFaces = returnReduce(badFaces.size(), sumOp<label>());
 
@@ -2387,6 +2394,8 @@ label findWorstQualityFaces
 
     Info << "Maximum skewness in the mesh is " << maxSkew
          << " selecting faces with skewness greater than " << warnSkew << endl;
+
+    help::inOrder(badFaces);
 
     const label nBadFaces = returnReduce(badFaces.size(), sumOp<label>());
 

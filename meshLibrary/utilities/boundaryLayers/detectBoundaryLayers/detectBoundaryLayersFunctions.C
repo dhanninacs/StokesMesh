@@ -958,14 +958,18 @@ void detectBoundaryLayers::generateHairEdges()
     const VRWGraph& pFaces = mse.pointFaces();
     const labelList& bp = mse.bp();
 
+    // Each thread takes one stretch of the faces, and the stretches are put
+    // together in that order, so the edges are always numbered the same
     # ifdef USE_OMP
+    List<edgeLongList> edgesOfThread(omp_get_max_threads());
+
     # pragma omp parallel if( bFaces.size() > 1000 )
     # endif
     {
         edgeLongList localEdges;
 
         # ifdef USE_OMP
-        # pragma omp for schedule(dynamic, 100)
+        # pragma omp for schedule(static)
         # endif
         forAll(bFaces, bfI)
         {
@@ -995,25 +999,18 @@ void detectBoundaryLayers::generateHairEdges()
         }
 
         # ifdef USE_OMP
-        //- find the starting element for this thread
-        label startEl;
-        # pragma omp critical
-        {
-            startEl = hairEdges_.size();
-
-            hairEdges_.setSize(startEl+localEdges.size());
-        }
-
-        # pragma omp barrier
-
-        //- copy the local data to splitEdges_
-        forAll(localEdges, i)
-            hairEdges_[startEl++] = localEdges[i];
+        edgesOfThread[omp_get_thread_num()].transfer(localEdges);
         # else
         //- just transfer the data to splitEdges_
         hairEdges_.transfer(localEdges);
         # endif
     }
+
+    # ifdef USE_OMP
+    forAll(edgesOfThread, threadI)
+        forAll(edgesOfThread[threadI], i)
+            hairEdges_.append(edgesOfThread[threadI][i]);
+    # endif
 
     //- filter out duplicate edges
     VRWGraph pHairEdges;

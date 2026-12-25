@@ -189,6 +189,8 @@ void createFundamentalSheetsJFS::createSheetsAtFeatureEdges()
 
     # ifdef USE_OMP
     const label nThreads = omp_get_max_threads();
+    // put together in the order of the faces, whichever thread is first
+    List<LongList<labelPair> > frontOfThread(nThreads);
     # pragma omp parallel num_threads(nThreads)
     # endif
     {
@@ -196,7 +198,7 @@ void createFundamentalSheetsJFS::createSheetsAtFeatureEdges()
         LongList<labelPair> localFront;
 
         # ifdef USE_OMP
-        # pragma omp for
+        # pragma omp for schedule(static)
         # endif
         forAll(facePatch, bfI)
         {
@@ -220,23 +222,18 @@ void createFundamentalSheetsJFS::createSheetsAtFeatureEdges()
             }
         }
 
-        label frontStart(-1);
         # ifdef USE_OMP
-        # pragma omp critical
+        frontOfThread[omp_get_thread_num()].transfer(localFront);
+        # else
+        front.transfer(localFront);
         # endif
-        {
-            frontStart = front.size();
-            front.setSize(front.size()+localFront.size());
-        }
-
-        # ifdef USE_OMP
-        # pragma omp barrier
-        # endif
-
-        //- copy the local front into the global front
-        forAll(localFront, lfI)
-            front[frontStart+lfI] = localFront[lfI];
     }
+
+    # ifdef USE_OMP
+    forAll(frontOfThread, threadI)
+        forAll(frontOfThread[threadI], i)
+            front.append(frontOfThread[threadI][i]);
+    # endif
 
     # ifdef DEBUGSheets
     const label fId = mesh_.addFaceSubset("facesForFundamentalSheets");

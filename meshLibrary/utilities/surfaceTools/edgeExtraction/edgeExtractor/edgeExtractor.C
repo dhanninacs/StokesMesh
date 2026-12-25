@@ -25,6 +25,7 @@ Description
 
 \*---------------------------------------------------------------------------*/
 
+#include "inOrder.H"
 #include "error.H"
 #include "polyMeshGenModifier.H"
 #include "edgeExtractor.H"
@@ -596,6 +597,8 @@ void edgeExtractor::findFaceCandidates
         # endif
     }
 
+    help::inOrder(faceCandidates);
+
     if( deleteOtherFacePatchPtr )
         deleteDemandDrivenData(otherFacePatchPtr);
 }
@@ -1030,7 +1033,6 @@ bool edgeExtractor::distributeBoundaryFacesNormalAlignment()
             label newPatch(-1);
             DynList<scalar> normalAlignment(allNeiPatches.size());
             DynList<scalar> distanceSq(allNeiPatches.size());
-            scalar maxDSq(0.0);
             forAll(allNeiPatches, i)
             {
                 point pMap;
@@ -1049,7 +1051,13 @@ bool edgeExtractor::distributeBoundaryFacesNormalAlignment()
                     p
                 );
 
-                maxDSq = Foam::max(dSq, maxDSq);
+                //- a patch with no triangle anywhere near cannot be the one
+                if( nearestTriangle < 0 )
+                {
+                    normalAlignment[i] = -1.0;
+                    distanceSq[i] = VGREAT;
+                    continue;
+                }
 
                 //- calculate normal vectors
                 vector tn = surf[nearestTriangle].normal(sPoints);
@@ -1073,20 +1081,15 @@ bool edgeExtractor::distributeBoundaryFacesNormalAlignment()
                 bestAlign = Foam::max(bestAlign, normalAlignment[i]);
 
             const scalar alignTol(0.05);   //- tune vs EDGEAUDIT zigzag/noProj
-            scalar maxAlignment(0.0);
+            scalar nearestSq(VGREAT);
             forAll(allNeiPatches, i)
             {
-                if( normalAlignment[i] < (bestAlign - alignTol) )
+                if( normalAlignment[i] < Foam::max(bestAlign - alignTol, 0.0) )
                     continue;
 
-                const scalar metric
-                (
-                    sqrt(maxDSq / (distanceSq[i] + VSMALL))
-                );
-
-                if( metric > maxAlignment )
+                if( distanceSq[i] < nearestSq )
                 {
-                    maxAlignment = metric;
+                    nearestSq = distanceSq[i];
                     newPatch = allNeiPatches[i];
                 }
             }

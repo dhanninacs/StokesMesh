@@ -533,7 +533,34 @@ void partTetMesh::updateVerticesSMP(const List<LongList<labelledPoint> >& np)
 
         # pragma omp flush(updateType)
 
-        //- update coordinates of CELLCENTRE and FACECENTRE vertices
+        // Faces first and cells after them: the centre of a cell is found from
+        // those of its faces, which another thread could still be moving
+        # pragma omp for schedule(dynamic, 20)
+        # endif
+        forAll(updateType, pI)
+        {
+            if( (updateType[pI] & FACECENTRE) && !(updateType[pI] & CELLCENTRE) )
+            {
+                point centre(vector::zero);
+                scalar faceArea(0.0);
+                forAllRow(pointTets_, pI, ptI)
+                {
+                    const partTet& tet = tets_[pointTets_(pI, ptI)];
+                    point c(vector::zero);
+                    for(label i=0;i<3;++i)
+                        c += points_[tet[i]];
+                    c /= 3;
+                    const scalar area = Foam::mag(tet.Sd(points_)) + VSMALL;
+
+                    centre += c * area;
+                    faceArea += area;
+                }
+
+                points_[pI] = centre / faceArea;
+            }
+        }
+
+        # ifdef USE_OMP
         # pragma omp for schedule(dynamic, 20)
         # endif
         forAll(updateType, pI)
@@ -553,25 +580,6 @@ void partTetMesh::updateVerticesSMP(const List<LongList<labelledPoint> >& np)
                 }
 
                 points_[pI] = centre / cellVol;
-            }
-            else if( updateType[pI] & FACECENTRE )
-            {
-                point centre(vector::zero);
-                scalar faceArea(0.0);
-                forAllRow(pointTets_, pI, ptI)
-                {
-                    const partTet& tet = tets_[pointTets_(pI, ptI)];
-                    point c(vector::zero);
-                    for(label i=0;i<3;++i)
-                        c += points_[tet[i]];
-                    c /= 3;
-                    const scalar area = Foam::mag(tet.Sd(points_)) + VSMALL;
-
-                    centre += c * area;
-                    faceArea += area;
-                }
-
-                points_[pI] = centre / faceArea;
             }
         }
     }
