@@ -23,6 +23,7 @@ License
 
 \*---------------------------------------------------------------------------*/
 
+#include "inOrder.H"
 #include "polyMeshGenChecks.H"
 #include "polyMeshGenAddressing.H"
 #include "pyramidPointFaceRef.H"
@@ -348,6 +349,11 @@ bool checkCellVolumes
 
     label nNegVolCells = 0;
 
+    # ifdef USE_OMP
+    # pragma omp parallel for if( cells.size() > 1000 && !report ) \
+    schedule(static) reduction(min : minVolume) reduction(max : maxVolume) \
+    reduction(+ : nNegVolCells)
+    # endif
     forAll(cells, cellI)
     {
         const cell& c = cells[cellI];
@@ -378,7 +384,12 @@ bool checkCellVolumes
                     << cellI << ".  Volume = " << cellVol << endl;
 
             if( setPtr )
+            {
+                # ifdef USE_OMP
+                # pragma omp critical(negativeVolumeCells)
+                # endif
                 setPtr->insert(cellI);
+            }
 
             ++nNegVolCells;
         }
@@ -2232,6 +2243,8 @@ label findBadFacesRelaxed
         activeFacePtr
     );
 
+    help::inOrder(badFaces);
+
     const label nBadFaces = returnReduce(badFaces.size(), sumOp<label>());
 
     return nBadFaces;
@@ -2283,6 +2296,8 @@ label findBadFaces
         activeFacePtr
     );
 
+    help::inOrder(badFaces);
+
     const label nBadFaces = returnReduce(badFaces.size(), sumOp<label>());
 
     return nBadFaces;
@@ -2315,6 +2330,8 @@ label findLowQualityFaces
         &badFaces,
         activeFacePtr
     );
+
+    help::inOrder(badFaces);
 
     const label nBadFaces = returnReduce(badFaces.size(), sumOp<label>());
 
@@ -2377,6 +2394,8 @@ label findWorstQualityFaces
 
     Info << "Maximum skewness in the mesh is " << maxSkew
          << " selecting faces with skewness greater than " << warnSkew << endl;
+
+    help::inOrder(badFaces);
 
     const label nBadFaces = returnReduce(badFaces.size(), sumOp<label>());
 

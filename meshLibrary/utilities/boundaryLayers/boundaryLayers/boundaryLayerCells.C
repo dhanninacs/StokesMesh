@@ -25,6 +25,7 @@ Description
 
 \*---------------------------------------------------------------------------*/
 
+#include "diagnosticFile.H"
 #include "boundaryLayers.H"
 #include "OFstream.H"
 #include "meshSurfaceEngine.H"
@@ -118,7 +119,7 @@ void boundaryLayers::createLayerCells(const labelList& patchLabels)
     //- CAP_FACE_USAGE_AUDIT: CSV for all cap-touched faces (local OFstream)
     const bool writeCapFaceAtlas =
         useHardBLBLCapCells_ && !capSideVrtMap_.empty();
-    OFstream capFaceAuditOs("blCapCellFaceUsageAtlas.csv");
+    diagnosticFile capFaceAuditOs("blCapCellFaceUsageAtlas.csv");
     if( writeCapFaceAtlas )
         capFaceAuditOs << "bfI,patchName,pKey,nPoints,nCapSide,nCollapsed,"
                        << "fullyCollapsed" << nl;
@@ -127,7 +128,7 @@ void boundaryLayers::createLayerCells(const labelList& patchLabels)
     //- Gated by useHardBLBLReducedCells_ (no topology change yet)
     const bool writeReducedDryRun =
         useHardBLBLReducedCells_ && !capSideVrtMap_.empty();
-    OFstream capReducedDryRunOs("blCapReducedCellDryRunAtlas.csv");
+    diagnosticFile capReducedDryRunOs("blCapReducedCellDryRunAtlas.csv");
     if( writeReducedDryRun )
         capReducedDryRunOs
             << "bfI,patchName,pKey,nPoints,nCapSide,nCollapsed,"
@@ -250,7 +251,7 @@ void boundaryLayers::createLayerCells(const labelList& patchLabels)
     //- ASYMMETRIC EDGE ATLAS: diagnostic for EDGE_UNSAFE cases
     const bool writeAsymAtlas =
         enableReducedCellTopology && useHardBLBLCapVertexInsertion_;
-    OFstream capAsymOs("blCapAsymmetricEdgeAtlas.csv");
+    diagnosticFile capAsymOs("blCapAsymmetricEdgeAtlas.csv");
     if( writeAsymAtlas )
         capAsymOs
             << "edgeI,bfI,bfPatch,neiFace,neiPatch,"
@@ -611,7 +612,7 @@ void boundaryLayers::createLayerCells(const labelList& patchLabels)
 
     //- Legacy interface atlas disabled
     const bool writeInterfaceAtlas = false;
-    OFstream capInterfaceOs("blCapReducedInterfaceAtlas.csv");
+    diagnosticFile capInterfaceOs("blCapReducedInterfaceAtlas.csv");
     if( writeInterfaceAtlas )
         capInterfaceOs
             << "bfI,bfIPatch,edgeI,pI,neiFace,neiPatch,"
@@ -713,7 +714,7 @@ void boundaryLayers::createLayerCells(const labelList& patchLabels)
         // protrusions/pinches to test whether the remaining artifact is
         // located at the suppressed multi-way clusters.
         {
-            OFstream suppressedOs("suppressedClusterVertices.csv");
+            diagnosticFile suppressedOs("suppressedClusterVertices.csv");
             suppressedOs << "vertexLabel,x,y,z,nTargets,targetLabels" << nl;
 
             for

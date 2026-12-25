@@ -1,0 +1,121 @@
+{
+ "ell_hex": {
+  "mesher": "cartesianMesh",
+  "exit": 0,
+  "cells": 3887,
+  "ok": true,
+  "volume_error_pct": -0.0,
+  "corners_missed": 0
+ },
+ "ell_hex_fine": {
+  "mesher": "cartesianMesh",
+  "exit": 0,
+  "cells": 52419,
+  "ok": true,
+  "volume_error_pct": -0.0,
+  "corners_missed": 0
+ },
+ "ell_marked": {
+  "mesher": "cartesianMesh",
+  "exit": 0,
+  "cells": 3889,
+  "ok": true,
+  "volume_error_pct": -0.0,
+  "corners_missed": 0
+ },
+ "ell_layers": {
+  "mesher": "cartesianMesh",
+  "exit": 0,
+  "cells": 8899,
+  "ok": true,
+  "volume_error_pct": -0.0,
+  "corners_missed": 0
+ },
+ "wedge_hex": {
+  "mesher": "cartesianMesh",
+  "exit": 0,
+  "cells": 3901,
+  "ok": true,
+  "volume_error_pct": -2.489,
+  "corners_missed": 3
+ },
+ "pipe_hex": {
+  "mesher": "cartesianMesh",
+  "exit": 0,
+  "cells": 5716,
+  "ok": true,
+  "volume_error_pct": -0.342
+ },
+ "pipe_layers": {
+  "mesher": "cartesianMesh",
+  "exit": 0,
+  "cells": 9048,
+  "ok": true,
+  "volume_error_pct": -0.343
+ },
+ "gyroid_hex": {
+  "mesher": "cartesianMesh",
+  "exit": 0,
+  "cells": 13561,
+  "ok": false,
+  "volume_error_pct": -8.136
+ },
+ "ell_tet": {
+  "mesher": "tetMesh",
+  "exit": 0,
+  "cells": 24130,
+  "ok": true,
+  "volume_error_pct": 0.012,
+  "corners_missed": 0
+ },
+ "pipe_tet": {
+  "mesher": "tetMesh",
+  "exit": 0,
+  "cells": 31000,
+  "ok": true,
+  "volume_error_pct": -0.318
+ },
+ "pipe_tet_layers": {
+  "mesher": "tetMesh",
+  "exit": 0,
+  "cells": 41974,
+  "ok": true,
+  "volume_error_pct": -0.324
+ },
+ "gyroid_tet": {
+  "mesher": "tetMesh",
+  "exit": 0,
+  "cells": 74055,
+  "ok": true,
+  "volume_error_pct": 1.191
+ },
+ "ell_poly": {
+  "mesher": "pMesh",
+  "exit": 0,
+  "cells": 8553,
+  "ok": true,
+  "volume_error_pct": -0.002,
+  "corners_missed": 2
+ },
+ "pipe_poly": {
+  "mesher": "pMesh",
+  "exit": 0,
+  "cells": 9655,
+  "ok": true,
+  "volume_error_pct": -0.398
+ },
+ "pipe_poly_layers": {
+  "mesher": "pMesh",
+  "exit": 0,
+  "cells": 14617,
+  "ok": true,
+  "volume_error_pct": -0.398
+ },
+ "gyroid_poly": {
+  "mesher": "pMesh",
+  "exit": 0,
+  "cells": 19312,
+  "ok": true,
+  "volume_error_pct": -5.424
+ }
+}

@@ -9,6 +9,7 @@
   extrusion coordinate swap and before contact-line smoothing or rollback.
 \*---------------------------------------------------------------------------*/
 
+#include "diagnosticFile.H"
 #include "boundaryLayers.H"
 #include "OFstream.H"
 
@@ -237,7 +238,7 @@ void boundaryLayers::writeCFMitchHeightAtlas
         "cfmitchHeightAtlas_" + passName + ".csv"
     );
 
-    OFstream os(atlasName);
+    diagnosticFile os(atlasName);
 
     os
         << "bpI,meshPoint,patch,nActivePatches,"

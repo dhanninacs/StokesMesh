@@ -25,6 +25,7 @@ Description
 
 \*---------------------------------------------------------------------------*/
 
+#include "diagnosticFile.H"
 #include "refineBoundaryLayers.H"
 #include "polyMeshGenAddressing.H"
 #include "meshSurfaceEngine.H"
@@ -4519,7 +4520,7 @@ void refineBoundaryLayers::generateNewCells()
               + Foam::name(v52aInvocation)
               + ".csv"
             );
-            OFstream v52aCsv(v52aCsvName);
+            diagnosticFile v52aCsv(v52aCsvName);
             v52aCsv
                 << "parentCell,baseFace,patch,patchType,requestedLayers,"
                 << "safeLayers,firstUnsafeLayer,failureMask,invalid,negative,"
@@ -6888,7 +6889,7 @@ void refineBoundaryLayers::generateNewCells()
       + ".csv"
     );
 
-    OFstream v10iType2BirthCsv(v10iCsvName);
+    diagnosticFile v10iType2BirthCsv(v10iCsvName);
 
     v10iType2BirthCsv
         << "invocation,cell,parent,refType,localChild,"
@@ -7007,7 +7008,7 @@ void refineBoundaryLayers::generateNewCells()
       + ".csv"
     );
 
-    OFstream v10jCsv(v10jCsvName);
+    diagnosticFile v10jCsv(v10jCsvName);
 
     v10jCsv
         << "invocation,cell,parent,localChild,"

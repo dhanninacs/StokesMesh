@@ -424,6 +424,15 @@ void triSurf::readSurface(const fileName& fName)
 
         //- copy patches
         triSurfFacets::patches_ = copySurface.patches();
+
+        //- an STL does not say what its patches are, and OpenFOAM reads that
+        //- as `empty`, the type of a 2D mesh's front and back: every mesh
+        //- made from it failed checkMesh
+        forAll(triSurfFacets::patches_, patchI)
+        {
+            if( triSurfFacets::patches_[patchI].geometricType() == "empty" )
+                triSurfFacets::patches_[patchI].geometricType() = "patch";
+        }
     }
 }
 

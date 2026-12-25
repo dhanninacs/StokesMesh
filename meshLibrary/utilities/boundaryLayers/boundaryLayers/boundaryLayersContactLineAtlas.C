@@ -12,6 +12,7 @@
     any asymmetric vertex assignment.
 \*---------------------------------------------------------------------------*/
 
+#include "diagnosticFile.H"
 #include "boundaryLayers.H"
 #include "meshSurfaceEngine.H"
 #include "meshSurfacePartitioner.H"
@@ -298,7 +299,7 @@ void boundaryLayers::writeBLContactLineAtlas() const
         else if( patchRole_[pI] == 2 ) isNeutral[pI] = true;
     }
 
-    OFstream os("blContactLineAtlas.csv");
+    diagnosticFile os("blContactLineAtlas.csv");
     os << "edgeI,bp0,bp1,xMid,yMid,zMid,"
        << "patchA,patchB,"
        << "nBL,nTerm,nNeutral,"
@@ -363,7 +364,7 @@ void boundaryLayers::writeBLContactLineAtlas() const
     }
 
     Info << "BL contact line atlas: wrote " << nWritten
-         << " contact edges to blContactLineAtlas.csv"
+         << (diagnosticFile::enabled() ? " contact edges to blContactLineAtlas.csv" : " (diagnostics are off)")
          << " skipped edgeFaces{0=" << nSkipEdgeFaces0
          << ",1=" << nSkipEdgeFaces1
          << ",gt2=" << nSkipEdgeFacesGt2 << "}" << endl;
@@ -521,7 +522,7 @@ void boundaryLayers::writeCapCellRoutingAtlas() const
     const labelList& bPoints = mse.boundaryPoints();
     const pointFieldPMG& points = mesh_.points();
 
-    OFstream os("blCapCellRoutingAtlas.csv");
+    diagnosticFile os("blCapCellRoutingAtlas.csv");
     os << "bpI,meshPointI,x,y,z,"
        << "endwallPatch,bladePatch,"
        << "endwallPKey,bladePKey,"
@@ -611,7 +612,7 @@ void boundaryLayers::writeCapCellRoutingAtlas() const
            << findBLisEW << "," << findBLisBL << nl;
     }
 
-    Info << "BL cap cell routing atlas written to blCapCellRoutingAtlas.csv"
+    Info << (diagnosticFile::enabled() ? "BL cap cell routing atlas written to blCapCellRoutingAtlas.csv" : " (diagnostics are off)")
          << endl;
 }
 
@@ -631,7 +632,7 @@ void boundaryLayers::writeCapCellGeometryDryRun() const
     const VRWGraph& pFaces = mse.pointFaces();
     const VRWGraph& pointPoints = mse.pointPoints();
 
-    OFstream os("blCapCellGeometryDryRun.csv");
+    diagnosticFile os("blCapCellGeometryDryRun.csv");
     os << "bpI,meshPointI,x,y,z,"
        << "endwallPatch,bladePatch,"
        << "endwallPKey,bladePKey,"
@@ -720,7 +721,7 @@ void boundaryLayers::writeCapCellGeometryDryRun() const
     }
 
     Info << "BL cap cell geometry dry-run: wrote " << nWritten
-         << " rows to blCapCellGeometryDryRun.csv"
+         << (diagnosticFile::enabled() ? " rows to blCapCellGeometryDryRun.csv" : " (diagnostics are off)")
          << " (invalidNormal=" << nInvalidNormal << ")" << endl;
 }
 

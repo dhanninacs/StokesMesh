@@ -25,6 +25,7 @@ Description
 
 \*---------------------------------------------------------------------------*/
 
+#include "diagnosticFile.H"
 #include "decomposeCells.H"
 #include "demandDrivenData.H"
 #include "polyMeshGenAddressing.H"
@@ -57,6 +58,9 @@ void decomposeCells::decomposeMesh(const boolList& decomposeCell)
     auto decomposeVolumeLineage =
     [&](const word& stageName)
     {
+        if( !diagnosticFile::enabled() )
+            return;
+
         labelHashSet negVolCells;
 
         polyMeshGenChecks::checkCellVolumes
@@ -107,6 +111,9 @@ void decomposeCells::decomposeMesh(const boolList& decomposeCell)
         const word& stageName
     )
     {
+        if( !diagnosticFile::enabled() )
+            return;
+
         const cellListPMG& dCells =
             mesh_.cells();
 

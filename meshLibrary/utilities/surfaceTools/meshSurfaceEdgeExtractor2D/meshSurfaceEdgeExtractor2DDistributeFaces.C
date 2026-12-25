@@ -125,7 +125,10 @@ void meshSurfaceEdgeExtractor2D::distributeBoundaryFaces()
         else
         {
             //- this face is active
-            const point c = f.centre(points);
+            // The cast is needed: without it OpenFOAM 14 takes every point of
+            // the mesh for the corners of this one face
+            const point c =
+                f.centre(static_cast<const pointField&>(points));
 
             //- find the patch index of the nearest location on the surface mesh
             point mapPoint;

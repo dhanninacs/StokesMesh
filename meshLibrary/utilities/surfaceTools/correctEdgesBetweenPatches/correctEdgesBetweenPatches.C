@@ -25,6 +25,7 @@ Description
 
 \*---------------------------------------------------------------------------*/
 
+#include "diagnosticFile.H"
 #include "correctEdgesBetweenPatches.H"
 #include "demandDrivenData.H"
 #include "meshSurfaceEngine.H"
@@ -106,6 +107,9 @@ correctEdgesBetweenPatches::correctEdgesBetweenPatches(polyMeshGen& mesh)
     auto topologyLineage =
     [&](const word& stageName)
     {
+        if( !diagnosticFile::enabled() )
+            return;
+
         labelHashSet negVolCells;
 
         polyMeshGenChecks::checkCellVolumes

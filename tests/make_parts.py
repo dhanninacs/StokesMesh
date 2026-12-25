@@ -1,0 +1,152 @@
+#!/usr/bin/env python3
+"""Write the synthetic test parts as STL. Standard library and numpy only; every part is defined by
+a formula, so its exact volume, corners and sharp edges are known.
+
+    python3 make_parts.py <folder>
+"""
+
+import json
+import math
+import sys
+from pathlib import Path
+
+import numpy as np
+
+
+def rotate(points, a=17.0, b=11.0):
+    """Turn a part so that it does not line up with the mesher's own cells."""
+    a, b = math.radians(a), math.radians(b)
+    rz = np.array([[math.cos(a), -math.sin(a), 0], [math.sin(a), math.cos(a), 0], [0, 0, 1]])
+    rx = np.array([[1, 0, 0], [0, math.cos(b), -math.sin(b)], [0, math.sin(b), math.cos(b)]])
+    return np.asarray(points, float) @ rz.T @ rx.T
+
+
+def prism(polygon, triangles, height):
+    """The named faces of an extruded polygon (counter-clockwise), and its corners."""
+    n = len(polygon)
+    low = [(x, y, 0.0) for x, y in polygon]
+    high = [(x, y, height) for x, y in polygon]
+    faces = {
+        "bottom": [(low[i], low[k], low[j]) for i, j, k in triangles],
+        "top": [(high[i], high[j], high[k]) for i, j, k in triangles],
+    }
+    for i in range(n):
+        j = (i + 1) % n
+        faces[f"side{i}"] = [(low[i], low[j], high[j]), (low[i], high[j], high[i])]
+    return faces, low + high
+
+
+def pipe(radius, length, around=96, along=48):
+    """A straight pipe: curved wall, two flat ends."""
+    at = lambda i, z: (  # noqa: E731
+        radius * math.cos(math.tau * (i % around) / around),
+        radius * math.sin(math.tau * (i % around) / around),
+        z,
+    )
+    faces = {"wall": [], "inlet": [], "outlet": []}
+    for i in range(around):
+        for j in range(along):
+            z0, z1 = length * j / along, length * (j + 1) / along
+            a, b, c, d = at(i, z0), at(i + 1, z0), at(i + 1, z1), at(i, z1)
+            faces["wall"] += [(a, b, c), (a, c, d)]
+        faces["inlet"].append(((0, 0, 0), at(i + 1, 0), at(i, 0)))
+        faces["outlet"].append(((0, 0, length), at(i, length), at(i + 1, length)))
+    return faces
+
+
+def tetra_surface(value, points, inside_low=True):
+    """Triangles of value = 0 over a grid split into tetrahedra: closed when the grid's rim is
+    outside the body. `value` and `points` are (n, n, n) and (n, n, n, 3)."""
+    corner = [(0, 0, 0), (1, 0, 0), (1, 1, 0), (0, 1, 0), (0, 0, 1), (1, 0, 1), (1, 1, 1), (0, 1, 1)]
+    tets = [(0, 5, 1, 6), (0, 1, 2, 6), (0, 2, 3, 6), (0, 3, 7, 6), (0, 7, 4, 6), (0, 4, 5, 6)]
+    n = value.shape[0] - 1
+    grid = np.stack(np.meshgrid(*[np.arange(n)] * 3, indexing="ij"), -1).reshape(-1, 3)
+    out = []
+    flat, xyz, m = value.ravel(), points.reshape(-1, 3), value.shape[0]
+    ident = lambda c: ((grid + c) @ np.array([m * m, m, 1]))  # noqa: E731
+    ids = np.stack([ident(np.array(c)) for c in corner], 1)
+    for tet in tets:
+        t = ids[:, tet]
+        v = flat[t]
+        inside = v < 0
+        for pattern in range(1, 15):
+            bits = np.array([(pattern >> k) & 1 for k in range(4)], bool)
+            rows = t[(inside == bits).all(1)]
+            if not len(rows):
+                continue
+            ins, outs = np.where(bits)[0], np.where(~bits)[0]
+            def cut(a, b, rows=rows):
+                lo, hi = np.minimum(rows[:, a], rows[:, b]), np.maximum(rows[:, a], rows[:, b])
+                s = flat[lo] / (flat[lo] - flat[hi])
+                return xyz[lo] + s[:, None] * (xyz[hi] - xyz[lo])
+            if len(ins) == 1:
+                polys = [[cut(ins[0], o) for o in outs]]
+            elif len(ins) == 3:
+                polys = [[cut(i, outs[0]) for i in ins]]
+            else:
+                q = [cut(ins[0], outs[0]), cut(ins[0], outs[1]), cut(ins[1], outs[1]), cut(ins[1], outs[0])]
+                polys = [[q[0], q[1], q[2]], [q[0], q[2], q[3]]]
+            away = xyz[rows[:, outs]].mean(1) - xyz[rows[:, ins]].mean(1)
+            for a, b, c in polys:
+                flip = np.einsum("ij,ij->i", np.cross(b - a, c - a), away) < 0
+                tri = np.stack([a, np.where(flip[:, None], c, b), np.where(flip[:, None], b, c)], 1)
+                out.append(tri)
+    return np.concatenate(out)
+
+
+def gyroid(cells=1.5, wall=0.55, n=44):
+    """One fluid of a gyroid lattice in a unit box: thin curved passages, the hard case."""
+    s = np.linspace(-0.05, 1.05, n + 1)
+    x, y, z = np.meshgrid(s, s, s, indexing="ij")
+    k = math.tau * cells
+    g = np.sin(k * x) * np.cos(k * y) + np.sin(k * y) * np.cos(k * z) + np.sin(k * z) * np.cos(k * x)
+    box = np.max(np.abs(np.stack([x, y, z]) - 0.5), 0) - 0.4871
+    value = np.maximum((wall - g) / k, box)
+    return tetra_surface(value + 1e-12, np.stack([x, y, z], -1))
+
+
+def write(path, faces):
+    with open(path, "w") as out:
+        for name, triangles in faces.items():
+            out.write(f"solid {name}\n")
+            for t in triangles:
+                n = np.cross(np.subtract(t[1], t[0]), np.subtract(t[2], t[0]))
+                n = n / (np.linalg.norm(n) or 1.0)
+                out.write("facet normal %.9g %.9g %.9g\n outer loop\n" % tuple(n))
+                out.writelines("  vertex %.9g %.9g %.9g\n" % tuple(v) for v in t)
+                out.write(" endloop\nendfacet\n")
+            out.write(f"endsolid {name}\n")
+
+
+def volume(faces):
+    t = np.concatenate([np.asarray(f, float).reshape(-1, 3, 3) for f in faces.values()])
+    return float(np.einsum("ij,ij->i", t[:, 0], np.cross(t[:, 1], t[:, 2])).sum() / 6)
+
+
+def main(folder):
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    facts = {}
+
+    def add(name, faces, corners=()):
+        write(folder / f"{name}.stl", faces)
+        facts[name] = {"volume": volume(faces), "corners": [list(map(float, c)) for c in corners]}
+
+    def turned(faces, corners):
+        return {k: [rotate(t) for t in v] for k, v in faces.items()}, rotate(corners)
+
+    ell = [(0, 0), (2, 0), (2, 1), (1, 1), (1, 2), (0, 2)]
+    faces, corners = turned(*prism(ell, [(0, 1, 2), (0, 2, 3), (0, 3, 4), (0, 4, 5)], 1.0))
+    add("ell", faces, corners)
+    add("ell_one_wall", {"walls": [t for f in faces.values() for t in f]}, corners)
+    wedge = [(0, 0), (2, 0), (0.6, 0.7)]
+    add("wedge", *turned(*prism(wedge, [(0, 1, 2)], 1.0)))
+    add("pipe", {k: [rotate(t) for t in v] for k, v in pipe(0.5, 3.0).items()})
+    add("gyroid", {"walls": list(gyroid())})
+    (folder / "parts.json").write_text(json.dumps(facts, indent=1))
+    for name, f in facts.items():
+        print(name, "volume %.6f" % f["volume"], len(f["corners"]), "corners")
+
+
+if __name__ == "__main__":
+    main(sys.argv[1])

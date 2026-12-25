@@ -25,6 +25,7 @@ Description
 
 \*---------------------------------------------------------------------------*/
 
+#include "inOrder.H"
 #include "meshSurfaceCheckInvertedVertices.H"
 #include "meshSurfacePartitioner.H"
 #include "boolList.H"
@@ -403,6 +404,8 @@ void meshSurfaceCheckInvertedVertices::checkVertices()
             invertedVertices_.insert(bPoints[bpI]);
         }
     }
+
+    help::inOrder(invertedVertices_);
 }
 
 // * * * * * * * * * * * * * * * * Constructors  * * * * * * * * * * * * * * //

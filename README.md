@@ -41,17 +41,30 @@ cartesianMesh
 checkMesh
 ```
 
+## What differs from cfMesh-OpenFOAM13
+
+- **Shape.** Corners and edges of the part are kept. A block with sharp edges lost 0.8 % of its volume before and less
+  than 0.001 % now, at 10 cells per side.
+- **Meshes that pass.** Cells squashed flat against a wall are taken out, patches from an STL are no longer typed
+  `empty`, and `cartesian2DMesh` works again.
+- **Layers.** One method for all three volume meshers. The log says how many layers each wall received.
+- **Speed.** 25 s instead of 62 s for a block of about 350,000 cells, on four cores of an Intel N95.
+- **The same mesh every time.** Two runs of the same case give the same points and faces.
+
+`cornerSnapping damped;` and `boundaryLayerArchitecture legacyEnhanced;` (or `constraintPlanner`) bring back what that
+fork did for blade passages. [tests](tests) has the parts these figures come from.
+
 ## Known faults
 
-- `tetMesh` can't grow working boundary layers, and can stop on lattice shapes.
-- `pMesh` can leave a broken mesh on lattice shapes.
-- Corners where sharp edges meet can be missed by up to about one cell, even with the edges marked.
-- `cartesianMesh` reports 100% layer coverage when no layers were asked for, and leaves debug files in the case.
+- Narrow wedges stop a few cells short of the tip.
+- Thin curved passages, as in lattices, need at least four cells across. Coarser meshes there lose volume, and can keep
+  one or two badly skewed faces.
+- `pMesh` can miss a corner by part of a cell.
 
 ## What comes next
 
-Those faults first. Then faster meshing: checking only what changed, with the heaviest steps rewritten in Rust and run on
-a GPU where that helps. None of that is in this repository yet.
+Those faults first. No single step takes more than about an eighth of the time any more, so moving parts of it to a GPU
+would gain little; a much faster mesher needs a new core. That is planned in Rust, and is not in this repository yet.
 
 ## Licence
 

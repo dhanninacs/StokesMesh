@@ -49,13 +49,7 @@ void quadricFitting::calculateNormalVector()
 
     //- Estimate the normal as the eigenvector associated
     //- with the smallest eigenvalue.
-    //
-    //- OpenFOAM eigenVectors(symmTensor) internally sorts the
-    //- eigenvalues into ascending order and stores the corresponding
-    //- eigenvectors as tensor rows.  Therefore the first row
-    //- (xx, xy, xz) is the eigenvector for the smallest eigenvalue.
-    const tensor evMat = eigenVectors(mat);
-    normal_ = vector(evMat.xx(), evMat.xy(), evMat.xz());
+    normal_ = symmEigen(mat).vectorOf(0);
 }
 
 void quadricFitting::calculateCoordinateSystem()

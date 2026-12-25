@@ -129,9 +129,8 @@ void meshOctreeAddressing::createOctreePoints() const
     pointField& octreePoints = *octreePointsPtr_;
 
     const label nLeaves = nodeLabels.size();
-    # ifdef USE_OMP
-    # pragma omp parallel for schedule(guided, 100)
-    # endif
+    // Not in parallel: up to eight cubes give the same point, each with its
+    // own rounding, and which one is kept must not depend on the threads
     for(label cubeI=0;cubeI<nLeaves;++cubeI)
     {
         if( nodeLabels.sizeOfRow(cubeI) == 0 )

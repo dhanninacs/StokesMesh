@@ -25,6 +25,7 @@ Description
 
 \*---------------------------------------------------------------------------*/
 
+#include "diagnosticFile.H"
 #include "demandDrivenData.H"
 #include "meshSurfaceEngineModifier.H"
 #include "polyMeshGenAddressing.H"
@@ -688,7 +689,7 @@ void meshSurfaceMapper::mapVerticesOntoSurface(const labelLongList& nodesToMap)
             {
                 fileName fName(name + word("_call")
                     + Foam::name(rejCallCount) + word(".vtk"));
-                OFstream os(fName);
+                diagnosticFile os(fName);
                 os<<"# vtk DataFile Version 2.0\n"<<name
                   <<"\nASCII\nDATASET POLYDATA\n";
                 os<<"POINTS "<<bpList.size()<<" float\n";
@@ -831,7 +832,7 @@ void meshSurfaceMapper::mapVerticesOntoSurfacePatches
         {
             if( count <= 0 ) return;
             fileName fName(name + word("_call") + Foam::name(callCount) + word(".vtk"));
-            OFstream os(fName);
+            diagnosticFile os(fName);
             os << "# vtk DataFile Version 2.0\n";
             os << name << "\n";
             os << "ASCII\n";
@@ -1360,7 +1361,8 @@ void meshSurfaceMapper::mapVerticesOntoSurfacePatches
     // Phase 3: corner snap -- project CLS_CORNER points to nearest
     // incident feature curve endpoint before mapCorners runs.
     // Points successfully snapped are removed from selectedCorners.
-    if( featureSegs.size() > 0 )
+    // Exact corners are handled by mapCorners() below.
+    if( featureSegs.size() > 0 && !exactCorners_ )
     {
         const VRWGraph& ppGraph2 = surfaceEngine_.pointPoints();
         const bool debugCornerSnap = false;  // set true to diagnose corner snap

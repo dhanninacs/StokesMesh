@@ -25,6 +25,9 @@ Description
 
 \*---------------------------------------------------------------------------*/
 
+#include "IOdictionary.H"
+#include "objectRegistry.H"
+#include "Time.H"
 #include "meshSurfaceMapper.H"
 #include "meshSurfaceEngine.H"
 #include "meshSurfacePartitioner.H"
@@ -83,6 +86,29 @@ void meshSurfaceMapper::clearOut()
     deleteDemandDrivenData(surfPartitionerPtr_);
 }
 
+void meshSurfaceMapper::readSettings()
+{
+    const Time& runTime = surfaceEngine_.mesh().returnTime();
+
+    if( !runTime.foundObject<IOdictionary>("meshDict") )
+        return;
+
+    const dictionary& meshDict =
+        runTime.lookupObject<IOdictionary>("meshDict");
+
+    if( !meshDict.found("cornerSnapping") )
+        return;
+
+    const word how(meshDict.lookup("cornerSnapping"));
+
+    if( how != "exact" && how != "damped" )
+        FatalErrorIn("void meshSurfaceMapper::readSettings()")
+            << "cornerSnapping is " << how << " in meshDict."
+            << " Valid values are exact and damped" << exit(FatalError);
+
+    exactCorners_ = (how == "exact");
+}
+
 // * * * * * * * * * * * * * * * * Constructors  * * * * * * * * * * * * * * //
 
 meshSurfaceMapper::meshSurfaceMapper
@@ -100,6 +126,8 @@ meshSurfaceMapper::meshSurfaceMapper
     sourceFeatureGraphPtr_(NULL),
     snapMinPyramidHeight_(1e-10)
 {
+    readSettings();
+
     if( Pstream::parRun() )
     {
         //- allocate bpAtProcs and other addressing
@@ -121,6 +149,8 @@ meshSurfaceMapper::meshSurfaceMapper
     surfPartitionerPtr_(NULL),
     sourceFeatureGraphPtr_(NULL)
 {
+    readSettings();
+
     if( Pstream::parRun() )
     {
         //- allocate bpAtProcs and other addressing

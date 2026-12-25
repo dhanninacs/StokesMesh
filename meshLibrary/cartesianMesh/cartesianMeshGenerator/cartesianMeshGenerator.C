@@ -25,6 +25,9 @@ Description
 
 \*---------------------------------------------------------------------------*/
 
+#include "flatCellRemover.H"
+#include "plainLayers.H"
+#include "diagnosticFile.H"
 #include "cartesianMeshGenerator.H"
 #include "pyramidPointFaceRef.H"
 #include "tetPointRef.H"
@@ -514,12 +517,41 @@ static word selectedBoundaryLayerArchitecture
     const dictionary& meshDict
 )
 {
-    word architecture("legacyEnhanced");
+    // cfMesh's own layers unless the case asks for something only the other
+    // methods read. On plain walls they keep the shape better, leave better
+    // cells and are several times faster (tests/README.md).
+    word architecture("classicCfMesh");
 
     if( meshDict.isDict("boundaryLayers") )
     {
         const dictionary& bndLayers =
             meshDict.subDict("boundaryLayers");
+
+        const wordList classicKeys
+        {
+            "nLayers",
+            "thicknessRatio",
+            "maxFirstLayerThickness",
+            "allowDiscontinuity",
+            "patchBoundaryLayers",
+            "optimiseLayer",
+            "optimiseLayerBuffer",
+            "untangleLayers",
+            "optimisationParameters",
+            "cornerSnapRelaxation",
+            "boundaryLayerArchitecture"
+        };
+
+        forAllConstIter(dictionary, bndLayers, iter)
+        {
+            bool known(false);
+            forAll(classicKeys, i)
+                if( iter().keyword() == classicKeys[i] )
+                    known = true;
+
+            if( !known )
+                architecture = "legacyEnhanced";
+        }
 
         if( bndLayers.found("boundaryLayerArchitecture") )
         {
@@ -2386,6 +2418,10 @@ static void cfmitchV10DStageSkewAudit
     // Always force exact geometry reconstruction first.
     mesh.clearAddressingData();
 
+    // Checking the whole mesh takes longer than the stage it follows
+    if( !diagnosticFile::enabled() )
+        return;
+
     CFMitchOFHardQuality q;
 
     evaluateOpenFOAMHardQuality
@@ -2598,6 +2634,9 @@ void cartesianMeshGenerator::mapMeshToSurface()
     auto surfaceProjectionLineage =
     [&](const word& stageName)
     {
+        if( !diagnosticFile::enabled() )
+            return;
+
         labelHashSet negVolCells;
 
         polyMeshGenChecks::checkCellVolumes
@@ -3596,101 +3635,7 @@ void cartesianMeshGenerator::generateBoundaryLayers()
 
     if( architecture == "classicCfMesh" )
     {
-        Info
-            << "CFMITCH ARCHITECTURE: classicCfMesh"
-            << " boundary-layer generation"
-            << " baseline=9d60e8b"
-            << endl;
-
-        classicBoundaryLayers bl(mesh_);
-
-        // Modern patch selection adapter for the frozen 9d60e8b
-        // classic BL engine.
-        //
-        // Effective nLayers > 0  -> create BL topology.
-        // Effective nLayers <= 0 -> no BL topology at all.
-        //
-        // This fixes the historical behaviour where addLayerForAllPatches()
-        // created one initial layer even on patches later configured with
-        // nLayers=0.
-        const dictionary& bndLayers =
-            meshDict_.subDict("boundaryLayers");
-
-        label globalNLayers = 1;
-
-        if( bndLayers.found("nLayers") )
-            globalNLayers =
-                readLabel(bndLayers.lookup("nLayers"));
-
-        const dictionary* patchLayersPtr = NULL;
-
-        if( bndLayers.isDict("patchBoundaryLayers") )
-        {
-            patchLayersPtr =
-                &bndLayers.subDict("patchBoundaryLayers");
-        }
-
-        const PtrList<boundaryPatch>& boundaries =
-            mesh_.boundaries();
-
-        wordList activePatchNames(boundaries.size());
-        label nActive = 0;
-
-        forAll(boundaries, patchI)
-        {
-            const word& patchName =
-                boundaries[patchI].patchName();
-
-            label nLayers = globalNLayers;
-
-            if
-            (
-                patchLayersPtr
-             && patchLayersPtr->isDict(patchName)
-            )
-            {
-                const dictionary& patchDict =
-                    patchLayersPtr->subDict(patchName);
-
-                if( patchDict.found("nLayers") )
-                {
-                    nLayers =
-                        readLabel
-                        (
-                            patchDict.lookup("nLayers")
-                        );
-                }
-            }
-
-            if( nLayers > 0 )
-            {
-                activePatchNames[nActive++] =
-                    patchName;
-            }
-
-            Info
-                << "CLASSIC_PATCH_SELECTION patch="
-                << patchName
-                << " nLayers=" << nLayers
-                << " createInitialLayer="
-                << (nLayers > 0 ? "yes" : "no")
-                << endl;
-        }
-
-        activePatchNames.setSize(nActive);
-
-        Info
-            << "CLASSIC_PATCH_SELECTION activePatches="
-            << activePatchNames
-            << endl;
-
-        bl.addLayerForPatches(activePatchNames);
-
-        Info
-            << "CFMITCH ARCHITECTURE: classicCfMesh"
-            << " boundary-layer generation complete"
-            << endl;
-
+        plainLayers::add(mesh_, meshDict_);
         return;
     }
 
@@ -4152,34 +4097,7 @@ void cartesianMeshGenerator::refBoundaryLayers()
      && selectedBoundaryLayerArchitecture(meshDict_) == "classicCfMesh"
     )
     {
-        Info
-            << "CFMITCH ARCHITECTURE: classicCfMesh"
-            << " boundary-layer refinement"
-            << " baseline=9d60e8b"
-            << endl;
-
-        classicRefineBoundaryLayers refLayers(mesh_);
-
-        classicRefineBoundaryLayers::readSettings
-        (
-            meshDict_,
-            refLayers
-        );
-
-        refLayers.refineLayers();
-
-        labelLongList pointsInLayer;
-        refLayers.pointsInBndLayer(pointsInLayer);
-
-        meshOptimizer mOpt(mesh_);
-        mOpt.lockPoints(pointsInLayer);
-
-        Info
-            << "CFMITCH ARCHITECTURE: classicCfMesh"
-            << " boundary-layer refinement complete"
-            << " lockedPoints=" << pointsInLayer.size()
-            << endl;
-
+        plainLayers::refine(mesh_, meshDict_);
         return;
     }
 
@@ -5014,7 +4932,7 @@ refLayers.setNeutralLayerScaleAtMeshPoint
             const labelList& prov = refLayers.cellToBaseBndFace();
             if( prov.size() > 0 )
             {
-                OFstream provOs("postRefBL_cellProvenance.csv");
+                diagnosticFile provOs("postRefBL_cellProvenance.csv");
                 provOs << "cellI,primaryBfI" << nl;
 
                 label nMapped = 0;
@@ -5027,7 +4945,7 @@ refLayers.setNeutralLayerScaleAtMeshPoint
                 }
 
                 Info << "postRefBL provenance: mappedCells=" << nMapped
-                     << " wrote postRefBL_cellProvenance.csv" << endl;
+                     << (diagnosticFile::enabled() ? " wrote postRefBL_cellProvenance.csv" : " (diagnostics are off)") << endl;
 
                 // ---- BLCOVERAGE_AUDIT PROV_BASE (construction coverage) ----
                 {
@@ -5086,7 +5004,7 @@ refLayers.setNeutralLayerScaleAtMeshPoint
                 label nWithProv = 0;
                 label nNoProv = 0;
 
-                OFstream seedOs("postRefBL_badPyramidProvenance.csv");
+                diagnosticFile seedOs("postRefBL_badPyramidProvenance.csv");
                 seedOs << "badFaceI,side,cellI,primaryBfI" << nl;
 
                 const labelList& own = mesh_.owner();
@@ -5141,16 +5059,16 @@ refLayers.setNeutralLayerScaleAtMeshPoint
                      << " withProv=" << nWithProv
                      << " noProv=" << nNoProv
                      << " uniqueSeedBfI=" << provenanceSeedBfI.size()
-                     << " wrote postRefBL_badPyramidProvenance.csv"
+                     << (diagnosticFile::enabled() ? " wrote postRefBL_badPyramidProvenance.csv" : " (diagnostics are off)")
                      << endl;
 
-                OFstream seedBfOs("postRefBL_provenanceSeedBfI.csv");
+                diagnosticFile seedBfOs("postRefBL_provenanceSeedBfI.csv");
                 seedBfOs << "bfI" << nl;
                 forAllConstIter(labelHashSet, provenanceSeedBfI, sit)
                     seedBfOs << sit.key() << nl;
 
                 Info << "postRefBL provenance seed bfI written to "
-                     << "postRefBL_provenanceSeedBfI.csv" << endl;
+                     << (diagnosticFile::enabled() ? "postRefBL_provenanceSeedBfI.csv" : " (diagnostics are off)") << endl;
 
                 // Junction classification diagnostic.
                 // Local PatchRoleMap -- no persistent state, no mesh change.
@@ -11887,7 +11805,7 @@ refLayers3.setNeutralLayerScaleAtMeshPoint
                     );
                 };
 
-                OFstream v10fCsv
+                diagnosticFile v10fCsv
                 (
                     "CFMITCH_V10F_internalSkewProvenance.csv"
                 );
@@ -20428,7 +20346,7 @@ void cartesianMeshGenerator::optimiseFinalMesh()
             // Write causal CSV
             if( blockedReprojMeshPts.size() > 0 )
             {
-                OFstream csvOs("postOptimizerReprojCausalPoints.csv");
+                diagnosticFile csvOs("postOptimizerReprojCausalPoints.csv");
                 csvOs << "meshPtI,bpI,patchI,"
                       << "oldX,oldY,oldZ,snapX,snapY,snapZ,dispMag" << nl;
                 forAll(bPtsR, bpI)
@@ -20457,7 +20375,7 @@ void cartesianMeshGenerator::optimiseFinalMesh()
                 }
                 Info << "postOptimizerReproj: "
                      << blockedReprojMeshPts.size()
-                     << " blocked points written to postOptimizerReprojCausalPoints.csv"
+                     << (diagnosticFile::enabled() ? " blocked points written to postOptimizerReprojCausalPoints.csv" : " (diagnostics are off)")
                      << endl;
             }
         }
@@ -21610,6 +21528,20 @@ void cartesianMeshGenerator::generateMesh()
 
             optimiseMeshSurface();
 
+            if( flatCellRemover(mesh_).remove() )
+            {
+                // The sets below hold boundary-point labels, which have
+                // changed with the surface
+                boundaryLayers blDetect(mesh_, meshDict_);
+                blDetect.detectBLNoBlTransitionEdges();
+                blNoBlEdgePoints_ = blDetect.blNoBlEdgePoints();
+                blNoBlPointPatch_ = blDetect.blNoBlPointPatch();
+                blNeutralEdgePoints_ = blDetect.blNeutralEdgePoints();
+                blNeutralPointPatch_ = blDetect.blNeutralPointPatch();
+
+                optimiseMeshSurface();
+            }
+
             cfmitchV10DStageSkewAudit
             (
                 mesh_,
@@ -21774,8 +21706,11 @@ void cartesianMeshGenerator::generateMesh()
             writeLineageCSV("preBL");
 
             CFMitchOFHardQuality preBLCreateOF;
-            evaluateOpenFOAMHardQuality(mesh_, preBLCreateOF);
-            printOpenFOAMCandidateQuality("PRE_BL_CREATE", preBLCreateOF);
+            if( diagnosticFile::enabled() )
+            {
+                evaluateOpenFOAMHardQuality(mesh_, preBLCreateOF);
+                printOpenFOAMCandidateQuality("PRE_BL_CREATE", preBLCreateOF);
+            }
 
             generateBoundaryLayers();
 
@@ -21786,8 +21721,11 @@ void cartesianMeshGenerator::generateMesh()
             );
 
             CFMitchOFHardQuality postBLCreateOF;
-            evaluateOpenFOAMHardQuality(mesh_, postBLCreateOF);
-            printOpenFOAMCandidateQuality("POST_BL_CREATE", postBLCreateOF);
+            if( diagnosticFile::enabled() )
+            {
+                evaluateOpenFOAMHardQuality(mesh_, postBLCreateOF);
+                printOpenFOAMCandidateQuality("POST_BL_CREATE", postBLCreateOF);
+            }
 
             writeLineageCSV("postBLCreate");
         }
@@ -21805,8 +21743,11 @@ void cartesianMeshGenerator::generateMesh()
                  << " negVol=" << meshOptNegBefore.size()
                  << endl;
             CFMitchOFHardQuality preFinalOptOF;
-            evaluateOpenFOAMHardQuality(mesh_, preFinalOptOF);
-            printOpenFOAMCandidateQuality("PRE_FINAL_OPT", preFinalOptOF);
+            if( diagnosticFile::enabled() )
+            {
+                evaluateOpenFOAMHardQuality(mesh_, preFinalOptOF);
+                printOpenFOAMCandidateQuality("PRE_FINAL_OPT", preFinalOptOF);
+            }
 
             cfmitchV10DStageSkewAudit
             (
@@ -21824,8 +21765,11 @@ void cartesianMeshGenerator::generateMesh()
 
             mesh_.clearAddressingData();
             CFMitchOFHardQuality postFinalOptOF;
-            evaluateOpenFOAMHardQuality(mesh_, postFinalOptOF);
-            printOpenFOAMCandidateQuality("POST_FINAL_OPT", postFinalOptOF);
+            if( diagnosticFile::enabled() )
+            {
+                evaluateOpenFOAMHardQuality(mesh_, postFinalOptOF);
+                printOpenFOAMCandidateQuality("POST_FINAL_OPT", postFinalOptOF);
+            }
 
             projectSurfaceAfterBackScaling();
 
@@ -23959,8 +23903,11 @@ void cartesianMeshGenerator::generateMesh()
                  << " badPyramids=" << pyrBeforeRenumber.size() << endl;
 
             CFMitchOFHardQuality preRenumberOF;
-            evaluateOpenFOAMHardQuality(mesh_, preRenumberOF);
-            printOpenFOAMCandidateQuality("PRE_RENUMBER", preRenumberOF);
+            if( diagnosticFile::enabled() )
+            {
+                evaluateOpenFOAMHardQuality(mesh_, preRenumberOF);
+                printOpenFOAMCandidateQuality("PRE_RENUMBER", preRenumberOF);
+            }
 
             // Print pre-renumber bad pyramid face/cell IDs so they can be
             // queried against postRefBL_cellProvenance.csv (also pre-renumber).
@@ -27796,7 +27743,7 @@ void cartesianMeshGenerator::generateMesh()
                     tjPtPos.setSize(ti);
                 }
 
-                OFstream negVolFile("negVolCellCentres.csv");
+                diagnosticFile negVolFile("negVolCellCentres.csv");
                 negVolFile << "cellI,cx,cy,cz,nFaces,nUniquePoints,"
                            << "nearestPatch,isLoserPatch,"
                            << "distGapAction,distTripleJunction" << nl;
@@ -27891,7 +27838,7 @@ void cartesianMeshGenerator::generateMesh()
                                << distGap << ","
                                << distTJ << nl;
                 }
-                Info << "negVol cell centres written to negVolCellCentres.csv"
+                Info << (diagnosticFile::enabled() ? "negVol cell centres written to negVolCellCentres.csv" : " (diagnostics are off)")
                      << endl;
             }
             // Defect atlas: bad pyramid face centroids with full patch
@@ -27915,7 +27862,7 @@ void cartesianMeshGenerator::generateMesh()
                 // owner/neighbour for internal face attribution
                 const labelList& own = mesh_.owner();
                 const labelList& nei = mesh_.neighbour();
-                OFstream badPyrFile("badPyrFaceCentres.csv");
+                diagnosticFile badPyrFile("badPyrFaceCentres.csv");
                 badPyrFile << "faceI,cx,cy,cz,nPts,faceType,"
                            << "directPatch,nearestBoundaryPatch,"
                            << "distGapAction,distTripleJunction,"
@@ -28008,13 +27955,15 @@ void cartesianMeshGenerator::generateMesh()
                                << neiCell << nl;
                 }
                 Info << "Bad pyramid face centres written to"
-                     << " badPyrFaceCentres.csv"
+                     << (diagnosticFile::enabled() ? " badPyrFaceCentres.csv" : " (diagnostics are off)")
                      << " (" << finalBadPyrFaces.size() << " faces)" << endl;
             }
         }
 
         // BL effective coverage report
-        if( blLayerScale_.size() > 0 )
+        // Only with layers in the meshDict: the scale starts at one, so
+        // without them this read 100 % on a mesh that has none.
+        if( blLayerScale_.size() > 0 && meshDict_.isDict("boundaryLayers") )
         {
             const meshSurfaceEngine mse(mesh_);
             const labelList& bPoints = mse.boundaryPoints();
@@ -28043,7 +27992,7 @@ void cartesianMeshGenerator::generateMesh()
                 }
             }
 
-            Info << "BL effective coverage per patch:" << endl;
+            Info << "Points that keep some layer thickness, per patch:" << endl;
             forAll(boundaries, patchI)
             {
                 const scalar pct =

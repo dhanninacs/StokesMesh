@@ -25,6 +25,7 @@ Description
 
 \*---------------------------------------------------------------------------*/
 
+#include "symmEigen.H"
 #include "demandDrivenData.H"
 #include "tetMeshOptimisation.H"
 #include "partTetMesh.H"
@@ -477,29 +478,23 @@ void tetMeshOptimisation::optimiseBoundaryVolumeOptimizer
                             nt += symm(n * n);
                         }
 
-                        const vector ev = eigenValues(nt);
+                        const symmEigen eigen(nt);
+                        const vector& ev = eigen.values();
 
                         //- make sure the point stays on the surface
-                        const tensor evecs = eigenVectors(nt);
                         vector disp = simplex.centrePoint() - points[nodeI];
 
                         if( mag(ev[2]) > (mag(ev[1]) + mag(ev[0])) )
                         {
                             //- ordinary surface vertex
-                                vector normal = vector(evecs.xz(), evecs.yz(), evecs.zz());
-                            normal /= (mag(normal)+VSMALL);
+                            const vector& normal = eigen.vectorOf(2);
                             disp -= (disp & normal) * normal;
                         }
                         else if( mag(ev[1]) > 0.5 * (mag(ev[2]) + mag(ev[0])) )
                         {
                             //- this vertex is on an edge
-                            vector normal1 = vector(evecs.xy(), evecs.yy(), evecs.zy());
-                            normal1 /= (mag(normal1)+VSMALL);
-                            vector normal2 = vector(evecs.xz(), evecs.yz(), evecs.zz());
-                            normal2 /= (mag(normal2)+VSMALL);
-
-                            vector eVec = normal1 ^ normal2;
-                            eVec /= (mag(eVec) + VSMALL);
+                            const vector eVec =
+                                eigen.vectorOf(1) ^ eigen.vectorOf(2);
 
                             disp = (disp & eVec) * eVec;
                         }

@@ -2921,6 +2921,29 @@ void refineBoundaryLayers::generateNewVertices()
         }
     }
 
+    // Without maxFirstLayerThickness the height is "no limit", the largest
+    // number there is, and the planner's sums of it overflow. Give those
+    // edges the height at which their layers fill the edge exactly.
+    if( cfmitchPlanner.plannerEnabled() && !specialMode_ )
+    {
+        const pointFieldPMG& meshPoints = mesh_.points();
+        forAll(splitEdges_, seI)
+        {
+            if( firstLayerThickness[seI] < GREAT )
+                continue;
+
+            const edge& e = splitEdges_[seI];
+            scalar sum(1.0), term(1.0);
+            for(label layerI=1;layerI<nLayersAtEdge[seI];++layerI)
+            {
+                term *= thicknessRatio[seI];
+                sum += term;
+            }
+            firstLayerThickness[seI] =
+                mag(meshPoints[e.end()] - meshPoints[e.start()]) / sum;
+        }
+    }
+
     // -------------------------------------------------------------
     // CFMitch diagnostic: BL geometric-series fit audit.
     //

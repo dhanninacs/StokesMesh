@@ -25,6 +25,7 @@ Description
 
 \*---------------------------------------------------------------------------*/
 
+#include "diagnosticFile.H"
 #include "demandDrivenData.H"
 #include "meshSurfaceOptimizer.H"
 #include "meshSurfaceEngineModifier.H"
@@ -180,7 +181,8 @@ void meshSurfaceOptimizer::smoothEdgePoints
         # endif
 
         # ifdef USE_OMP
-        # pragma omp for schedule(dynamic, 40)
+        // static: the moves are applied in this order afterwards
+        # pragma omp for schedule(static)
         # endif
         forAll(edgePoints, i)
         {
@@ -331,7 +333,8 @@ void meshSurfaceOptimizer::smoothLaplacianFC
         # endif
 
         # ifdef USE_OMP
-        # pragma omp for schedule(dynamic, 40)
+        // static: the moves are applied in this order afterwards
+        # pragma omp for schedule(static)
         # endif
         forAll(selectedPoints, i)
         {
@@ -648,6 +651,9 @@ bool meshSurfaceOptimizer::untangleSurface
     auto untangleVolumeLineage =
     [&](const word& stageName, const label outerI, const label innerI)
     {
+        if( !diagnosticFile::enabled() )
+            return;
+
         labelHashSet negVolCells;
 
         polyMeshGenChecks::checkCellVolumes

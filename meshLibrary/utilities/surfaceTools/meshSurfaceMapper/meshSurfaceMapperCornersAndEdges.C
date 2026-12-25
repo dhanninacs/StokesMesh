@@ -236,7 +236,7 @@ scalar meshSurfaceMapper::faceMetricInPatch
     const pointFieldPMG& points = surfaceEngine_.points();
 
     vector centre=vector::zero; forAll(bf,_pi) centre+=points[bf[_pi]]; centre/=bf.size();
-    vector area=vector::zero; const point& _p0a=points[bf[0]]; for(label _pi=1;_pi<bf.size()-1;++_pi) area+=(points[bf[_pi]]-_p0a)^(points[bf[_pi+1]]-_p0a);
+    vector area=vector::zero; const point& _p0a=points[bf[0]]; for(label _pi=1;_pi<bf.size()-1;++_pi) area+=0.5*((points[bf[_pi]]-_p0a)^(points[bf[_pi+1]]-_p0a));
 
     point projCentre;
     scalar dSq;
@@ -273,7 +273,7 @@ scalar meshSurfaceMapper::faceMetricInPatch
                 projPoints[pI],
                 projPoints[bf.fcIndex(pI)],
                 projCentre
-            ).normal();
+            ).area();
     }
 
     return magSqr(centre - projCentre) + mag(mag(projArea) - mag(area));
@@ -876,6 +876,12 @@ void meshSurfaceMapper::mapCorners(const labelLongList& nodesToMap)
 
     // Flag for non-corner point detected inside OMP loop.
     // Cannot call FatalError inside parallel region (UB) -- check after.
+    //- Exact corners: the surface corner each mesh corner belongs to, found in
+    //- the loop below. The moves are made one at a time after it, because
+    //- whether a move is valid depends on the points around it.
+    pointField cornerTarget(nodesToMap.size(), point::zero);
+    boolList hasTarget(nodesToMap.size(), false);
+
     label foundNonCorner = 0;
 
     // v7: census storage. Pre-sized before the parallel loop, each
@@ -933,6 +939,37 @@ void meshSurfaceMapper::mapCorners(const labelLongList& nodesToMap)
         // stores into per-thread-indexed arrays. Answers SOL Q1: does
         // the blade+periodic+hub/shroud junction even exist among the
         // mapper 3+ patch corners at this pipeline stage?
+        if( exactCorners_ && !tripleJunctionCornerFixEnabled_ )
+        {
+            // The nearest corner of the surface where all these patches meet
+            scalar nearestSq(maxDist);
+            forAll(surfCorners, scI)
+            {
+                const point& sp = sPoints[surfCorners[scI]];
+                const scalar dSq = magSqr(sp - p);
+                if( dSq >= nearestSq )
+                    continue;
+
+                bool allPatches(true);
+                forAll(patches, i)
+                    if( !cornerPatches[scI].contains(patches[i]) )
+                    {
+                        allPatches = false;
+                        break;
+                    }
+
+                if( allPatches )
+                {
+                    nearestSq = dSq;
+                    cornerTarget[cornerI] = sp;
+                    hasTarget[cornerI] = true;
+                }
+            }
+
+            if( hasTarget[cornerI] )
+                continue;
+        }
+
         if( patches.size() >= 3 )
         {
             if( tripleJunctionCornerFixEnabled_ )
@@ -1046,6 +1083,56 @@ void meshSurfaceMapper::mapCorners(const labelLongList& nodesToMap)
         const vector delta = mapPoint - p;
         const point relaxedPoint = p + cornerSnapRelaxation_ * delta;
         sMod.moveBoundaryVertexNoUpdate(bpI, relaxedPoint);
+    }
+
+    if( exactCorners_ )
+    {
+        label nExact(0), nPartial(0), nLeft(0);
+
+        forAll(nodesToMap, i)
+        {
+            if( !hasTarget[i] )
+                continue;
+
+            const label bpI = nodesToMap[i];
+            const point from = points[bPoints[bpI]];
+            const vector step = cornerTarget[i] - from;
+
+            // All the way if the cells around it stay valid, else as far as
+            // they allow; a later pass can finish the move.
+            scalar fraction(1.0);
+            while
+            (
+                fraction > 0.1
+             && !proposedMoveIsValid
+                (
+                    bpI,
+                    from + fraction * step,
+                    from,
+                    mappingDistance[i]
+                )
+            )
+                fraction *= 0.5;
+
+            if( fraction > 0.1 )
+            {
+                sMod.moveBoundaryVertexNoUpdate
+                (
+                    bpI,
+                    fraction == 1.0 ? cornerTarget[i] : point(from + fraction * step)
+                );
+                ++(fraction == 1.0 ? nExact : nPartial);
+            }
+            else
+            {
+                ++nLeft;
+            }
+        }
+
+        if( nPartial || nLeft )
+            Info << "Corners: " << nExact << " on the surface's corner, "
+                 << nPartial << " part of the way, " << nLeft
+                 << " left where they were" << endl;
     }
 
     if( foundNonCorner )
@@ -2129,7 +2216,11 @@ void meshSurfaceMapper::mapEdgeNodes
               continue;
           }
 
-          if( distSq > 1.2 * distSqApprox )
+          // A point near two faces that meet at an angle is almost always much
+          // nearer to the faces than to their edge, so comparing the two
+          // distances turned most edge points away. How far a point may move
+          // is limited below, and the volume checks after it still apply.
+          if( !exactCorners_ && distSq > 1.2 * distSqApprox )
         {
             edgeDiagDecision[i] = 4;
             // v7 tap: capture production's RATIO_REJECTED outcome for

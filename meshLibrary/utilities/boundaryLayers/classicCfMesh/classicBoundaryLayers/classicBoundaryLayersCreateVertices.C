@@ -160,11 +160,11 @@ point classicBoundaryLayers::createNewVertex
 
                 if( treatPatches[patchLabel] )
                 {
-                    normal += f.normal(points);
+                    normal += f.area(static_cast<const pointField&>(points));
                 }
                 else
                 {
-                    v += f.normal(points);
+                    v += f.area(static_cast<const pointField&>(points));
                 }
             }
 
@@ -879,11 +879,11 @@ void classicBoundaryLayers::createNewEdgeVerticesParallel
 
                 if( treatPatches[patchLabel] )
                 {
-                    normal[epI] += f.normal(points);
+                    normal[epI] += f.area(static_cast<const pointField&>(points));
                 }
                 else
                 {
-                    v[epI] += f.normal(points);
+                    v[epI] += f.area(static_cast<const pointField&>(points));
                 }
             }
         }

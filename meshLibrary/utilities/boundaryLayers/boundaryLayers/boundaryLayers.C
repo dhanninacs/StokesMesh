@@ -25,6 +25,7 @@ Description
 
 \*---------------------------------------------------------------------------*/
 
+#include "diagnosticFile.H"
 #include "boundaryLayers.H"
 #include "meshSurfaceEngine.H"
 #include "demandDrivenData.H"
@@ -1817,7 +1818,7 @@ void boundaryLayers::markConcaveEdgePoints(boolList& skipPoint) const
         meshSurfacePartitioner mPartAtlas(mseAtlas);
         const VRWGraph& pPatchesAtlas = mPartAtlas.pointPatches();
         const PtrList<boundaryPatch>& bndAtlas = mesh_.boundaries();
-        OFstream atlasOs("blDropoutReasonAtlas_pre_ramp.csv");
+        diagnosticFile atlasOs("blDropoutReasonAtlas_pre_ramp.csv");
         atlasOs << "bpI,meshPointI,x,y,z,layerScale,"
                 << "reasonCode,reasonName,"
                 << "rampRing,rampSeedReason,rampSeedName,"
@@ -1877,7 +1878,7 @@ void boundaryLayers::markConcaveEdgePoints(boolList& skipPoint) const
             ++nDumped;
         }
         Info << "BL dropout reason atlas (pre-ramp): wrote " << nDumped
-             << " points to blDropoutReasonAtlas_pre_ramp.csv" << endl;
+             << (diagnosticFile::enabled() ? " points to blDropoutReasonAtlas_pre_ramp.csv" : " (diagnostics are off)") << endl;
     }
 
 
@@ -1891,7 +1892,7 @@ void boundaryLayers::markConcaveEdgePoints(boolList& skipPoint) const
         meshSurfacePartitioner mPartDiag(mseDiag);
         const labelHashSet& cornersDiag = mPartDiag.corners();
         const labelHashSet& edgePtsDiag = mPartDiag.edgePoints();
-        OFstream vtkFile("boundaryPointRoles.vtk");
+        diagnosticFile vtkFile("boundaryPointRoles.vtk");
         vtkFile << "# vtk DataFile Version 3.0\n";
         vtkFile << "Boundary point topology roles\n";
         vtkFile << "ASCII\n";
@@ -1929,7 +1930,8 @@ void boundaryLayers::markConcaveEdgePoints(boolList& skipPoint) const
                 case 5: ++nAcute;  break;
             }
         }
-        Info << "[Diag] boundaryPointRoles.vtk written" << endl;
+        if( diagnosticFile::enabled() )
+            Info << "[Diag] boundaryPointRoles.vtk written" << endl;
         Info << "[Diag] Role counts:"
              << " SINGLE_PATCH=" << nSingle
              << " TWO_PATCH_EDGE=" << nEdge
@@ -2858,7 +2860,7 @@ void boundaryLayers::applyGapFaceRingExclusion() const
         meshSurfacePartitioner mPartF(mseF);
         const VRWGraph& pPatchesF = mPartF.pointPatches();
         const PtrList<boundaryPatch>& bndF = mesh_.boundaries();
-        OFstream atlasOsF("blDropoutReasonAtlas.csv");
+        diagnosticFile atlasOsF("blDropoutReasonAtlas.csv");
         atlasOsF << "bpI,meshPointI,x,y,z,layerScale,"
                  << "reasonCode,reasonName,"
                  << "rampRing,rampSeedReason,rampSeedName,"
@@ -2917,7 +2919,7 @@ void boundaryLayers::applyGapFaceRingExclusion() const
             ++nDumpedF;
         }
         Info << "BL dropout reason atlas (final): wrote " << nDumpedF
-             << " points to blDropoutReasonAtlas.csv" << endl;
+             << (diagnosticFile::enabled() ? " points to blDropoutReasonAtlas.csv" : " (diagnostics are off)") << endl;
     }
 }
 

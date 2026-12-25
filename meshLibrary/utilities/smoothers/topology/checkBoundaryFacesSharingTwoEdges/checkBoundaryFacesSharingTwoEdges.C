@@ -500,9 +500,13 @@ bool checkBoundaryFacesSharingTwoEdges::improveTopology()
         //- decompose marked faces
         decomposeFaces(mesh_).decomposeMeshFaces(decomposeFace);
 
-        //- decompose cells
-        decomposeCells dc(mesh_);
-        dc.decomposeMesh(decomposeCell);
+        //- decompose cells, when any are wanted: decomposing the faces can
+        //- remove cells, and a list made before that no longer fits the mesh
+        if( decomposeOwnerCells )
+        {
+            decomposeCells dc(mesh_);
+            dc.decomposeMesh(decomposeCell);
+        }
 
         changed = true;
     }

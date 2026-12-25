@@ -25,6 +25,7 @@ Description
 
 \*---------------------------------------------------------------------------*/
 
+#include "layerCoverage.H"
 #include "classicRefineBoundaryLayers.H"
 #include "meshSurfaceEngine.H"
 #include "demandDrivenData.H"
@@ -361,6 +362,11 @@ void classicRefineBoundaryLayers::refineLayers()
         return;
     }
 
+    //- kept for the report: the surface engine no longer describes the mesh
+    //- once cells are added
+    const labelList facePatch = surfaceEngine().boundaryFacePatches();
+    const label nCellsBefore = mesh_.cells().size();
+
     generateNewVertices();
 
     generateNewFaces();
@@ -368,6 +374,16 @@ void classicRefineBoundaryLayers::refineLayers()
     generateNewCells();
 
     done_ = true;
+
+    reportLayerCoverage
+    (
+        mesh_,
+        facePatch,
+        nLayersAtBndFace_,
+        numLayersForPatch_,
+        globalNumLayers_,
+        mesh_.cells().size() - nCellsBefore
+    );
 
     Info << "Finished refining boundary layers" << endl;
 }
