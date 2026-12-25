@@ -6,6 +6,7 @@ mod couple;
 mod cut;
 mod edit;
 mod export;
+mod fit;
 mod hdf5;
 mod improve;
 mod mesh;
@@ -32,6 +33,8 @@ Without -o the case's own mesh is replaced. Vectors are written as x,y,z and lis
 
 Looking
   quality     [--worst n] [--json file]        17 measures, and where each is worst
+  fit-check   --surface a.stl [--angle 30] [--within 0.1] [--stop]
+                                                whether the mesh follows the part's sharp edges, to a share of a cell
 
 Making it better
   improve     [--non-orthogonality 65] [--skewness 3.5] [--pyramid 0.01] [--passes 20] [--hold-boundary]
@@ -100,12 +103,12 @@ struct Args {
 fn words_after(option: &str) -> Option<usize> {
     Some(match option {
         "--box" | "--turn" => 2,
-        "--hold-boundary" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" => 0,
+        "--hold-boundary" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" => 0,
         "-o" | "--worst" | "--json" | "--walls" | "--rows" | "--layers" | "--cell-zone" | "--patch" | "--scale"
         | "--about" | "--by" | "--mirror" | "--count" | "--tolerance" | "--thickness" | "--ratio" | "--along"
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
         | "--fluent" | "--cgns" | "--non-orthogonality" | "--skewness" | "--pyramid" | "--passes" | "--around"
-        | "--hold" | "--wall" | "--regions" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--radius" | "--to" => 1,
+        | "--hold" | "--within" | "--wall" | "--regions" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--radius" | "--to" => 1,
         _ => return None,
     })
 }
@@ -485,6 +488,25 @@ fn run() -> Result<()> {
             let (a, b) = (mesh.patch(a)?, mesh.patch(b)?);
             println!("{}", periodic::pair(&mut mesh, a, b)?);
             write(&mesh)
+        }
+        "fit-check" => {
+            let part = surface::Surface::read(Path::new(args.need("--surface")?))?;
+            let within = args.number("--within", 0.1)?;
+            let fit = fit::check(&mesh, &part, args.number("--angle", 30.0)?, within)?;
+            println!("{} points tried along the part's sharp edges, {} missed", fit.tried, fit.missed);
+            let (share, away, p) = fit.worst;
+            println!("furthest: {away:.4e} m, {share:.2} of the cell there, at ({:.6} {:.6} {:.6})", p[0], p[1], p[2]);
+            for (share, p) in fit.places.iter().take(20) {
+                println!("  {share:.2} of a cell at ({:.6} {:.6} {:.6})", p[0], p[1], p[2]);
+            }
+            if fit.missed > 0 && args.has("--stop") {
+                return Err(format!(
+                    "The mesh misses {} of the part's sharp edges, the worst by {share:.2} of a cell at ({:.4} {:.4} {:.4}). \
+                     Mark the sharp edges, or use smaller cells there",
+                    fit.places.len(), p[0], p[1], p[2]
+                ));
+            }
+            Ok(())
         }
         "zone-from-plane" => {
             let p = args.point("--point")?.ok_or("--point is missing")?;

@@ -4,7 +4,7 @@ use crate::build::*;
 use crate::mesh::*;
 use crate::vec3::*;
 use crate::surface::{self, Surface, Tree};
-use crate::{convert, couple, cut, edit, export, improve, quality, periodic, remesh, sweep, wrap};
+use crate::{convert, couple, cut, edit, export, fit, improve, quality, periodic, remesh, sweep, wrap};
 
 /// A unit box of n x n x n cells with patches x0, x1 and sides.
 pub fn block(n: usize) -> Mesh {
@@ -563,4 +563,38 @@ fn check_pair(m: &Mesh, there: impl Fn(V3) -> V3) {
             assert!(dist(there(p), q) < 1e-9, "face {i} corner {j}");
         }
     }
+}
+
+#[test]
+fn a_rounded_edge_is_told_from_a_sharp_one() {
+    let square = |a: V3, b: V3, c: V3, d: V3| [[a, b, c], [a, c, d]];
+    let mut part = Surface { names: vec!["part".into()], ..Default::default() };
+    for f in 0..6 {
+        let (axis, at) = (f / 2, (f % 2) as f64);
+        let p = |u: f64, v: f64| {
+            let mut q = [0.0; 3];
+            (q[axis], q[(axis + 1) % 3], q[(axis + 2) % 3]) = (at, u, v);
+            q
+        };
+        let (a, b, c, d) = (p(0.0, 0.0), p(1.0, 0.0), p(1.0, 1.0), p(0.0, 1.0));
+        for t in if f % 2 == 1 { square(a, b, c, d) } else { square(a, d, c, b) } {
+            let n = part.points.len() as u32;
+            part.points.extend(t);
+            part.triangles.push([n, n + 1, n + 2]);
+            part.solid.push(0);
+        }
+    }
+    // The corners of the triangles are shared once the surface is written and read again
+    let file = std::env::temp_dir().join(format!("stokesmesh-fit-{}.stl", std::process::id()));
+    part.write(&file).unwrap();
+    let part = Surface::read(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    let mut m = block(4);
+    let good = fit::check(&m, &part, 30.0, 0.05).unwrap();
+    assert!(good.tried >= 12 * 8 && good.missed == 0 && good.worst.1 < 1e-9);
+    // One edge pushed in by 0.1, on cells of 0.25
+    edit::map_points(&mut m, |p| if p[0] > 0.99 && p[1] > 0.99 { [0.9, 0.9, p[2]] } else { p });
+    let bad = fit::check(&m, &part, 30.0, 0.05).unwrap();
+    assert!(bad.missed >= 8 && (0.09..0.142).contains(&bad.worst.1), "{:?}", bad.worst);
+    assert!(!bad.places.is_empty() && bad.places.len() < 6);
 }
