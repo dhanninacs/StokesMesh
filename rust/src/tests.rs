@@ -4,7 +4,7 @@ use crate::build::*;
 use crate::mesh::*;
 use crate::vec3::*;
 use crate::surface::{self, Surface, Tree};
-use crate::{convert, couple, edit, export, improve, quality, remesh, sweep, wrap};
+use crate::{convert, couple, cut, edit, export, improve, quality, periodic, remesh, sweep, wrap};
 
 /// A unit box of n x n x n cells with patches x0, x1 and sides.
 pub fn block(n: usize) -> Mesh {
@@ -497,4 +497,70 @@ fn bodies_are_coupled_where_their_faces_do_not_match() {
     assert!(couple::couple(&case, &["left", "right"]).unwrap_err().contains("smaller cells"));
     assert!(couple::store(&case, "../away").is_err());
     let _ = std::fs::remove_dir_all(&case);
+}
+
+/// A plane through the middle of a row of cells, square to the axes and leaning, whole and in a corner only.
+#[test]
+fn a_plane_cuts_the_cells_it_crosses() {
+    let m = block(4);
+    let everywhere = |_: V3| true;
+    let flat = cut::cut(&m, [0.0, 0.0, 0.6], [0.0, 0.0, 1.0], everywhere).unwrap();
+    assert_eq!((flat.cells, flat.left, flat.mesh.n_cells()), (16, 0, 80));
+    sound(&flat.mesh, 1.0);
+    let on = cut::faces_on(&flat.mesh, [0.0, 0.0, 0.6], [0.0, 0.0, 1.0], everywhere);
+    assert_eq!(on.len(), 16);
+    let wall = edit::open_faces(&flat.mesh, &on, ("sides", "sides"), "wall", false).unwrap();
+    assert_eq!(wall.patches[2].size, flat.mesh.patches[2].size + 32);
+    sound(&wall, 1.0);
+
+    let n = unit([0.2, 0.1, 1.0]);
+    let at = [0.5, 0.5, 0.5];
+    let leaning = cut::cut(&m, at, n, everywhere).unwrap();
+    assert_eq!(leaning.left, 0);
+    sound(&leaning.mesh, 1.0);
+    let on = cut::faces_on(&leaning.mesh, at, n, everywhere);
+    let area: f64 = on.iter().map(|(f, _)| norm(face_geometry(&leaning.mesh.points, &leaning.mesh.faces[*f as usize]).1)).sum();
+    assert!((area - 1.0 / n[2]).abs() < 1e-9, "{area}");
+
+    // Only where it is wanted: the cells beside the cut get faces in two pieces and stay whole
+    let corner = |p: V3| p[0] < 0.5 && p[1] < 0.5;
+    let part = cut::cut(&m, [0.0, 0.0, 0.6], [0.0, 0.0, 1.0], corner).unwrap();
+    assert_eq!((part.cells, part.mesh.n_cells()), (4, 68));
+    sound(&part.mesh, 1.0);
+    // A plane that already lies on faces cuts nothing
+    assert_eq!(cut::cut(&m, [0.0, 0.0, 0.5], [0.0, 0.0, 1.0], everywhere).unwrap().cells, 0);
+}
+
+/// The ends of a block, and the sides of a 30 degree sector of a ring, as periodic pairs.
+#[test]
+fn sides_are_paired_when_their_faces_correspond() {
+    let mut m = block(3);
+    m.points[5][0] += 0.02; // on side x0, a little off
+    periodic::pair(&mut m, 0, 1).unwrap();
+    check_pair(&m, |p| add(p, [1.0, 0.0, 0.0]));
+    sound(&m, m.geometry().cell_volume.iter().sum());
+
+    let mut ring = block(3);
+    let sector = |p: V3| turn([0.0, 1.0 + p[1], p[2]], [0.0, 0.0, 1.0], -30f64.to_radians() * p[0]);
+    edit::map_points(&mut ring, sector);
+    let said = periodic::pair(&mut ring, 0, 1).unwrap();
+    assert!(said.contains("turned 30.0000 degrees"), "{said}");
+    check_pair(&ring, |p| turn(p, [0.0, 0.0, 1.0], -30f64.to_radians()));
+
+    let mut odd = block(3);
+    edit::map_points(&mut odd, |p| if p[0] > 0.9 { [p[0], p[1].powi(2), p[2]] } else { p });
+    assert!(periodic::pair(&mut odd, 0, 1).unwrap_err().contains("do not have the same faces"));
+}
+
+/// As OpenFOAM reads a cyclic pair: face for face, corner for corner the other way round.
+fn check_pair(m: &Mesh, there: impl Fn(V3) -> V3) {
+    let (a, b) = (&m.patches[0], &m.patches[1]);
+    assert_eq!((a.kind.as_str(), a.size), ("cyclic", b.size));
+    for i in 0..a.size {
+        let (f, g) = (&m.faces[a.start + i], &m.faces[b.start + i]);
+        for j in 0..f.len() {
+            let (p, q) = (m.points[f[j] as usize], m.points[g[(g.len() - j) % g.len()] as usize]);
+            assert!(dist(there(p), q) < 1e-9, "face {i} corner {j}");
+        }
+    }
 }

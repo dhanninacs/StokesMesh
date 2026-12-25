@@ -21,7 +21,8 @@
   where they do not fit.
 - **Cell sizes.** By curvature, by the cells wanted across a gap, by patch, box, sphere, cone, line, surface or edge.
 - **Swept meshes.** Hexahedra carried through ducts, pipes and plates.
-- **`stokesmesh`.** A tool for finished meshes and STL surfaces: improve, convert, repeat, extrude, wrap, remesh, export.
+- **`stokesmesh`.** A tool for finished meshes and STL surfaces: improve, convert, repeat, mirror, extrude,
+  cut along a plane, thin plates, periodic sides, wrap, remesh, export.
 - **Bodies meshed one at a time.** `stokesmesh couple` joins a flow and its solids, whether or not their faces match.
 - **Same names as cfMesh.** Programs and dictionaries are unchanged, so scripts keep working.
 

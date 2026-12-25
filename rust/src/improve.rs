@@ -66,7 +66,9 @@ impl Work<'_> {
             pyramid(nb, -1.0, sub(c, self.centre[nb]));
             let d = sub(self.centre[nb], self.centre[o]);
             let angle = (dot(d, n) / norm(d).max(1e-300)).clamp(-1.0, 1.0).acos().to_degrees();
-            over(angle, self.limits.non_orthogonality);
+            // One where the angle reaches 90 degrees: a face close to it is worse than several just over the limit
+            let limit = self.limits.non_orthogonality;
+            over(1.0 + (angle - limit) / (90.0 - limit).max(5.0), 1.0);
             d
         } else {
             mul(n, dot(n, from))

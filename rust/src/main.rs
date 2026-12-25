@@ -3,11 +3,13 @@
 mod build;
 mod convert;
 mod couple;
+mod cut;
 mod edit;
 mod export;
 mod hdf5;
 mod improve;
 mod mesh;
+mod periodic;
 mod quality;
 mod remesh;
 mod surface;
@@ -54,6 +56,7 @@ The whole mesh
   move        [--scale s|x,y,z] [--turn axis degrees [--about point]] [--by x,y,z]
               [--mirror normal [--about point]]
   repeat      --count n (--by x,y,z | --turn axis degrees [--about point]) [--tolerance t]
+  reflect     --normal n [--about point]       the mesh and its mirror image, joined on the plane
   join        <other case> ... [--tolerance t]
   extrude     --patch name --thickness t [--layers n] [--ratio r] [--along x,y,z]
 
@@ -67,8 +70,12 @@ Boundary
   merge-patches a,b,c --into name
   rename-patch old new
   patch-type  name type
+  pair-sides  --patches a,b                    a periodic pair (cyclic): what leaves by one comes in by the other
   zone-from-plane --name zone --point p --normal n [--box low high]
   zone-from-patch --patch name --name zone
+  cut-plane   --point p --normal n [--box low high] [--name zone | --wall patch]
+                                                cells cut in two there, so the faces lie on the plane;
+                                                with --wall they become a wall of no thickness in that patch
   open-faces  --zone name [--patches a,b] [--type wall] [--apart]   a wall of no thickness
 
 Surfaces (STL files instead of a case)
@@ -98,7 +105,7 @@ fn words_after(option: &str) -> Option<usize> {
         | "--about" | "--by" | "--mirror" | "--count" | "--tolerance" | "--thickness" | "--ratio" | "--along"
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
         | "--fluent" | "--cgns" | "--non-orthogonality" | "--skewness" | "--pyramid" | "--passes" | "--around"
-        | "--hold" | "--regions" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--radius" | "--to" => 1,
+        | "--hold" | "--wall" | "--regions" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--radius" | "--to" => 1,
         _ => return None,
     })
 }
@@ -167,15 +174,23 @@ fn turned(mesh: &mut Mesh, (axis, angle, about): (V3, f64, V3), times: f64) {
     edit::map_points(mesh, |p| add(turn(sub(p, about), axis, angle * times), about));
 }
 
+/// How near two points are the same when meshes are joined: a tenth of the shortest edge on the boundary, because the two
+/// sides of one mesh differ by a little where they were smoothed.
 fn tolerance(args: &Args, mesh: &Mesh) -> Result<f64> {
-    let (mut low, mut high) = ([f64::MAX; 3], [f64::MIN; 3]);
+    let (mut low, mut high, mut shortest) = ([f64::MAX; 3], [f64::MIN; 3], f64::MAX);
     for p in &mesh.points {
         for i in 0..3 {
             low[i] = low[i].min(p[i]);
             high[i] = high[i].max(p[i]);
         }
     }
-    args.number("--tolerance", 1e-7 * dist(low, high))
+    for f in mesh.n_internal()..mesh.faces.len() {
+        let f = &mesh.faces[f];
+        for (i, p) in f.iter().enumerate() {
+            shortest = shortest.min(dist(mesh.points[*p as usize], mesh.points[f[(i + 1) % f.len()] as usize]));
+        }
+    }
+    args.number("--tolerance", (0.1 * shortest).clamp(1e-9 * dist(low, high), 1e-2 * dist(low, high)))
 }
 
 fn run() -> Result<()> {
@@ -409,6 +424,18 @@ fn run() -> Result<()> {
             println!("{joined} faces joined between the copies");
             write(&new)
         }
+        "reflect" => {
+            let n = args.point("--normal")?.ok_or("--normal is missing")?;
+            let mut other = mesh.clone();
+            edit::mirror(&mut other, args.point("--about")?.unwrap_or([0.0; 3]), n);
+            let near = tolerance(&args, &mesh)?;
+            let (new, joined) = edit::join(&[mesh, other], near)?;
+            if joined == 0 {
+                return Err("The mesh has no faces on that plane to join its mirror image to".into());
+            }
+            println!("{joined} faces joined on the plane");
+            write(&new)
+        }
         "join" => {
             let near = tolerance(&args, &mesh)?;
             let mut all = vec![mesh];
@@ -453,6 +480,12 @@ fn run() -> Result<()> {
             mesh.patches[i].kind = args.plain(2, "The type")?.into();
             write(&mesh)
         }
+        "pair-sides" => {
+            let (a, b) = args.need("--patches")?.split_once(',').ok_or("--patches needs two names as a,b")?;
+            let (a, b) = (mesh.patch(a)?, mesh.patch(b)?);
+            println!("{}", periodic::pair(&mut mesh, a, b)?);
+            write(&mesh)
+        }
         "zone-from-plane" => {
             let p = args.point("--point")?.ok_or("--point is missing")?;
             let n = unit(args.point("--normal")?.ok_or("--normal is missing")?);
@@ -475,6 +508,29 @@ fn run() -> Result<()> {
             }
             println!("{} faces lie in the plane", zone.len());
             mesh.face_zones.insert(args.need("--name")?.into(), zone);
+            write(&mesh)
+        }
+        "cut-plane" => {
+            let p = args.point("--point")?.ok_or("--point is missing")?;
+            let n = unit(args.point("--normal")?.ok_or("--normal is missing")?);
+            let inside = args.inside()?;
+            let within = |c: V3| inside.as_ref().map_or(true, |f| f(c));
+            let done = cut::cut(&mesh, p, n, within)?;
+            println!("{} cells cut", done.cells);
+            if done.left > 0 {
+                println!("Warning: {} cells there could not be cut, so the plane has holes", done.left);
+            }
+            mesh = done.mesh;
+            let zone = cut::faces_on(&mesh, p, n, within);
+            if zone.is_empty() {
+                return Err("The plane does not cross the mesh there".into());
+            }
+            println!("{} faces lie in the plane", zone.len());
+            if let Some(patch) = args.get("--wall") {
+                let kind = mesh.patches.iter().find(|q| q.name == patch).map_or("wall".into(), |q| q.kind.clone());
+                return write(&edit::open_faces(&mesh, &zone, (patch, patch), &kind, false)?);
+            }
+            mesh.face_zones.insert(args.get("--name").unwrap_or("plane").into(), zone);
             write(&mesh)
         }
         "zone-from-patch" => {
