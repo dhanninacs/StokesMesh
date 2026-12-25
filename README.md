@@ -17,8 +17,11 @@
 </p>
 
 - **Four meshers.** `cartesianMesh` (mostly hexahedra), `tetMesh`, `pMesh` (polyhedra) and `cartesian2DMesh`.
-- **Boundary layers.** Count, growth and a cap on the first height, for each wall.
-- **Refinement.** By patch, box, sphere, cone, line, surface or edge, and by curvature and closeness once `minCellSize` is set.
+- **Boundary layers.** By count, first height, total thickness or aspect ratio, for each wall, and dropped or squeezed
+  where they do not fit.
+- **Cell sizes.** By curvature, by the cells wanted across a gap, by patch, box, sphere, cone, line, surface or edge.
+- **Swept meshes.** Hexahedra carried through ducts, pipes and plates.
+- **`stokesmesh`.** A tool for finished meshes and STL surfaces: improve, convert, repeat, extrude, wrap, remesh, export.
 - **Same names as cfMesh.** Programs and dictionaries are unchanged, so scripts keep working.
 
 ## Start
@@ -33,13 +36,18 @@ source /opt/openfoam14/etc/bashrc
 ./Allwmake
 ```
 
+With [Rust](https://rustup.rs) installed, `Allwmake` also builds [stokesmesh](rust).
+
 Then, in a case with a closed surface and a `system/meshDict` like those in [tutorials](tutorials):
 
 ```bash
 surfaceFeatureEdges part.stl part.fms -angle 30   # keeps sharp edges; use part.fms as surfaceFile
 cartesianMesh
+stokesmesh improve .                              # moves points where the mesh is bad, nowhere else
 checkMesh
 ```
+
+[docs/SETTINGS.md](docs/SETTINGS.md) lists what is new in `meshDict`.
 
 ## What differs from cfMesh-OpenFOAM13
 
@@ -50,6 +58,8 @@ checkMesh
 - **Layers.** One method for all three volume meshers. The log says how many layers each wall received.
 - **Speed.** 25 s instead of 62 s for a block of about 350,000 cells, on four cores of an Intel N95.
 - **The same mesh every time.** Two runs of the same case give the same points and faces.
+- **A warning when the mesh is not the whole part.** A passage narrower than a cell can cut a part in two, and only the
+  larger piece is kept.
 
 `cornerSnapping damped;` and `boundaryLayerArchitecture legacyEnhanced;` (or `constraintPlanner`) bring back what that
 fork did for blade passages. [tests](tests) has the parts these figures come from.
@@ -58,13 +68,15 @@ fork did for blade passages. [tests](tests) has the parts these figures come fro
 
 - Narrow wedges stop a few cells short of the tip.
 - Thin curved passages, as in lattices, need at least four cells across. Coarser meshes there lose volume, and can keep
-  one or two badly skewed faces.
+  one or two badly skewed faces, which `stokesmesh improve` settles.
+- `stokesmesh surface-wrap` can leave a few crossing triangles in very sharp clefts. Remeshing the result removes most.
+- The new layer and cell size settings need one process with threads. They are refused when meshing over MPI.
 - `pMesh` can miss a corner by part of a cell.
 
 ## What comes next
 
-Those faults first. No single step takes more than about an eighth of the time any more, so moving parts of it to a GPU
-would gain little; a much faster mesher needs a new core. That is planned in Rust, and is not in this repository yet.
+Those faults, and meshes of several bodies that share faces. No single step of the mesher takes more than about an eighth
+of the time any more, so moving parts of it to a GPU would gain little; a much faster one needs a new core.
 
 ## Licence
 

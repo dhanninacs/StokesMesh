@@ -1,0 +1,401 @@
+#!/usr/bin/env python3
+"""One small case per feature, each checked against a number worked out by hand.
+
+    python3 run_features.py <parts folder> <work folder> [names ...]
+"""
+
+import json
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import run_parts
+from stacks import cells, patch_width, read, stacks
+
+TESTS = {}
+
+
+def feature(f):
+    TESTS[f.__name__] = f
+    return f
+
+
+class Bench:
+    def __init__(self, parts, work):
+        self.parts, self.work = Path(parts), Path(work)
+        self.facts = json.loads((self.parts / "parts.json").read_text())
+
+    def mesh(self, name, mesher, part, body, marked=False, ok=True):
+        run_parts.CASES[name] = (mesher, part, marked, body)
+        r = run_parts.run(name, self.parts, self.work, self.facts, 4, 600)
+        assert r["exit"] == 0, f"{name}: {r.get('error', r['exit'])}"
+        assert r["ok"] or not ok, f"{name}: checkMesh says {r['faults']}"
+        r["case"] = self.work / name
+        return r
+
+    def heights(self, name, mesher, part, size, patch, entries, n, marked=False):
+        body = f'maxCellSize {size};\nboundaryLayers {{ patchBoundaryLayers {{ "{patch}" {{ {entries} }} }} }}'
+        r = self.mesh(name, mesher, part, body, marked)
+        found = stacks(r["case"], patch)
+        return found, np.median(np.array([h[:n] for h in found if len(h) >= n]), axis=0)
+
+
+def close(got, want, within=0.03):
+    got, want = np.atleast_1d(got).astype(float), np.atleast_1d(want).astype(float)
+    assert np.all(np.abs(got / want - 1) < within), f"got {np.round(got, 6)}, wanted {np.round(want, 6)}"
+
+
+@feature
+def layers_first_height(b):
+    for mesher, size in (("cartesianMesh", 0.08), ("tetMesh", 0.1), ("pMesh", 0.1)):
+        entries = "nLayers 5; thicknessRatio 1.2; firstLayerThickness 0.004;"
+        _, h = b.heights(f"first_{mesher}", mesher, "pipe", size, "wall", entries, 5)
+        close(h, 0.004 * 1.2 ** np.arange(5))
+
+
+@feature
+def layers_total_thickness(b):
+    entries = "nLayers 5; thicknessRatio 1.2; totalThickness 0.03;"
+    _, h = b.heights("total", "cartesianMesh", "pipe", 0.08, "wall", entries, 5)
+    close(sum(h), 0.03)
+    close(h[1:] / h[:-1], 1.2)
+
+
+@feature
+def layers_first_and_total(b):
+    entries = "nLayers 5; firstLayerThickness 0.002; totalThickness 0.03;"
+    _, h = b.heights("first_total", "cartesianMesh", "pipe", 0.08, "wall", entries, 5)
+    close([h[0], sum(h)], [0.002, 0.03])
+
+
+@feature
+def layers_aspect_ratio(b):
+    entries = "nLayers 5; thicknessRatio 1.2; firstLayerAspectRatio 20;"
+    _, h = b.heights("aspect", "cartesianMesh", "pipe", 0.08, "wall", entries, 5)
+    close(h[0], 0.08 / 20, 0.15)
+
+
+@feature
+def layers_outer_growth(b):
+    entries = "nLayers 5; thicknessRatio 1.1; firstLayerThickness 0.002; nOuterLayers 2; outerThicknessRatio 1.5;"
+    _, h = b.heights("outer", "cartesianMesh", "pipe", 0.08, "wall", entries, 5)
+    close(h[1:] / h[:-1], [1.1, 1.1, 1.5, 1.5])
+
+
+@feature
+def layers_fifty(b):
+    entries = "nLayers 50; thicknessRatio 1.05; firstLayerThickness 0.0001;"
+    found, h = b.heights("fifty", "cartesianMesh", "pipe", 0.08, "wall", entries, 50)
+    assert min(map(len, found)) >= 50
+    close(h, 0.0001 * 1.05 ** np.arange(50))
+
+
+@feature
+def layers_drop_but_keep_first(b):
+    entries = "nLayers 8; thicknessRatio 1.2; firstLayerThickness 0.004;%s"
+    squeezed, _ = b.heights("squeeze", "cartesianMesh", "pipe", 0.08, "wall", entries % "", 3)
+    kept, _ = b.heights("drop", "cartesianMesh", "pipe", 0.08, "wall", entries % " keepFirstLayerThickness yes;", 3)
+    assert np.percentile([h[0] for h in squeezed], 5) < 0.003, "nothing to squeeze, so this tests nothing"
+    first = [h[0] for h in kept if len(h) > 2]
+    close(np.percentile(first, [5, 95]), [0.004, 0.004])
+    assert len({min(len(h), 9) for h in kept}) > 1, "no layers were dropped"
+
+
+@feature
+def layers_exit_at_narrow_corners(b):
+    entries = "nLayers 4; thicknessRatio 1.2; firstLayerThickness 0.004; layerExitAngle 50; maxLayerStep 1;"
+    found, _ = b.heights("exit", "cartesianMesh", "wedge", 0.06, ".*", entries, 3)
+    assert any(len(h) < 3 for h in found) and sum(len(h) >= 4 for h in found) > len(found) / 2
+
+
+SIZES = "maxCellSize 0.1; automaticSizing { minCellSize 0.002; %s }"
+
+
+@feature
+def sizes_across_gaps(b):
+    for cells in (4, 8):
+        r = b.mesh(f"gap{cells}", "cartesianMesh", "slot", SIZES % f"cellsAcrossGaps {cells}; largestGap 0.2;")
+        across = np.median([len(h) for h in stacks(r["case"], "side2")])
+        assert cells <= across <= 2 * cells + 2, f"{across} cells across, wanted {cells}"
+        assert patch_width(r["case"], "side11") > 0.05, "the wide rooms were refined too"
+
+
+@feature
+def sizes_between_parts(b):
+    r = b.mesh("parts", "cartesianMesh", "balls", SIZES % "cellsBetweenParts 5; largestGap 0.2;")
+    # The walls also face the balls, but further away than the largest gap
+    assert patch_width(r["case"], "ball1", smallest=True) < 0.1 / 5 * 1.1
+    assert patch_width(r["case"], "low_y") > 0.09
+
+
+@feature
+def sizes_by_curvature(b):
+    radius = 0.3
+    for angle in (15, 7):
+        r = b.mesh(f"bend{angle}", "cartesianMesh", "balls", SIZES % f"curvatureAngle {angle};")
+        width, most = patch_width(r["case"], "ball1"), np.radians(angle) * radius
+        assert 0.4 * most < width < 1.1 * most, f"wall cells {width}, wanted up to {most}"
+        assert patch_width(r["case"], "low_y") > 0.09, "flat walls were refined too"
+
+
+@feature
+def sizes_on_chosen_patches(b):
+    rule = "patches { ball1 { curvatureAngle 10; } ball2 { fixedSize yes; } }"
+    r = b.mesh("chosen", "cartesianMesh", "balls", SIZES % rule)
+    one, two = (len(read(r["case"])[4][name]) for name in ("ball1", "ball2"))
+    assert one > 1.7 * two, f"{one} faces on the chosen ball, {two} on the other"
+
+
+@feature
+def sizes_hold_when_fixed(b):
+    rule = "curvatureAngle 6; patches { ball2 { fixedSize yes; } }"
+    r = b.mesh("fixed", "cartesianMesh", "balls", SIZES % rule)
+    one, two = (len(read(r["case"])[4][name]) for name in ("ball1", "ball2"))
+    assert one > 5 * two, f"{one} faces by the rule, {two} on the fixed ball"
+
+
+@feature
+def sizes_from_triangles(b):
+    r = b.mesh("edges", "cartesianMesh", "balls", SIZES % "cellsPerTriangleEdge 1;")
+    assert patch_width(r["case"], "ball1") < 0.04
+
+
+@feature
+def sizes_from_a_file(b):
+    case = b.work / "asked.sizes"
+    case.parent.mkdir(parents=True, exist_ok=True)
+    spots = [(-0.6 + 0.02 * i, 0.7 + 0.02 * j, 0.02 * k, 0.025) for i in range(10) for j in range(5) for k in range(5)]
+    case.write_text(f"{len(spots)}\n(\n" + "\n".join("(%g %g %g %g)" % s for s in spots) + "\n)\n")
+    r = b.mesh("asked", "cartesianMesh", "balls", SIZES % f'sizesFrom "{case.resolve()}";')
+    plain = b.mesh("plain", "cartesianMesh", "balls", "maxCellSize 0.1;")
+    cloud = run_parts.points_of(r["case"])
+    near = np.all((cloud > (-0.6, 0.7, 0)) & (cloud < (-0.42, 0.78, 0.08)), axis=1).sum()
+    assert near > 60 and r["cells"] < 2 * plain["cells"], f"{near} points there"
+
+
+def refined_volume(case, size):
+    """Volume of the region where cells are no larger than size, from the points' spacing."""
+    centres, volumes = cells(case)
+    return centres[volumes < 1.3 * size**3], volumes[volumes < 1.3 * size**3]
+
+
+@feature
+def sizes_in_a_tapered_box(b):
+    shape = "type taperedBox; cellSize 0.05; p0 (-0.9 0.6 0); p1 (1.6 0.6 0); side (0 1 0); size0 (0.1 0.2); size1 (0.4 1.2);"
+    r = b.mesh("taper", "cartesianMesh", "balls", "maxCellSize 0.1; objectRefinements { t { %s } }" % shape)
+    centres, _ = refined_volume(r["case"], 0.05)
+    centres = centres[centres[:, 1] > 0.35]
+    # The top of the box rises from 0.1 to 0.6 along its length, and one ring of cells is added around it
+    for x, top in ((-0.6, 0.16), (0.35, 0.35), (1.4, 0.56)):
+        reach = np.abs(centres[np.abs(centres[:, 0] - x) < 0.1][:, 2]).max()
+        assert top - 0.06 < reach < top + 0.16, f"refined up to {reach} at x = {x}, the box ends at {top}"
+
+
+@feature
+def sizes_inside_a_surface(b):
+    from make_parts import ball, write
+
+    path = (b.work / "influence.stl").resolve()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write(path, {"ball": ball(np.array([1.1, 0.4, 0.4]), 0.35, 8)})
+    asked = 'maxCellSize 0.1; surfaceMeshRefinement { b { surfaceFile "%s"; cellSize 0.0499; refineInside yes; } }' % path
+    r = b.mesh("influence", "cartesianMesh", "balls", asked)
+    centres, volumes = cells(r["case"])
+    deep = np.linalg.norm(centres - (1.1, 0.4, 0.4), axis=1) < 0.25
+    assert volumes[deep].max() < 1.5 * 0.05**3, "large cells were left inside"
+    assert deep.sum() > 0.8 * 4.19 * 0.25**3 / 0.05**3
+
+
+@feature
+def stretching_from_a_plane(b):
+    asked = """maxCellSize 0.1; anisotropicSources { p { type gradedPlane; origin (0 0 0.25); normal (0 0 1);
+        scalingFactor 0.2; scalingDistance 0.04; gradingDistance 0.1; bothSides yes; } }"""
+    r = b.mesh("graded", "cartesianMesh", "slot", asked)
+    z = np.sort(cells(r["case"])[0][:, 2])
+    levels = np.array([g.mean() for g in np.split(z, np.where(np.diff(z) > 0.004)[0] + 1) if len(g) > 50])
+    steps = np.diff(levels)
+    middle = np.argmin(np.abs(levels - 0.25))
+    assert steps[middle] < 0.03 and steps[0] > 0.04 and steps[-1] > 0.04, f"steps {np.round(steps, 3)}"
+    assert max(np.max(steps[1:] / steps[:-1]), np.max(steps[:-1] / steps[1:])) < 2.6, f"steps {np.round(steps, 3)}"
+
+
+def tool(b, name, source, *words):
+    """Run the stokesmesh program on a finished case, into a new one, and have checkMesh look at it."""
+    case = b.work / name
+    shutil.rmtree(case, ignore_errors=True)
+    shutil.copytree(source / "system", case / "system")
+    done = subprocess.run(["stokesmesh", words[0], source, *words[1:], "-o", case], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    log = subprocess.run(["checkMesh"], cwd=case, capture_output=True, text=True).stdout
+    assert "Mesh OK" in log, f"{name}: " + " ".join(re.findall(r"\*\*\*(.*)", log))[:300]
+    find = lambda what: float(re.search(what + r"[:=]?\s*=?\s*([\d.eE+-]+\d|\d)", log).group(1))  # noqa: E731
+    kinds = ("hexahedra", "prisms", "pyramids", "tetrahedra", "polyhedra")
+    return case, {k: int(find(rf"\n\s+{k}")) for k in kinds}, find("Total volume")
+
+
+@feature
+def cells_of_standard_shapes(b):
+    source = b.mesh("mixed", "cartesianMesh", "slot", SIZES % "cellsAcrossGaps 4; largestGap 0.2;")["case"]
+    _, kinds, volume = tool(b, "standard", source, "convert", "--standard-shapes")
+    assert kinds["polyhedra"] == 0 and kinds["hexahedra"] > 5000
+    close(volume, 1.05, 1e-6)
+
+
+@feature
+def cells_hex_core(b):
+    source = b.mesh("round", "cartesianMesh", "pipe", "maxCellSize 0.08;")["case"]
+    walls = ("--walls", "wall,inlet,outlet", "--rows", "2")
+    _, kinds, _ = tool(b, "hexcore", source, "convert", "--hex-core", *walls)
+    assert kinds["polyhedra"] == kinds["prisms"] == 0 and kinds["hexahedra"] > 2000 and kinds["tetrahedra"] > 20000
+
+
+@feature
+def cells_only_hexahedra(b):
+    for mesher in ("tetMesh", "pMesh"):
+        source = b.mesh(f"to_hex_{mesher}", mesher, "pipe", "maxCellSize 0.15;")["case"]
+        _, kinds, _ = tool(b, f"allhex_{mesher}", source, "convert", "--all-hex")
+        assert kinds.pop("hexahedra") > 10000 and not any(kinds.values()), kinds
+
+
+@feature
+def mesh_extruded_and_repeated(b):
+    source = b.mesh("one", "cartesianMesh", "slot", SIZES % "cellsAcrossGaps 2; largestGap 0.2;")["case"]
+    _, _, longer = tool(b, "longer", source, "extrude", "--patch", "side5", "--thickness", "0.5", "--layers", "5")
+    close(longer, 1.05 + 0.5 * 0.5, 1e-6)
+    _, _, three = tool(b, "three", source, "repeat", "--count", "3", "--by", "0,0,0.5")
+    close(three, 3 * 1.05, 1e-6)
+
+
+@feature
+def narrow_places_are_kept(b):
+    """One cell across a channel is lost by default, and half of the part with it."""
+    lost = b.mesh("lost", "cartesianMesh", "slot", "maxCellSize 0.1;")
+    kept = b.mesh("kept", "cartesianMesh", "slot", "maxCellSize 0.1; keepCellsIntersectingBoundary 1;", ok=False)
+    assert lost["volume_error_pct"] < -50
+    assert abs(kept["volume_error_pct"]) < 8, f"{kept['volume_error_pct']} % off with the setting"
+    for r, warned in ((lost, True), (kept, False)):
+        assert ("The mesh is not the whole part" in (r["case"] / "log.mesh").read_text()) == warned
+
+
+def swept(b, name, part, size, more, *finish):
+    """Prepare, mesh in the plane, and carry through: the three steps of a swept mesh."""
+    case = b.work / name
+    shutil.rmtree(case, ignore_errors=True)
+    plain = b.mesh(f"{name}_plain", "cartesianMesh", part, f"maxCellSize {size};")["case"]
+    shutil.copytree(plain / "system", case / "system")
+    (case / "constant").mkdir()
+    shutil.copy(b.parts / f"{part}.stl", case / "constant/part.stl")
+    run_tool("sweep-prepare", case / "constant/part.stl", "-o", case / "constant/ribbon.stl", "--size", size)
+    head = run_parts.HEAD % "meshDict"
+    (case / "system/meshDict").write_text(f'{head}surfaceFile "constant/ribbon.stl";\nmaxCellSize {size};\n{more}\n')
+    done = subprocess.run(["cartesian2DMesh"], cwd=case, capture_output=True, text=True)
+    assert done.returncode == 0, done.stdout[-600:]
+    run_tool("sweep-finish", case, "--surface", case / "constant/part.stl", *finish)
+    log = subprocess.run(["checkMesh"], cwd=case, capture_output=True, text=True).stdout
+    (case / "log.check").write_text(log)
+    assert "Mesh OK" in log, " ".join(re.findall(r"\*\*\*(.*)", log))[:300]
+    return case
+
+
+@feature
+def cells_swept_through_a_body(b):
+    case = swept(b, "sweep", "slot", 0.05, "", "--layers", 12, "--ratio", 1.2, "--both-ends")
+    centres, volumes = cells(case)
+    close(volumes.sum(), 1.05, 1e-3)
+    levels = np.unique(np.round(centres[:, 2], 6))
+    assert len(levels) == 12, f"{len(levels)} layers"
+    steps = np.diff(levels)
+    close(steps[1] / steps[0], 1.2, 0.02)
+    assert {"bottom", "top", "side3", "side8"} <= set(read(case)[4])
+
+
+@feature
+def cells_swept_with_layers(b):
+    walls = 'boundaryLayers { patchBoundaryLayers { "wall" { nLayers 5; thicknessRatio 1.2; firstLayerThickness 0.004; } } }'
+    case = swept(b, "sweep_pipe", "pipe", 0.08, walls, "--layers", 30)
+    close(cells(case)[1].sum(), b.facts["pipe"]["volume"], 5e-3)
+    found = stacks(case, "wall")
+    close(np.median([h[0] for h in found]), 0.004)
+    assert np.median([len(h) for h in found]) >= 5
+
+
+@feature
+def mesh_with_a_thin_plate(b):
+    source = b.mesh("open", "cartesianMesh", "slot", SIZES % "cellsAcrossGaps 4; largestGap 0.2;")["case"]
+    where = ("--name", "plate", "--point", "1.5,0.5,0.25", "--normal", "0,0,1", "--box", "1.2,0,0", "1.8,1,1")
+    marked, _, _ = tool(b, "marked", source, "zone-from-plane", *where)
+    case, _, volume = tool(b, "plate", marked, "open-faces", "--zone", "plate", "--apart")
+    sides = read(case)[4]["plate"]
+    assert len(sides) % 2 == 0 and len(sides) >= 12, len(sides)
+    close(volume, 1.05, 1e-6)
+
+
+def run_tool(*words):
+    done = subprocess.run(["stokesmesh", *map(str, words)], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+@feature
+def surface_wrapped_and_meshed(b):
+    """Two boxes that cross, one with a hole in its lid: a surface no mesher takes, made into one it does."""
+    from make_parts import box, write
+
+    b.work.mkdir(parents=True, exist_ok=True)
+    one, _ = box((0, 0, 0), (1, 1, 1))
+    two, _ = box((0.5, 0.25, 0.3), (1.6, 0.75, 0.8))
+    w = 0.04
+    lid = [((x0, y0, 1), (x1, y0, 1), (x1, y1, 1)) for x0, y0, x1, y1 in ((0, 0, 1, 0.5 - w), (0, 0.5 + w, 1, 1), (0, 0.5 - w, 0.5 - w, 0.5 + w), (0.5 + w, 0.5 - w, 1, 0.5 + w))]
+    lid += [((x0, y0, 1), (x1, y1, 1), (x0, y1, 1)) for (x0, y0, _), _, (x1, y1, _) in lid]
+    one["high_z"] = lid
+    write(b.work / "dirty.stl", {**{"a_" + k: v for k, v in one.items()}, **{"b_" + k: v for k, v in two.items()}})
+    found = json.loads(run_tool("surface-check", b.work / "dirty.stl"))
+    assert found["crossings"] > 0 and found["open_edges"] > 0
+    leak = json.loads(run_tool("surface-leak", b.work / "dirty.stl", "--size", 0.02, "--inside", "0.2,0.2,0.5"))
+    assert leak["open"] and abs(leak["width"] - 2 * w) < 0.03, leak["width"]
+    run_tool("surface-wrap", b.work / "dirty.stl", "--size", 0.03, "--gap", 0.12, "-o", b.parts / "wrapped.stl")
+    b.facts["wrapped"] = {"volume": 1 + 1.1 * 0.5 * 0.5 - 0.5 * 0.5 * 0.5, "corners": []}
+    clean = json.loads(run_tool("surface-check", b.parts / "wrapped.stl"))
+    assert clean["closed"] and clean["crossings"] == 0 and clean["pieces"] == 1
+    r = b.mesh("from_wrap", "cartesianMesh", "wrapped", "maxCellSize 0.06;")
+    assert abs(r["volume_error_pct"]) < 1.5, r["volume_error_pct"]
+
+
+@feature
+def surface_made_even(b):
+    run_tool("surface-remesh", b.parts / "ell.stl", "--length", 0.15, "-o", b.parts / "even.stl")
+    b.facts["even"] = b.facts["ell"]
+    found = json.loads(run_tool("surface-check", b.parts / "even.stl"))
+    assert found["closed"] and found["triangles"] > 500 and abs(found["volume"] - 3) < 1e-6
+    r = b.mesh("from_even", "cartesianMesh", "even", "maxCellSize 0.1;")
+    assert r["corners_missed"] == 0 and abs(r["volume_error_pct"]) < 0.01
+
+
+@feature
+def mesh_improved(b):
+    """Two faces of this lattice are too skewed; moving a few points settles them."""
+    r = b.mesh("rough", "cartesianMesh", "gyroid", "maxCellSize 0.03;", marked=True, ok=False)
+    tool(b, "smooth", r["case"], "improve")
+
+
+def main():
+    bench = Bench(sys.argv[1], sys.argv[2])
+    failed = 0
+    for name in sys.argv[3:] or TESTS:
+        start = time.perf_counter()
+        try:
+            TESTS[name](bench)
+            word = "ok"
+        except AssertionError as error:
+            failed += 1
+            word = f"FAILED: {error}"
+        print(f"{name:32} {time.perf_counter() - start:6.1f} s  {word}", flush=True)
+    raise SystemExit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

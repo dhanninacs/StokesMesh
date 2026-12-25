@@ -31,6 +31,7 @@ Description
 #include "boundBox.H"
 #include "triSurf.H"
 #include "meshOctreeAutomaticRefinement.H"
+#include "meshOctreeSizing.H"
 
 # ifdef USE_OMP
 #include <omp.h>
@@ -670,6 +671,17 @@ void meshOctreeCreator::createOctreeBoxes()
 
     //- refine parts intersected by edge meshes acting as refinement sources
     refineBoxesIntersectingEdgeMeshes();
+
+    if( meshDictPtr_->isDict("automaticSizing") )
+    {
+        meshOctreeSizing
+        (
+            octree_,
+            meshDictPtr_->subDict("automaticSizing"),
+            scalingFactor_,
+            hexRefinement_
+        ).refine();
+    }
 
     //- perform automatic octree refinement
     if( !Pstream::parRun() )

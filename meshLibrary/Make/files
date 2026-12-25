@@ -66,6 +66,7 @@ meshOctreeCreator = utilities/octrees/meshOctree/meshOctreeCreator
 meshOctreeAddressing = utilities/octrees/meshOctree/meshOctreeAddressing
 meshOctreeModifier = utilities/octrees/meshOctree/meshOctreeModifier
 meshOctreeAutoRef = utilities/octrees/meshOctree/meshOctreeAutomaticRefinement
+meshOctreeSizing = utilities/octrees/meshOctree/meshOctreeSizing
 patchRefinement = utilities/octrees/meshOctree/refinementControls/patchRefinement
 objectRefinement = utilities/octrees/meshOctree/refinementControls/objectRefinement
 
@@ -167,6 +168,7 @@ $(polyMeshGen2DEngine)/polyMeshGen2DEngine.C
 $(coordinateModification)/coordinateModification.C
 $(coordinateModification)/newCoordinateModification.C
 $(coordinateModification)/planeScaling.C
+$(coordinateModification)/gradedPlane.C
 $(coordinateModification)/boxScaling.C
 
 $(edgeMeshGeometryModification)/edgeMeshGeometryModification.C
@@ -396,6 +398,9 @@ $(meshOctreeAddressing)/meshOctreeAddressingGluedMesh.C
 $(meshOctreeAddressing)/meshOctreeAddressingIrregularConnections.C
 $(meshOctreeAddressing)/meshOctreeAddressingParallelAddressing.C
 
+$(meshOctreeSizing)/meshOctreeSizing.C
+utilities/surfaceTools/surfaceRays/surfaceRays.C
+
 $(meshOctreeAutoRef)/meshOctreeAutomaticRefinement.C
 $(meshOctreeAutoRef)/meshOctreeAutomaticRefinementRef.C
 
@@ -414,6 +419,7 @@ $(objectRefinement)/lineRefinement.C
 $(objectRefinement)/coneRefinement.C
 $(objectRefinement)/boxRefinement.C
 $(objectRefinement)/hollowConeRefinement.C
+$(objectRefinement)/taperedBoxRefinement.C
 
 $(triSurface2DCheck)/triSurface2DCheck.C
 

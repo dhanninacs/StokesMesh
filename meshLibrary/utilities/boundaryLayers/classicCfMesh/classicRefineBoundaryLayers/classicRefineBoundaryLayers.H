@@ -36,6 +36,7 @@ SourceFiles
 #ifndef classicRefineBoundaryLayers_H
 #define classicRefineBoundaryLayers_H
 
+#include "layerHeights.H"
 #include "polyMeshGenModifier.H"
 #include "meshSurfaceEngine.H"
 #include "DynList.H"
@@ -82,6 +83,14 @@ class classicRefineBoundaryLayers
 
         //- local maximum layer thickness for selected patches
         std::map<word, scalar> maxThicknessForPatch_;
+
+        //- heights asked for, on all patches and on chosen ones
+        layerHeights globalHeights_;
+        std::map<word, layerHeights> heightsForPatch_;
+
+        //- distances from the wall of the points on each split edge, for the
+        //- edges where heights were asked for
+        List<scalarList> splitsAtEdge_;
 
         //- allow discontinuous layers for patch
         std::set<word> discontinuousLayersForPatch_;
@@ -130,6 +139,10 @@ class classicRefineBoundaryLayers
     // Private member functions
         //- Return reference to meshSurfaceEngine
         const meshSurfaceEngine& surfaceEngine() const;
+
+        //- work out the points on the split edges from the heights asked for,
+        //- and how many layers each wall face can hold
+        void planHeights();
 
         //- analyse layers to check their topology
         bool analyseLayers();
@@ -377,6 +390,16 @@ public:
         (
             const word& patchName,
             const scalar maxThickness
+        );
+
+        //- set the heights asked for on all patches
+        void setGlobalHeights(const layerHeights& heights);
+
+        //- set the heights asked for on one patch
+        void setHeightsForPatch
+        (
+            const word& patchName,
+            const layerHeights& heights
         );
 
         //- set whether the settings for a given patch are valid for the

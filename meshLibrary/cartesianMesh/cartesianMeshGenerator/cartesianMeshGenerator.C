@@ -25,6 +25,7 @@ Description
 
 \*---------------------------------------------------------------------------*/
 
+#include "volumeReport.H"
 #include "flatCellRemover.H"
 #include "plainLayers.H"
 #include "diagnosticFile.H"
@@ -29168,6 +29169,9 @@ cartesianMeshGenerator::~cartesianMeshGenerator()
 
 void cartesianMeshGenerator::writeMesh() const
 {
+    if( surfacePtr_ )
+        reportVolume(mesh_, *surfacePtr_);
+
     // CFMitch V4.8
     //
     // OpenFOAM's default ASCII precision can be only six significant

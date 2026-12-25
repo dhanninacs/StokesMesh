@@ -39,6 +39,8 @@ Description
 #include "coordinateModifier.H"
 #include "surfaceMeshGeometryModification.H"
 #include "edgeMeshGeometryModification.H"
+#include "surfaceRays.H"
+#include "Switch.H"
 
 # ifdef USE_OMP
 #include <omp.h>
@@ -645,6 +647,52 @@ void meshOctreeCreator::refineBoxesIntersectingSurfaces()
             }
         }
     } while( changed );
+
+    //- everything inside a closed surface, where that is asked for
+    forAll(surfaces, surfI)
+    {
+        if
+        (
+            !surfDict.subDict(surfaces[surfI])
+                .lookupOrDefault<Switch>("refineInside", false)
+        )
+            continue;
+
+        const surfaceRays rays(surfaceMeshesPtr[surfI]);
+        while( true )
+        {
+            labelList refineCubes(leaves.size(), 0);
+            label n(0);
+
+            # ifdef USE_OMP
+            # pragma omp parallel for schedule(dynamic, 50) reduction(+:n)
+            # endif
+            forAll(leaves, leafI)
+            {
+                const meshOctreeCube& oc = *leaves[leafI];
+                if
+                (
+                    oc.level() < refLevels[surfI]
+                 && rays.inside(oc.centre(rootBox))
+                )
+                {
+                    refineCubes[leafI] = 1;
+                    ++n;
+                }
+            }
+
+            if( returnReduce(n, sumOp<label>()) == 0 )
+                break;
+
+            octreeModifier.refineSelectedBoxes(refineCubes, hexRefinement_);
+            if( octree_.neiProcs().size() )
+            {
+                octreeModifier.distributeLeavesToProcessors();
+                loadDistribution(false);
+            }
+        }
+        Info << "Refined the inside of " << surfaces[surfI] << endl;
+    }
 
     Info << "Finished refinement of boxes intersecting surface meshes" << endl;
 }

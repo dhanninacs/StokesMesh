@@ -57,6 +57,9 @@ classicRefineBoundaryLayers::classicRefineBoundaryLayers(polyMeshGen& mesh)
     numLayersForPatch_(),
     thicknessRatioForPatch_(),
     maxThicknessForPatch_(),
+    globalHeights_(),
+    heightsForPatch_(),
+    splitsAtEdge_(),
     discontinuousLayersForPatch_(),
     cellSubsetName_(),
     done_(false),
@@ -319,6 +322,23 @@ void classicRefineBoundaryLayers::setCellSubset(const word subsetName)
     cellSubsetName_ = subsetName;
 }
 
+void classicRefineBoundaryLayers::setGlobalHeights(const layerHeights& heights)
+{
+    globalHeights_ = heights;
+}
+
+void classicRefineBoundaryLayers::setHeightsForPatch
+(
+    const word& patchName,
+    const layerHeights& heights
+)
+{
+    const labelList matchedIDs = mesh_.findPatches(patchName);
+
+    forAll(matchedIDs, matchI)
+        heightsForPatch_[mesh_.getPatchName(matchedIDs[matchI])] = heights;
+}
+
 void classicRefineBoundaryLayers::activateSpecialMode()
 {
     specialMode_ = true;
@@ -366,6 +386,8 @@ void classicRefineBoundaryLayers::refineLayers()
     //- once cells are added
     const labelList facePatch = surfaceEngine().boundaryFacePatches();
     const label nCellsBefore = mesh_.cells().size();
+
+    planHeights();
 
     generateNewVertices();
 
@@ -429,6 +451,11 @@ void classicRefineBoundaryLayers::readSettings
         const dictionary& bndLayers = meshDict.subDict("boundaryLayers");
 
         //- read global properties
+        layerHeights everywhere;
+        everywhere.read(bndLayers);
+        if( everywhere.given() )
+            refLayers.setGlobalHeights(everywhere);
+
         if( bndLayers.found("nLayers") )
         {
             const label nLayers = readLabel(bndLayers.lookup("nLayers"));
@@ -476,6 +503,11 @@ void classicRefineBoundaryLayers::readSettings
                 {
                     const dictionary& patchDict =
                         patchBndLayers.subDict(pName);
+
+                    layerHeights heights(everywhere);
+                    heights.read(patchDict);
+                    if( heights.given() )
+                        refLayers.setHeightsForPatch(pName, heights);
 
                     if( patchDict.found("nLayers") )
                     {
