@@ -185,6 +185,14 @@ void boundaryLayerOptimisation::readSettings
 
                 blOptimisation.recalculateNormals(recalculateNormals);
             }
+            // The spelling that checkMeshDict and the cfMesh guide use
+            else if( optParams.found("reCalculateNormals") )
+            {
+                blOptimisation.recalculateNormals
+                (
+                    readBool(optParams.lookup("reCalculateNormals"))
+                );
+            }
 
             if( optParams.found("nSmoothNormals") )
             {

@@ -156,6 +156,23 @@ def drilled():
     return block, {"low_z": core["low_z"], "high_z": core["high_z"], "core_to_hole": sides}, corners
 
 
+def checker():
+    """A slab with two blocks on it that touch along one upright edge and nowhere else."""
+    full = np.zeros((4, 4, 4), bool)
+    full[1:3, 1:3, 1] = full[1, 1, 2] = full[2, 2, 2] = True
+    axes, out = np.eye(3, dtype=int), []
+    for i in np.argwhere(full):
+        for d in range(3):
+            for side in (0, 1):
+                if full[tuple(i + (axes[d] if side else -axes[d]))]:
+                    continue
+                u, v = axes[(d + 1) % 3], axes[(d + 2) % 3]
+                o = i - 1 + (axes[d] if side else 0)
+                ring = [tuple(map(float, p)) for p in (o, o + u, o + u + v, o + v)][:: 1 if side else -1]
+                out += [(ring[0], ring[1], ring[2]), (ring[0], ring[2], ring[3])]
+    return {"walls": out}
+
+
 def write(path, faces):
     with open(path, "w") as out:
         for name, triangles in faces.items():
@@ -201,6 +218,12 @@ def main(folder):
     wedge = [(0, 0), (2, 0), (0.6, 0.7)]
     add("wedge", *turned(*prism(wedge, [(0, 1, 2)], 1.0)))
     add("pipe", {k: [rotate(t) for t in v] for k, v in pipe(0.5, 3.0).items()})
+    halves = pipe(0.5, 3.0)
+    wall = halves.pop("wall")
+    halves["wall_a"] = [t for t in wall if sum(p[2] for p in t) < 4.5]
+    halves["wall_b"] = [t for t in wall if sum(p[2] for p in t) >= 4.5]
+    add("pipe_halves", {k: [rotate(t) for t in v] for k, v in halves.items()})
+    add("checker", checker())
     add("gyroid", {"walls": list(gyroid())})
     block, core, corners = drilled()
     add("drilled", block, corners)

@@ -21,6 +21,31 @@ In `boundaryLayers`, for all patches, or in `patchBoundaryLayers { "name" { ... 
 These need one process with threads; they are refused when meshing over MPI. They are read by the default layer method
 only, not by `legacyEnhanced` or `constraintPlanner`.
 
+### Smoothing the layers
+
+cfMesh evens out the layers' thickness (`optimiseLayer 1;`), then undoes all of it if the worst skewness of the mesh
+rose at all, even from 0.97 to 0.98. Say in `optimisationParameters { ... }` how much you accept:
+
+| Setting | What it does |
+|---|---|
+| `allowedSkewness 2;` | Keep the smoothing while no face is more skewed than this. Unset: no rise is accepted |
+| `allowedNonOrthogonality 65;` | The same for the largest angle, in degrees. Unset: not looked at |
+
+With them `relThicknessTol` (how much the thickness may change over a distance) and `featureSizeFactor` (how much of a
+narrow place the layers may take) have an effect on most parts. The mesh is checked before the layers are cut, so look
+at the finished one too. The log says `Boundary layer optimisation accepted` or `rejected`.
+
+### Walls with different numbers of layers
+
+Where two walls meet smoothly, cfMesh gives both the larger number. `allowDiscontinuity yes;` on each wall keeps each
+its own. A wall without layers that goes on smoothly from one with layers gets one row of whole cells, so that the
+layers can end there.
+
+## Parts that touch themselves
+
+Two pieces that touch along an edge or at a corner are joined by the cells there. `checkForGluedMesh yes;` with
+`keepCellsIntersectingBoundary yes;` opens the place instead.
+
 ## Cell sizes from the shape
 
 ```
