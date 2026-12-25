@@ -33,6 +33,7 @@ Description
 #include "VRWGraphList.H"
 #include "meshSurfacePartitioner.H"
 #include "detectBoundaryLayers.H"
+#include "mathematicalConstants.H"
 
 #include "labelledPair.H"
 #include "labelledScalar.H"
@@ -318,6 +319,294 @@ bool classicRefineBoundaryLayers::analyseLayers()
     # endif
 
     return validLayer;
+}
+
+void classicRefineBoundaryLayers::planHeights()
+{
+    splitsAtEdge_.clear();
+    if( !globalHeights_.given() && heightsForPatch_.empty() )
+        return;
+
+    if( Pstream::parRun() )
+    {
+        FatalErrorInFunction
+            << "Layer heights, outer growth and keepFirstLayerThickness are "
+            << "not available when meshing over MPI. Mesh with threads "
+            << "instead (OMP_NUM_THREADS)." << exit(FatalError);
+    }
+
+    const PtrList<boundaryPatch>& boundaries = mesh_.boundaries();
+    const pointFieldPMG& points = mesh_.points();
+    const meshSurfaceEngine& mse = surfaceEngine();
+    const faceList::subList& bFaces = mse.boundaryFaces();
+    const labelList& facePatch = mse.boundaryFacePatches();
+    const labelList& faceOwner = mse.faceOwners();
+    const VRWGraph& pointFaces = mse.pointFaces();
+    const labelList& bp = mse.bp();
+
+    List<layerHeights> atPatch(boundaries.size(), globalHeights_);
+    boolList given(boundaries.size(), globalHeights_.given());
+    forAll(boundaries, patchI)
+    {
+        const std::map<word, layerHeights>::const_iterator it =
+            heightsForPatch_.find(boundaries[patchI].patchName());
+        if( it != heightsForPatch_.end() )
+        {
+            atPatch[patchI] = it->second;
+            given[patchI] = true;
+        }
+    }
+
+    // What each edge should be split into. Where walls meet, the wall that
+    // asks for the thinnest first cell decides
+    List<scalarList> wanted(splitEdges_.size());
+    scalarField row(splitEdges_.size(), 0.0);
+    labelList patchOfEdge(splitEdges_.size(), -1);
+
+    # ifdef USE_OMP
+    # pragma omp parallel for schedule(static)
+    # endif
+    forAll(splitEdges_, seI)
+    {
+        const edge& e = splitEdges_[seI];
+        const label bpI = bp[e.start()];
+        row[seI] = e.mag(points);
+
+        forAllRow(pointFaces, bpI, pfI)
+        {
+            const label bfI = pointFaces(bpI, pfI);
+            const label patchI = facePatch[bfI];
+            const label nLayers =
+                nLayersAtBndFace_[bfI] - (specialMode_ ? 1 : 0);
+
+            if
+            (
+                !given[patchI] || nLayers < 2
+             || help::positionOfEdgeInFace(e, bFaces[bfI]) >= 0
+            )
+                continue;
+
+            // Mean width of the wall cells here, for heights given by it
+            scalar area(0);
+            label n(0);
+            forAllRow(pointFaces, bpI, pfJ)
+            {
+                const label bfJ = pointFaces(bpI, pfJ);
+                if( help::positionOfEdgeInFace(e, bFaces[bfJ]) >= 0 )
+                    continue;
+                area += bFaces[bfJ].mag
+                (
+                    static_cast<const pointField&>(points)
+                );
+                ++n;
+            }
+
+            layerHeights asked(atPatch[patchI]);
+            asked.nLayers = nLayers;
+            const scalarList h
+            (
+                asked.wanted(Foam::sqrt(area/Foam::max(n, 1)), row[seI])
+            );
+            if( wanted[seI].empty() || h[0] < wanted[seI][0] )
+            {
+                wanted[seI] = h;
+                patchOfEdge[seI] = patchI;
+            }
+        }
+    }
+
+    splitsAtEdge_.setSize(splitEdges_.size());
+
+    if( specialMode_ )
+    {
+        // One cell as high as all layers together, and one above it
+        forAll(wanted, seI)
+        {
+            const scalarList& h = wanted[seI];
+            if( h.empty() )
+                continue;
+            const scalar all = sum(h);
+            splitsAtEdge_[seI].setSize
+            (
+                1,
+                layerHeights::roomAbove(h, row[seI])
+              ? all
+              : row[seI]*all/(all + h[h.size()-1])
+            );
+        }
+        return;
+    }
+
+    // Give the layers of a patch a cell of their own above them where most of
+    // it has the room
+    labelList nCells(boundaries.size(), 0);
+    {
+        labelList nRoom(boundaries.size(), 0), nEdges(boundaries.size(), 0);
+        forAll(wanted, seI)
+        {
+            if( patchOfEdge[seI] < 0 )
+                continue;
+            ++nEdges[patchOfEdge[seI]];
+            if( layerHeights::roomAbove(wanted[seI], row[seI]) )
+                ++nRoom[patchOfEdge[seI]];
+        }
+        forAll(nCells, patchI)
+            if
+            (
+                2*nRoom[patchI] > nEdges[patchI]
+             && !atPatch[patchI].fillsRow()
+            )
+                nCells[patchI] = 1;
+    }
+
+    labelList nWalls(mesh_.cells().size(), 0);
+    forAll(faceOwner, bfI)
+        if( nLayersAtBndFace_[bfI] > 1 )
+            ++nWalls[faceOwner[bfI]];
+
+    labelList planned(nLayersAtBndFace_);
+    # ifdef USE_OMP
+    # pragma omp parallel for schedule(static)
+    # endif
+    forAll(bFaces, bfI)
+    {
+        const label patchI = facePatch[bfI];
+        if( !given[patchI] || nLayersAtBndFace_[bfI] < 2 )
+            continue;
+
+        planned[bfI] += nCells[patchI];
+
+        if( !atPatch[patchI].keepFirst )
+            continue;
+
+        const face& bf = bFaces[bfI];
+        forAll(bf, pI)
+        {
+            forAllRow(splitEdgesAtPoint_, bf[pI], i)
+            {
+                const label seI = splitEdgesAtPoint_(bf[pI], i);
+                if
+                (
+                    splitEdges_[seI].start() != bf[pI]
+                 || wanted[seI].empty()
+                 || help::positionOfEdgeInFace(splitEdges_[seI], bf) >= 0
+                )
+                    continue;
+                planned[bfI] = Foam::min
+                (
+                    planned[bfI],
+                    layerHeights::fitting(wanted[seI], row[seI])
+                );
+            }
+        }
+    }
+
+    // No layers where two walls meet at a narrower angle than asked for
+    const VRWGraph& faceEdges = mse.faceEdges();
+    const VRWGraph& edgeFaces = mse.edgeFaces();
+    const pointField& p = static_cast<const pointField&>(points);
+    forAll(edgeFaces, beI)
+    {
+        if( edgeFaces.sizeOfRow(beI) != 2 )
+            continue;
+
+        const label f0 = edgeFaces(beI, 0), f1 = edgeFaces(beI, 1);
+        const scalar narrowest = Foam::max
+        (
+            atPatch[facePatch[f0]].exitAngle,
+            atPatch[facePatch[f1]].exitAngle
+        );
+        if
+        (
+            narrowest <= 0 || planned[f0] < 2 || planned[f1] < 2
+        )
+            continue;
+
+        const vector n0 = bFaces[f0].normal(p), n1 = bFaces[f1].normal(p);
+        const scalar turn =
+            Foam::acos(Foam::max(-1.0, Foam::min(1.0, n0 & n1)))
+           *180.0/constant::mathematical::pi;
+        const bool closing =
+            ((bFaces[f1].centre(p) - bFaces[f0].centre(p)) & n0) < 0;
+        if( closing && 180.0 - turn < narrowest )
+        {
+            planned[f0] = 1;
+            planned[f1] = 1;
+        }
+    }
+
+    // Cells with layers from two or three walls are cut into bricks. Along
+    // the edge they follow they all need the same count, and the cells next
+    // to them may not have more. Elsewhere the count may change by the step
+    // asked for from one cell to the next
+    {
+        DynamicList<label> front;
+        forAll(planned, bfI)
+            if( planned[bfI] < nLayersAtBndFace_[bfI] )
+                front.append(bfI);
+
+        while( front.size() )
+        {
+            const label bfI = front.remove();
+            const bool brick = nWalls[faceOwner[bfI]] > 1;
+
+            forAllRow(faceEdges, bfI, eI)
+            {
+                const label beI = faceEdges(bfI, eI);
+                forAllRow(edgeFaces, beI, i)
+                {
+                    const label bfJ = edgeFaces(beI, i);
+                    if
+                    (
+                        bfJ == bfI || planned[bfJ] < 2
+                     || faceOwner[bfJ] == faceOwner[bfI]
+                    )
+                        continue;
+
+                    const label step = atPatch[facePatch[bfJ]].largestStep;
+                    label most = brick ? planned[bfI] : labelMax;
+                    if( step > 0 )
+                        most = Foam::min(most, planned[bfI] + step);
+
+                    if( planned[bfJ] > most )
+                    {
+                        planned[bfJ] = most;
+                        front.append(bfJ);
+                    }
+                }
+            }
+        }
+    }
+    nLayersAtBndFace_ = planned;
+
+    label nSqueezed(0), nSplit(0);
+    # ifdef USE_OMP
+    # pragma omp parallel for schedule(static) reduction(+:nSqueezed,nSplit)
+    # endif
+    forAll(splitEdges_, seI)
+    {
+        if( wanted[seI].empty() )
+            continue;
+
+        const edge& e = splitEdges_[seI];
+        label n(1);
+        forAllRow(pointFaces, bp[e.start()], pfI)
+        {
+            const label bfI = pointFaces(bp[e.start()], pfI);
+            if( help::positionOfEdgeInFace(e, bFaces[bfI]) < 0 )
+                n = Foam::max(n, nLayersAtBndFace_[bfI]);
+        }
+        splitsAtEdge_[seI] = layerHeights::splits(wanted[seI], n, row[seI]);
+        if( n > 1 )
+        {
+            ++nSplit;
+            if( splitsAtEdge_[seI][0] < 0.999*wanted[seI][0] )
+                ++nSqueezed;
+        }
+    }
+
+    Info << "Layer heights: as asked for at " << (nSplit - nSqueezed)
+         << " of " << nSplit << " wall points, squeezed at the rest" << endl;
 }
 
 void classicRefineBoundaryLayers::generateNewVertices()
@@ -700,6 +989,20 @@ void classicRefineBoundaryLayers::generateNewVertices()
 
             //- generate vertices for this edge
             newVerticesForSplitEdge_(seI, 0) = e.start();
+
+            if( splitsAtEdge_.size() && splitsAtEdge_[seI].size() )
+            {
+                const scalarList& at = splitsAtEdge_[seI];
+                for(label pI=1;pI<nLayers;++pI)
+                {
+                    const label i = Foam::min(pI-1, at.size()-1);
+                    newVerticesForSplitEdge_(seI, pI) = nPoints;
+                    points[nPoints++] =
+                        points[e.start()] + (at[i]/(magv + VSMALL))*v;
+                }
+                newVerticesForSplitEdge_(seI, nLayers) = e.end();
+                continue;
+            }
 
             scalar param = firstThickness;
             const vector vec = v / (magv + VSMALL);
