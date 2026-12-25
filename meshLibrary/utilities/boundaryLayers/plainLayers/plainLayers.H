@@ -34,6 +34,9 @@ namespace plainLayers
 //- patch; without it only the patches in patchBoundaryLayers get any.
 wordList patches(const polyMeshGen& mesh, const dictionary& meshDict);
 
+//- The other patches that go on from these without a corner
+wordList smoothNeighbours(polyMeshGen& mesh, const wordList& names);
+
 //- Put the first layer of cells on those patches
 void add(polyMeshGen& mesh, const dictionary& meshDict);
 

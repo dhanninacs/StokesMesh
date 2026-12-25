@@ -53,6 +53,19 @@ namespace Foam
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
+//- Largest angle, in degrees, between a face and the line joining its cells
+static scalar worstNonOrthogonality(const polyMeshGen& mesh)
+{
+    scalarField dotProduct;
+    polyMeshGenChecks::checkFaceDotProduct(mesh, dotProduct);
+
+    scalar smallest(1.0);
+    forAll(dotProduct, faceI)
+        smallest = min(smallest, dotProduct[faceI]);
+
+    return acos(max(smallest, scalar(-1.0)))*180.0/M_PI;
+}
+
 void meshOptimizer::untangleMeshFV
 (
     const label maxNumGlobalIterations,
@@ -593,6 +606,31 @@ void meshOptimizer::optimizeBoundaryLayer(const bool addBufferLayer)
         const scalar blOptMaxSkewBefore =
             blOptSkewBefore.size() > 0 ? max(blOptSkewBefore) : scalar(0.0);
 
+        // Any rise in the worst skewness undoes the smoothing, unless the user
+        // has said how much is acceptable. The angle counts only when given.
+        scalar allowedSkewness(0.0), allowedNonOrth(-1.0);
+        if
+        (
+            meshDict.found("boundaryLayers")
+         && meshDict.subDict("boundaryLayers").found("optimisationParameters")
+        )
+        {
+            const dictionary& optParams =
+                meshDict.subDict("boundaryLayers").subDict
+                (
+                    "optimisationParameters"
+                );
+            optParams.readIfPresent("allowedSkewness", allowedSkewness);
+            optParams.readIfPresent
+            (
+                "allowedNonOrthogonality",
+                allowedNonOrth
+            );
+        }
+
+        const scalar blOptMaxAngleBefore =
+            allowedNonOrth < 0.0 ? 0.0 : worstNonOrthogonality(mesh_);
+
         const pointField blOptPointsBefore(mesh_.points());
 
         {
@@ -719,13 +757,21 @@ void meshOptimizer::optimizeBoundaryLayer(const bool addBufferLayer)
             blOptSkewAfter.size() > 0 ? max(blOptSkewAfter) : scalar(0.0);
 
         const bool blOptSkewOK =
-            blOptMaxSkewAfter <= blOptMaxSkewBefore;
+            blOptMaxSkewAfter <= max(blOptMaxSkewBefore, allowedSkewness);
+
+        const scalar blOptMaxAngleAfter =
+            allowedNonOrth < 0.0 ? 0.0 : worstNonOrthogonality(mesh_);
+
+        const bool blOptAngleOK =
+            blOptMaxAngleAfter <= max(blOptMaxAngleBefore, allowedNonOrth)
+         || allowedNonOrth < 0.0;
 
         const bool blOptOK =
             blOptBadAfter.size() <= blOptBadBefore.size()
          && blOptNegAfter.size() <= blOptNegBefore.size()
          && blOptOpenAfter.size() <= blOptOpenBefore.size()
-         && blOptSkewOK;
+         && blOptSkewOK
+         && blOptAngleOK;
 
         if( !blOptOK )
         {
@@ -734,6 +780,8 @@ void meshOptimizer::optimizeBoundaryLayer(const bool addBufferLayer)
                  << ", negVol " << blOptNegBefore.size() << "->" << blOptNegAfter.size()
                  << ", openCells " << blOptOpenBefore.size() << "->" << blOptOpenAfter.size()
                  << ", skew " << blOptMaxSkewBefore << "->" << blOptMaxSkewAfter
+                 << ", nonOrth " << blOptMaxAngleBefore << "->"
+                 << blOptMaxAngleAfter
                  << " -- rolling back" << endl;
 
             polyMeshGenModifier meshModifier(mesh_);

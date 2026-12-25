@@ -112,6 +112,79 @@ def layers_exit_at_narrow_corners(b):
     assert any(len(h) < 3 for h in found) and sum(len(h) >= 4 for h in found) > len(found) / 2
 
 
+@feature
+def layers_smoothed_within_limits(b):
+    """The smoothing is undone at the slightest rise in skewness, unless a rise is allowed."""
+    entries = "nLayers 3; thicknessRatio 1.2;"
+    body = "maxCellSize 0.08; boundaryLayers { patchBoundaryLayers { wall { %s } } optimiseLayer 1; %s }"
+    spread = {}
+    for name, extra in (("strict", ""), ("allowed", "allowedSkewness 2; "), ("steep", "allowedSkewness 2; allowedNonOrthogonality 20; ")):
+        more = "optimisationParameters { relThicknessTol 0.05; %s}" % extra
+        r = b.mesh(f"smooth_{name}", "cartesianMesh", "pipe", body % (entries, more))
+        total = [sum(h[:3]) for h in stacks(r["case"], "wall") if len(h) >= 3]
+        low, middle, high = np.percentile(total, [5, 50, 95])
+        spread[name] = (high - low) / middle
+        log = (r["case"] / "log.mesh").read_text(errors="replace")
+        assert ("optimisation accepted" in log) == (name == "allowed"), f"{name}: the wrong choice"
+    assert spread["allowed"] < 0.8 * spread["strict"], spread
+    assert abs(spread["steep"] - spread["strict"]) < 1e-6, spread
+
+
+@feature
+def layers_step_between_walls(b):
+    """Two halves of one pipe wall. Unasked, both get the larger number of layers."""
+    each = "wall_a { nLayers 5; thicknessRatio 1.2; %s } wall_b { nLayers 2; thicknessRatio 1.2; %s }"
+    for word, want in (("", 5), ("allowDiscontinuity yes;", 2)):
+        body = f"maxCellSize 0.1; boundaryLayers {{ patchBoundaryLayers {{ {each % (word, word)} }} }}"
+        r = b.mesh(f"step{want}", "tetMesh", "pipe_halves", body)
+        assert np.median([len(h) for h in stacks(r["case"], "wall_a")]) == 5
+        assert np.median([len(h) for h in stacks(r["case"], "wall_b")]) == want
+
+
+@feature
+def layers_end_in_the_middle_of_a_wall(b):
+    """Layers on one half of a smooth pipe only. They once ended in faces with a skewness of 21."""
+    entries = "wall_a { nLayers 5; thicknessRatio 1.2; }"
+    for mesher in ("cartesianMesh", "tetMesh", "pMesh"):
+        body = f"maxCellSize 0.1; boundaryLayers {{ patchBoundaryLayers {{ {entries} }} }}"
+        r = b.mesh(f"end_{mesher}", mesher, "pipe_halves", body)
+        thin, bare = (np.median([h[0] for h in stacks(r["case"], f"wall_{w}") if h]) for w in "ab")
+        assert bare > 3 * thin, f"the bare half was split too: {bare}, {thin}"
+
+
+@feature
+def touching_blocks_are_opened(b):
+    """Joined along the edge they share, the part comes out too large."""
+    body = "maxCellSize 0.13; keepCellsIntersectingBoundary yes; checkForGluedMesh %s;"
+    joined = b.mesh("glued", "cartesianMesh", "checker", body % "no", marked=True)
+    opened = b.mesh("opened", "cartesianMesh", "checker", body % "yes", marked=True)
+    assert joined["volume_error_pct"] > 2 and abs(opened["volume_error_pct"]) < 0.5
+
+
+@feature
+def thin_places_are_removed(b):
+    """The narrow way between two rooms, kept or left out by the names of its walls."""
+    body = "maxCellSize 0.09; keepCellsIntersectingBoundary yes; %s"
+    kept = b.mesh("thin_kept", "cartesianMesh", "slot", body % "")
+    gone = b.mesh("thin_gone", "cartesianMesh", "slot", body % "removeCellsIntersectingPatches (side2 side8);")
+    assert abs(kept["volume_error_pct"]) < 0.5
+    close(1 + gone["volume_error_pct"] / 100, 0.5 / 1.05)
+
+
+@feature
+def sizes_stretched_inside_a_box(b):
+    """Cells a third as long along x inside the box, and their own size along y and z."""
+    box = "anisotropicSources { b { type box; centre (0.35 0 0.8); lengthX 1.2; lengthY 1.2; lengthZ 0.5; scaleX 1; scaleY 1; scaleZ 0.33; } }"
+    r = b.mesh("stretch_box", "cartesianMesh", "ell", "maxCellSize 0.1;" + box)
+    points, faces, *_ = read(r["case"])
+    edge = np.concatenate([points[f] - points[np.roll(f, -1)] for f in faces])
+    middle = np.concatenate([(points[f] + points[np.roll(f, -1)]) / 2 for f in faces])
+    here = (np.abs(middle - [0.35, 0, 0.8]) < [0.5, 0.5, 0.2]).all(1)
+    long = np.linalg.norm(edge, axis=1)
+    along = [np.median(long[here & (np.abs(edge[:, k]) > 0.9 * long)]) for k in range(3)]
+    assert along[2] < 0.5 * min(along[:2]), along
+
+
 SIZES = "maxCellSize 0.1; automaticSizing { minCellSize 0.002; %s }"
 
 

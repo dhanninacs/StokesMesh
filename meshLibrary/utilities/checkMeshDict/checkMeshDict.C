@@ -700,6 +700,30 @@ void checkMeshDict::checkBoundaryLayers() const
                     ) << "maxNumIterations must not be negative!"
                       << exit(FatalError);
             }
+
+            if
+            (
+                optParams.found("allowedSkewness")
+             && readScalar(optParams.lookup("allowedSkewness")) < 0.0
+            )
+                FatalErrorIn
+                (
+                    "void checkMeshDict::checkBoundaryLayers() const"
+                ) << "allowedSkewness must not be negative!"
+                  << exit(FatalError);
+
+            if( optParams.found("allowedNonOrthogonality") )
+            {
+                const scalar angle =
+                    readScalar(optParams.lookup("allowedNonOrthogonality"));
+
+                if( angle < 0.0 || angle > 90.0 )
+                    FatalErrorIn
+                    (
+                        "void checkMeshDict::checkBoundaryLayers() const"
+                    ) << "allowedNonOrthogonality is out"
+                      << " of a valid range 0 to 90" << exit(FatalError);
+            }
         }
     }
 }

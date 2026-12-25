@@ -13,6 +13,7 @@ License
 #include "classicBoundaryLayers.H"
 #include "classicRefineBoundaryLayers.H"
 #include "meshOptimizer.H"
+#include "meshSurfaceEngine.H"
 #include "polyMeshGenChecks.H"
 #include "polyMeshGenModifier.H"
 
@@ -58,6 +59,95 @@ wordList plainLayers::patches
     return names;
 }
 
+wordList plainLayers::smoothNeighbours
+(
+    polyMeshGen& mesh,
+    const wordList& names
+)
+{
+    // Walls that meet at less than this angle, in degrees, count as one
+    const scalar cosAngle = Foam::cos(40.0*M_PI/180.0);
+
+    const PtrList<boundaryPatch>& boundaries = mesh.boundaries();
+    const label nPatches = boundaries.size();
+
+    // How many edges each pair of patches shares, and how many are smooth
+    labelList shared(nPatches*nPatches, 0), smooth(nPatches*nPatches, 0);
+    {
+        const meshSurfaceEngine surface(mesh);
+        const VRWGraph& edgeFaces = surface.edgeFaces();
+        const labelList& patchOf = surface.boundaryFacePatches();
+        const vectorField& normals = surface.faceNormals();
+
+        forAll(edgeFaces, edgeI)
+        {
+            if( edgeFaces.sizeOfRow(edgeI) != 2 )
+                continue;
+
+            const label a = edgeFaces(edgeI, 0), b = edgeFaces(edgeI, 1);
+            const label pa = patchOf[a], pb = patchOf[b];
+            if( pa == pb )
+                continue;
+
+            const label pair = min(pa, pb)*nPatches + max(pa, pb);
+            ++shared[pair];
+            if
+            (
+                (normals[a] & normals[b])
+              > cosAngle*mag(normals[a])*mag(normals[b])
+            )
+                ++smooth[pair];
+        }
+    }
+    forAll(shared, pairI)
+    {
+        reduce(shared[pairI], sumOp<label>());
+        reduce(smooth[pairI], sumOp<label>());
+    }
+
+    boolList reached(nPatches, false);
+    forAll(names, nameI)
+        reached[mesh.getPatchID(names[nameI])] = true;
+    const boolList asked(reached);
+
+    // From patch to patch, as far as the surface goes on without a corner
+    bool changed;
+    do
+    {
+        changed = false;
+        for(label a=0;a<nPatches;++a)
+            for(label b=a+1;b<nPatches;++b)
+            {
+                const label pair = a*nPatches + b;
+                if
+                (
+                    reached[a] != reached[b]
+                 && shared[pair] > 0
+                 && 2*smooth[pair] > shared[pair]
+                )
+                {
+                    reached[a] = reached[b] = true;
+                    changed = true;
+                }
+            }
+    } while( changed );
+
+    wordList found(nPatches);
+    label n(0);
+    forAll(boundaries, patchI)
+    {
+        const word& type = boundaries[patchI].patchType();
+        if
+        (
+            reached[patchI] && !asked[patchI]
+         && type != "empty" && type != "wedge" && type != "symmetryPlane"
+        )
+            found[n++] = boundaries[patchI].patchName();
+    }
+    found.setSize(n);
+    return found;
+}
+
 void plainLayers::add(polyMeshGen& mesh, const dictionary& meshDict)
 {
     // Without any settings every wall still gets one row of cells of its own,
@@ -68,11 +158,21 @@ void plainLayers::add(polyMeshGen& mesh, const dictionary& meshDict)
         return;
     }
 
-    const wordList names = patches(mesh, meshDict);
+    wordList names = patches(mesh, meshDict);
     if( names.empty() )
         return;
 
     Info << "Putting layers on " << names << endl;
+
+    // Layers that stop in the middle of a smooth wall leave badly skewed
+    // cells there. One row of whole cells on the other side lets them end.
+    const wordList beside = smoothNeighbours(mesh, names);
+    if( beside.size() )
+    {
+        Info << "One row of whole cells on " << beside
+             << ", which the layers run into without a corner" << endl;
+        names.append(beside);
+    }
 
     classicBoundaryLayers(mesh).addLayerForPatches(names);
 }
@@ -135,13 +235,28 @@ void plainLayers::refine
     const bool holdWalls
 )
 {
-    if( patches(mesh, meshDict).empty() )
+    const wordList names = patches(mesh, meshDict);
+    if( names.empty() )
         return;
 
     labelLongList pointsInLayer;
     {
         classicRefineBoundaryLayers layers(mesh);
         classicRefineBoundaryLayers::readSettings(meshDict, layers);
+
+        // Nothing is split where nobody asked for layers
+        const PtrList<boundaryPatch>& boundaries = mesh.boundaries();
+        wordHashSet asked(names);
+        forAll(boundaries, patchI)
+        {
+            const word& name = boundaries[patchI].patchName();
+            if( !asked.found(name) )
+            {
+                layers.setNumberOfLayersForPatch(name, 1);
+                layers.setInteruptForPatch(name);
+            }
+        }
+
         layers.refineLayers();
         layers.pointsInBndLayer(pointsInLayer);
     }
