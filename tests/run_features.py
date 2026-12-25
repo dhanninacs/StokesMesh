@@ -386,6 +386,17 @@ def mesh_and_its_mirror_image(b):
     close(patch_area(case, "core_to_hole"), 32.0, 1e-4)
 
 
+@feature
+def lost_edges_are_told(b):
+    """The same block with and without its sharp edges marked."""
+    good = b.mesh("kept_edges", "cartesianMesh", "ell_one_wall", "maxCellSize 0.1;", marked=True)["case"]
+    lost = b.mesh("lost_edges", "cartesianMesh", "ell_one_wall", "maxCellSize 0.1;", ok=False)["case"]
+    part = b.parts / "ell_one_wall.stl"
+    assert ", 0 missed" in run_tool("fit-check", good, "--surface", part, "--stop")
+    done = subprocess.run(["stokesmesh", "fit-check", lost, "--surface", part, "--stop"], capture_output=True, text=True)
+    assert done.returncode != 0 and "sharp edges" in done.stderr, done.stdout
+
+
 def patch_area(case, patch):
     points, faces, _, _, patches = read(case)
     total = 0.0
