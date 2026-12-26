@@ -65,8 +65,8 @@ checkMesh
 - **A warning when the mesh is not the whole part.** A passage narrower than a cell can cut a part in two, and only the
   larger piece is kept.
 
-`cornerSnapping damped;` and `boundaryLayerArchitecture legacyEnhanced;` (or `constraintPlanner`) bring back what that
-fork did for blade passages. [tests](tests) has the parts these figures come from.
+`cornerSnapping damped;` in `meshDict`, and `boundaryLayerArchitecture legacyEnhanced;` (or `constraintPlanner`) inside
+its `boundaryLayers`, bring back what that fork did for blade passages. [tests](tests) has the parts these figures come from.
 
 ## Known faults
 
@@ -76,6 +76,8 @@ fork did for blade passages. [tests](tests) has the parts these figures come fro
 - `stokesmesh surface-wrap` can leave a few crossing triangles in very sharp clefts. Remeshing the result removes most.
 - The new layer and cell size settings need one process with threads. They are refused when meshing over MPI.
 - `pMesh` can miss a corner by part of a cell.
+- The Rotor 37 tutorial does not pass `checkMesh`, and did not with cfMesh-OpenFOAM13 either. `stokesmesh improve` leaves
+  one bad face of 5.8 million.
 
 ## What comes next
 

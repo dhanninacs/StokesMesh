@@ -197,6 +197,15 @@ surfaceFitting
 For the 3D meshers; `cartesian2DMesh` reads `passes` and `step`. Every entry may be left out. The usual settings are good for
 most parts: on a dented test part these changed the worst angles by less than a degree.
 
+## The way layers are made
+
+`boundaryLayerArchitecture`, **inside `boundaryLayers`**; anywhere else in `meshDict` it is ignored.
+
+- `classicCfMesh`: cfMesh's own layers, the default.
+- `legacyEnhanced`: cfMesh-OpenFOAM13's, for blade passages. Used by itself as soon as `boundaryLayers` has an entry that
+  only this way reads, as in the Rotor 37 tutorial.
+- `constraintPlanner`: that fork's experimental one.
+
 ## Corners
 
 `cornerSnapping exact;` (the default) puts a mesh point on every corner. `damped` moves them part of the way, as
