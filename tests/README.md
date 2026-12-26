@@ -15,6 +15,7 @@ corners that have no mesh point on them. With `--against` it fails when a case n
 | Part | What it tests |
 |---|---|
 | `ell` | Straight sharp edges, outer and inner corners, turned away from the cells |
+| `dented` | A flat face with ten points standing out: edges as sharp as corners that are none |
 | `ell_one_wall` | The same as a single patch, with the edges marked by `surfaceFeatureEdges` |
 | `wedge` | Narrow angles |
 | `pipe` | A curved wall meeting two flat ends |

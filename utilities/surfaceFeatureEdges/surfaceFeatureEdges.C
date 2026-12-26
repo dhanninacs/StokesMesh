@@ -38,10 +38,129 @@ Description
 
 #include "triSurfaceDetectFeatureEdges.H"
 #include "triSurfacePatchManipulator.H"
+#include "triSurfModifier.H"
+#include "boolList.H"
+#include "HashSet.H"
+#include "DynList.H"
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 // Main program:
 using namespace Foam;
+
+//- Take marked edges off the surface that are no real corners: those inside
+//- the patches named in smooth, and groups of joined edges that are shorter
+//- in all than shortest. An edge between two patches always stays.
+void dropFalseEdges
+(
+    triSurf& surface,
+    const HashSet<word>& smooth,
+    const scalar shortest
+)
+{
+    const pointField& points = surface.points();
+    const VRWGraph& pointEdges = surface.pointEdges();
+    const edgeLongList& edges = surface.edges();
+    const VRWGraph& edgeFacets = surface.edgeFacets();
+    const geometricSurfacePatchList& patches = surface.patches();
+
+    HashSet<word> known;
+    forAll(patches, patchI)
+        known.insert(patches[patchI].name());
+    forAllConstIter(HashSet<word>, smooth, it)
+    {
+        if( !known.found(it.key()) )
+            FatalErrorInFunction
+                << "The surface has no patch " << it.key()
+                << ". It has " << known.sortedToc() << exit(FatalError);
+    }
+
+    //- the marked edges, by their number among all edges
+    labelLongList numberOf(edges.size(), -1);
+    const edgeLongList& marked = surface.featureEdges();
+    boolList keep(marked.size(), true);
+    boolList border(marked.size(), false);
+    label nSmooth(0), nShort(0), nGroups(0);
+    forAll(marked, i)
+    {
+        const edge& e = marked[i];
+        forAllRow(pointEdges, e.start(), peI)
+        {
+            const label eI = pointEdges(e.start(), peI);
+            if( edges[eI] == e )
+                numberOf[eI] = i;
+        }
+    }
+    forAll(numberOf, eI)
+    {
+        const label i = numberOf[eI];
+        if( i < 0 )
+            continue;
+        if( edgeFacets.sizeOfRow(eI) != 2 )
+        {
+            border[i] = true;
+            continue;
+        }
+        const label patch = surface[edgeFacets(eI, 0)].region();
+        border[i] = patch != surface[edgeFacets(eI, 1)].region();
+        if( !border[i] && smooth.found(patches[patch].name()) )
+        {
+            keep[i] = false;
+            ++nSmooth;
+        }
+    }
+
+    //- groups of joined edges, by the points they share
+    boolList done(marked.size(), false);
+    forAll(marked, first)
+    {
+        if( done[first] || !keep[first] || shortest <= 0.0 )
+            continue;
+
+        DynList<label> group;
+        group.append(first);
+        done[first] = true;
+        scalar length(0.0);
+        bool atBorder(false);
+        for(label at=0;at<group.size();++at)
+        {
+            const edge& e = marked[group[at]];
+            length += e.mag(points);
+            atBorder = atBorder || border[group[at]];
+            for(label end=0;end<2;++end)
+            {
+                forAllRow(pointEdges, e[end], peI)
+                {
+                    const label next = numberOf[pointEdges(e[end], peI)];
+                    if( next < 0 || done[next] || !keep[next] )
+                        continue;
+                    done[next] = true;
+                    group.append(next);
+                }
+            }
+        }
+
+        if( length < shortest && !atBorder )
+        {
+            forAll(group, i)
+                keep[group[i]] = false;
+            nShort += group.size();
+            ++nGroups;
+        }
+    }
+
+    edgeLongList kept;
+    forAll(marked, i)
+    {
+        if( keep[i] )
+            kept.append(marked[i]);
+    }
+    triSurfModifier(surface).featureEdgesAccess() = kept;
+
+    Info << "Kept " << kept.size() << " sharp edges; left out " << nSmooth
+         << " in smooth patches and " << nShort << " in " << nGroups
+         << " groups shorter than " << shortest << endl;
+}
+
 
 int main(int argc, char *argv[])
 {
@@ -50,6 +169,8 @@ int main(int argc, char *argv[])
     argList::validArgs.append("input surface file");
     argList::validArgs.append("output surface file");
     argList::validOptions.insert("angle", "scalar");
+    argList::validOptions.insert("smooth", "patches with commas between");
+    argList::validOptions.insert("shortest", "length");
     argList args(argc, argv);
 
     fileName inFileName(args.args()[1]);
@@ -78,6 +199,20 @@ int main(int argc, char *argv[])
 
     triSurfaceDetectFeatureEdges edgeDetector(originalSurface, tol);
     edgeDetector.detectFeatureEdges();
+
+    HashSet<word> smooth;
+    if( args.options().found("smooth") )
+    {
+        string names(args.options()["smooth"]);
+        names.replaceAll(",", " ");
+        IStringStream is("(" + names + ")");
+        smooth = HashSet<word>(wordList(is));
+    }
+    scalar shortest(0.0);
+    if( args.options().found("shortest") )
+        shortest = readScalar(IStringStream(args.options()["shortest"])());
+    if( smooth.size() || shortest > 0.0 )
+        dropFalseEdges(originalSurface, smooth, shortest);
 
     if( outFileName.ext() == "fms" || outFileName.ext() == "FMS" )
     {
