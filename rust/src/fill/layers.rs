@@ -9,11 +9,13 @@ use crate::mesh::Result;
 use crate::remesh::{Guide, Hold, Work};
 use crate::surface::*;
 use crate::vec3::*;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub struct Wish {
     /// For each solid whether layers grow from it.
     pub walls: Vec<bool>,
+    /// Solids that must keep their own triangles: the layers beside them run out before they get there.
+    pub held: Vec<bool>,
     pub count: usize,
     pub first: f64,
     pub total: f64,
@@ -48,7 +50,29 @@ pub struct Front {
     pub rims: HashMap<(u32, u32), u32>,
 }
 
+/// The two ends of an edge, by their places, whichever comes first.
+pub type Edge = [[u64; 3]; 2];
+
+pub fn edge(a: V3, b: V3) -> Edge {
+    // Adding zero makes one of the two zeros
+    let [a, b] = [a, b].map(|p| p.map(|x| (x + 0.0).to_bits()));
+    [a.min(b), a.max(b)]
+}
+
 impl Front {
+    /// Edges in the middle of the solids `of` where the layers have run out.
+    pub fn ends(&self, of: &[bool]) -> Vec<Edge> {
+        let Some(l) = &self.layers else { return vec![] };
+        let foot = |c: u32| self.points[l.columns[c as usize][0] as usize];
+        let mut bare: HashSet<Edge> = HashSet::new();
+        for (t, from) in self.triangles.iter().zip(&self.from) {
+            if matches!(from, From::Patch(p) if of[*p as usize]) {
+                bare.extend((0..3).map(|k| edge(self.points[t[k] as usize], self.points[t[(k + 1) % 3] as usize])));
+            }
+        }
+        let own = l.triangles.iter().zip(&l.patch).filter(|(_, p)| of[**p as usize]);
+        own.flat_map(|(t, _)| (0..3).map(|k| edge(foot(t[k]), foot(t[(k + 1) % 3])))).filter(|e| bare.contains(e)).collect()
+    }
     pub fn empty() -> Front {
         Front { points: vec![], triangles: vec![], from: vec![], layers: None, rims: HashMap::new() }
     }
@@ -350,13 +374,18 @@ pub fn grow(surface: &Surface, wish: &Wish) -> Result<Front> {
             }
         }
     };
+    for (c, s) in share.iter_mut().enumerate() {
+        if zone.slides[c].iter().any(|o| solids.iter().nth(*o).is_some_and(|s| wish.held[*s as usize])) {
+            *s = 0.0;
+        }
+    }
     even(&mut share);
     for round in 0.. {
         let steps: Vec<Vec<f64>> = share.iter().map(|s| heights(wish.count, wish.first, wish.total * s)).collect();
         let (levels, mut bad) = zone.grow(&wall, &steps);
         let mut made = None;
         if bad.is_empty() {
-            let front = close(surface, &zone, &levels, &feet, &rim, &on)?;
+            let front = close(surface, &zone, &levels, &feet, &rim, &on, &wish.held)?;
             let whole = Surface {
                 points: front.points.clone(),
                 triangles: front.triangles.clone(),
@@ -426,6 +455,7 @@ fn close(
     feet: &[u32],
     rim: &BTreeSet<(u32, u32)>,
     on: &(dyn Fn(usize) -> bool + Sync),
+    held: &[bool],
 ) -> Result<Front> {
     let mut points = surface.points.clone();
     let mut columns: Vec<Vec<u32>> = feet.iter().map(|p| vec![*p]).collect();
@@ -445,11 +475,19 @@ fn close(
 
     // Only pieces of opening that the layers reach have to change
     let mut part = Surface { points: surface.points.clone(), names: surface.names.clone(), ..Default::default() };
+    let mut fixed: BTreeSet<(u32, u32)> = BTreeSet::new();
     for t in (0..surface.triangles.len()).filter(|t| !on(*t)) {
-        part.triangles.push(surface.triangles[t]);
-        part.solid.push(surface.solid[t]);
+        let (q, s) = (surface.triangles[t], surface.solid[t]);
+        if held[s as usize] {
+            triangles.push(q);
+            from.push(From::Patch(s));
+            fixed.extend((0..3).map(|k| (q[k].min(q[(k + 1) % 3]), q[k].max(q[(k + 1) % 3]))));
+            continue;
+        }
+        part.triangles.push(q);
+        part.solid.push(s);
     }
-    if !rim.is_empty() {
+    if !rim.is_empty() && !part.triangles.is_empty() {
         let tree = Tree::new(&part);
         let own: Vec<f64> = part
             .triangles
@@ -460,9 +498,11 @@ fn close(
         let lines: Vec<[V3; 2]> = w.kept.iter().map(|(a, b)| [*a, *b].map(|p| part.points[p as usize])).collect();
         let column: HashMap<u32, usize> = feet.iter().enumerate().map(|(c, p)| (*p, c)).collect();
         let moving: BTreeSet<u32> = rim.iter().flat_map(|e| [e.0, e.1]).collect();
-        for p in &moving {
+        let still: BTreeSet<u32> = fixed.iter().flat_map(|e| [e.0, e.1]).collect();
+        for p in moving.iter().chain(&still) {
             w.hold[*p as usize] = Hold::Corner;
         }
+        fixed.extend(rim);
         let reach = own.iter().copied().fold(0.0, f64::max);
         let guide = Guide::new(&tree, lines, reach, |p| tree.nearest(p, f64::MAX).map_or(reach, |x| own[x.0 as usize]));
         let mut finest = f64::MAX;
@@ -483,14 +523,17 @@ fn close(
                     let c = column[p];
                     w.points[*p as usize] = add(mul(levels[last][c], 1.0 - u), mul(levels[k][c], u));
                 }
-                guide.pass(&mut w, rim);
+                guide.pass(&mut w, &fixed);
             }
             last = k;
         }
         for _ in 0..3 {
-            guide.pass(&mut w, rim);
+            guide.pass(&mut w, &fixed);
         }
         let mut number: Vec<u32> = vec![u32::MAX; w.points.len()];
+        for p in &still {
+            number[*p as usize] = *p;
+        }
         for p in &moving {
             number[*p as usize] = top(column[p] as u32);
         }
@@ -513,12 +556,16 @@ fn close(
     }
     let layers = Layers { triangles: zone.triangles.clone(), patch: vec![], columns, share: vec![] };
     let mut rims = HashMap::new();
-    let on_top: BTreeSet<u32> = layers.columns.iter().map(|c| *c.last().unwrap()).collect();
+    // Whether each point on top of the layers stands above the wall
+    let on_top: BTreeMap<u32, bool> = layers.columns.iter().map(|c| (*c.last().unwrap(), c.last() != c.first())).collect();
     for (t, f) in triangles.iter().zip(&from) {
         if let From::Patch(p) = f {
             for k in 0..3 {
                 let (a, b) = (t[k], t[(k + 1) % 3]);
-                if on_top.contains(&a) && on_top.contains(&b) {
+                if let (Some(high), Some(other)) = (on_top.get(&a), on_top.get(&b)) {
+                    if !high && !other {
+                        continue;
+                    }
                     rims.insert((a.min(b), a.max(b)), *p);
                 }
             }

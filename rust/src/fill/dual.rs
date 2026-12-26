@@ -4,11 +4,11 @@
 
 use super::assemble::{Parts, PATCH};
 use super::core::Core;
-use super::layers::{From, Front};
+use super::layers::{edge, Edge, From, Front};
 use super::par;
 use super::tets::Tets;
 use crate::vec3::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Triangles round the points of a surface.
 struct Fans<'a> {
@@ -17,6 +17,13 @@ struct Fans<'a> {
     near: Vec<[u32; 3]>,
     start: Vec<u32>,
     list: Vec<u32>,
+}
+
+/// What is asked of a triangle where it lies on the wall itself, under any layers.
+struct OnWall<'a> {
+    /// Its angle at a corner.
+    angle: &'a (dyn Fn(u32, usize) -> f64 + Sync),
+    place: &'a (dyn Fn(u32) -> V3 + Sync),
 }
 
 #[derive(Clone, Copy)]
@@ -74,9 +81,8 @@ impl<'a> Fans<'a> {
     /// The sectors round `p`, their triangles one after the other as seen from outside, against the clock. Every edge
     /// without a triangle behind it counts as cut.
     ///
-    /// A sector much wider than half a circle is cut in the middle: its cells would be bent. `angle` is that of a
-    /// triangle at one of its corners.
-    fn round(&self, p: u32, cut: &[[bool; 3]], angle: &(dyn Fn(u32, usize) -> f64 + Sync)) -> Vec<Sector> {
+    /// A sector much wider than half a circle is cut in the middle: its cells would be bent.
+    fn round(&self, p: u32, cut: &[[bool; 3]], on: &OnWall) -> Vec<Sector> {
         let own = &self.list[self.start[p as usize] as usize..self.start[p as usize + 1] as usize];
         let is_cut = |t: u32, k: usize| cut[t as usize][k] || self.near[t as usize][k] == u32::MAX;
         let mut left: Vec<u32> = own.to_vec();
@@ -105,7 +111,7 @@ impl<'a> Fans<'a> {
                 out.push(s);
                 continue;
             };
-            let wide: Vec<f64> = s.triangles.iter().map(|t| angle(*t, self.corner(*t, p))).collect();
+            let wide: Vec<f64> = s.triangles.iter().map(|t| (on.angle)(*t, self.corner(*t, p))).collect();
             let whole: f64 = wide.iter().sum();
             if whole < 3.5 || s.triangles.len() < 3 {
                 out.push(s);
@@ -117,7 +123,9 @@ impl<'a> Fans<'a> {
                 away.push((sum + 0.5 * w - 0.5 * whole).abs());
                 sum += w;
             }
-            let k = (1..wide.len() - 1).min_by(|i, j| away[*i].total_cmp(&away[*j])).unwrap();
+            // Of two that are as good, the same one from either side of a shared wall
+            let round = |i: usize| ((away[i] * 1e6).round(), (on.place)(s.triangles[i]).map(|x| x as f32));
+            let k = (1..wide.len() - 1).min_by(|i, j| round(*i).partial_cmp(&round(*j)).unwrap()).unwrap();
             let middle = End::Middle(s.triangles[k]);
             out.push(Sector { triangles: s.triangles[..=k].to_vec(), ends: Some([start, middle]) });
             out.push(Sector { triangles: s.triangles[k..].to_vec(), ends: Some([middle, stop]) });
@@ -134,8 +142,8 @@ struct Rounds {
 }
 
 impl Rounds {
-    fn new(fans: &Fans, cut: &[[bool; 3]], angle: &(dyn Fn(u32, usize) -> f64 + Sync)) -> Rounds {
-        let sectors = par::map(fans.start.len() - 1, |p| fans.round(p as u32, cut, angle));
+    fn new(fans: &Fans, cut: &[[bool; 3]], on: &OnWall) -> Rounds {
+        let sectors = par::map(fans.start.len() - 1, |p| fans.round(p as u32, cut, on));
         let mut of = vec![[[0; 2]; 3]; fans.triangles.len()];
         for (p, list) in sectors.iter().enumerate() {
             for (i, s) in list.iter().enumerate() {
@@ -166,6 +174,7 @@ impl Middles {
         cut: &[[bool; 3]],
         rounds: &Rounds,
         at: impl Fn(u32) -> V3 + Sync,
+        shared: impl Fn(usize) -> bool,
         points: &mut Vec<V3>,
     ) -> Middles {
         let mut m = Middles { centre: vec![], edge: vec![[u32::MAX; 3]; fans.triangles.len()] };
@@ -220,7 +229,9 @@ impl Middles {
                 if (cut[i][k] || o == u32::MAX) && m.edge[i][k] == u32::MAX {
                     let id = points.len() as u32;
                     let (a, b) = (t[k], t[(k + 1) % 3]);
-                    let bow = add(direction(a, b), direction(b, a));
+                    // On a wall two bodies share the other one has to find the same middle, and it sees other edges here
+                    let plain = shared(i) || (o != u32::MAX && shared(o as usize));
+                    let bow = if plain { [0.0; 3] } else { add(direction(a, b), direction(b, a)) };
                     points.push(add(mul(add(at(a), at(b)), 0.5), mul(bow, dist(at(a), at(b)) / 8.0)));
                     m.edge[i][k] = id;
                     if o != u32::MAX {
@@ -276,13 +287,21 @@ fn looks(fans: &Fans, at: impl Fn(u32) -> V3, group: impl Fn(usize) -> u64, leas
 }
 
 /// Edges that keep their shape: between patches and where the surface turns by more than `angle`.
-fn cuts(fans: &Fans, at: impl Fn(u32) -> V3, group: impl Fn(usize) -> u64, angle: f64) -> Vec<[bool; 3]> {
+fn cuts(
+    fans: &Fans,
+    at: impl Fn(u32) -> V3,
+    group: impl Fn(usize) -> u64,
+    also: impl Fn(usize, usize) -> bool,
+    angle: f64,
+) -> Vec<[bool; 3]> {
     let least = angle.to_radians().cos();
     let looks = looks(fans, at, &group, least);
     let mut cut: Vec<[bool; 3]> = (0..fans.triangles.len())
         .map(|t| {
-            fans.near[t].map(|o| {
-                o == u32::MAX || group(t) != group(o as usize) || dot(looks[t], looks[o as usize]) < least
+            [0, 1, 2].map(|k| {
+                let o = fans.near[t][k];
+                let turns = |o: usize| group(t) != group(o) || dot(looks[t], looks[o]) < least;
+                o == u32::MAX || turns(o as usize) || also(t, k)
             })
         })
         .collect();
@@ -313,6 +332,14 @@ fn cuts(fans: &Fans, at: impl Fn(u32) -> V3, group: impl Fn(usize) -> u64, angle
         }
     }
     cut
+}
+
+/// How many edges of a surface keep their shape.
+#[cfg(test)]
+pub fn sharp_edges(triangles: &[[u32; 3]], at: &[V3], angle: f64) -> usize {
+    let fans = Fans::new(triangles, at.len());
+    let cut = cuts(&fans, |p| at[p as usize], |_| 0, |_, _| false, angle);
+    (0..triangles.len()).flat_map(|t| [0, 1, 2].map(|k| (t, k))).filter(|(t, k)| cut[*t][*k] && fans.near[*t][*k] != u32::MAX).count() / 2
 }
 
 /// The middles at the top of the layers, which are those of the front. Where a corner has no layers the middles beside it
@@ -360,7 +387,15 @@ fn run_out(
 }
 
 /// The faces of all cells, the new points added to `points`, and how many cells there are.
-pub fn polyhedra(tets: &Tets, front: &Front, core: Option<&Core>, points: &mut Vec<V3>, angle: f64) -> (Parts, usize) {
+pub fn polyhedra(
+    tets: &Tets,
+    front: &Front,
+    core: Option<&Core>,
+    points: &mut Vec<V3>,
+    angle: f64,
+    shared: &[bool],
+    more: &HashSet<Edge>,
+) -> (Parts, usize) {
     let old = points.len();
     let n = tets.corners.len();
     let count = front.layers.as_ref().map_or(0, |l| l.columns[0].len() - 1);
@@ -373,12 +408,18 @@ pub fn polyhedra(tets: &Tets, front: &Front, core: Option<&Core>, points: &mut V
     for c in front.layers.iter().flat_map(|l| &l.columns) {
         below[*c.last().unwrap() as usize] = c[0];
     }
+    let foot = |p: u32| points[below[p as usize] as usize];
     let group = |t: usize| match front.from[t] {
         From::Patch(p) => p as u64,
         From::Layer(j) => front.layers.as_ref().unwrap().patch[j as usize] as u64,
         From::Core(_) => 1 << 41,
     };
-    let mut cut = cuts(&fans, |p| points[below[p as usize] as usize], group, angle);
+    let both = |t: usize| group(t) < shared.len() as u64 && shared[group(t) as usize];
+    let also = |t: usize, k: usize| {
+        let q = front.triangles[t];
+        both(t) && more.contains(&edge(foot(q[k]), foot(q[(k + 1) % 3])))
+    };
+    let mut cut = cuts(&fans, foot, group, also, angle);
     let mut wall_cut = front.layers.as_ref().map(|l| vec![[false; 3]; l.triangles.len()]);
     for (t, f) in front.from.iter().enumerate() {
         if let From::Layer(j) = f {
@@ -392,18 +433,19 @@ pub fn polyhedra(tets: &Tets, front: &Front, core: Option<&Core>, points: &mut V
         let (u, v) = (sub(p[(k + 1) % 3], p[k]), sub(p[(k + 2) % 3], p[k]));
         norm(cross(u, v)).atan2(dot(u, v))
     };
-    let foot = |j: u32, k: usize| {
+    let feet = |j: u32| {
         let l = front.layers.as_ref().unwrap();
-        wide(l.triangles[j as usize].map(|c| at[l.columns[c as usize][0] as usize]), k)
+        l.triangles[j as usize].map(|c| at[l.columns[c as usize][0] as usize])
+    };
+    let own = |t: u32| match front.from[t as usize] {
+        From::Layer(j) => feet(j),
+        _ => front.triangles[t as usize].map(|p| at[p as usize]),
     };
     // The front divides its sectors as the wall below does
-    let rounds = Rounds::new(&fans, &cut, &|t, k| match front.from[t as usize] {
-        From::Layer(j) => foot(j, k),
-        _ => wide(front.triangles[t as usize].map(|p| at[p as usize]), k),
-    });
-    let mut middles = Middles::new(&fans, &cut, &rounds, |p| at[p as usize], points);
+    let rounds = Rounds::new(&fans, &cut, &OnWall { angle: &|t, k| wide(own(t), k), place: &|t| mean(own(t)) });
+    let mut middles = Middles::new(&fans, &cut, &rounds, |p| at[p as usize], both, points);
     // Cells: round the points, then those of the layers, one for each sector so that none is bent round an edge
-    let wall_rounds = wall.as_ref().zip(wall_cut.as_ref()).map(|(w, cut)| Rounds::new(w, cut, &foot));
+    let wall_rounds = wall.as_ref().zip(wall_cut.as_ref()).map(|(w, cut)| Rounds::new(w, cut, &OnWall { angle: &|j, k| wide(feet(j), k), place: &|j| mean(feet(j)) }));
     let mut before = vec![0usize; columns + 1];
     if let Some(r) = &wall_rounds {
         for c in 0..columns {
@@ -422,7 +464,7 @@ pub fn polyhedra(tets: &Tets, front: &Front, core: Option<&Core>, points: &mut V
     let levels = match (&front.layers, &wall, &wall_cut, &wall_rounds) {
         (Some(l), Some(w), Some(cut), Some(r)) => {
             let mut levels: Vec<Middles> = (0..count)
-                .map(|k| Middles::new(w, cut, r, |c| at[l.columns[c as usize][k] as usize], points))
+                .map(|k| Middles::new(w, cut, r, |c| at[l.columns[c as usize][k] as usize], |t| shared[l.patch[t] as usize], points))
                 .collect();
             let top = run_out(front, &fans, w, &mut levels, &mut middles, &|c| own_point(c).is_some());
             levels.push(top);
@@ -659,14 +701,14 @@ pub fn polyhedra(tets: &Tets, front: &Front, core: Option<&Core>, points: &mut V
             }
         }
     }
-    // Columns with cells that came out bent, as where layers run out all round: the cell above has their room too
+    // Low columns with cells that came out bent, as beside those without layers: the cell above has their room too
     let mut joined: HashMap<u32, u32> = HashMap::new();
     let mut feet: HashMap<u32, u32> = HashMap::new();
     let cell_of = |c: u32, s: usize| (before[c as usize] + s) * count;
     let bent = bent(&parts, points, old..all);
     for c in 0..columns as u32 {
         let own = old + cell_of(c, 0)..old + cell_of(c, 0) + r.sectors[c as usize].len() * count;
-        if bent[own.start - old..own.end - old].contains(&true) {
+        if l.share[c as usize] < 0.2 && bent[own.start - old..own.end - old].contains(&true) {
             let top = *l.columns[c as usize].last().unwrap();
             joined.extend(own.map(|i| (i as u32, top)));
             feet.insert(top, l.columns[c as usize][0]);
@@ -722,7 +764,7 @@ fn join(parts: Parts, into: &HashMap<u32, u32>) -> Parts {
 }
 
 /// How far a cell's middle, as OpenFOAM finds it, is in front of the nearest of its faces, to the cell's size.
-fn depth(faces: &[(V3, V3)]) -> f64 {
+pub fn depth(faces: &[(V3, V3)]) -> f64 {
     let rough = mean(faces.iter().map(|s| s.0));
     let (mut volume, mut middle) = (0.0, [0.0; 3]);
     for (c, a) in faces {
@@ -769,7 +811,7 @@ fn split(mut parts: Parts, cells: usize, points: &[V3], rounds: &Rounds, at: imp
             })
             .collect();
         let whole = depth(&shape);
-        if whole > 0.12 {
+        if whole > 0.2 {
             continue;
         }
         let apex = at(p);

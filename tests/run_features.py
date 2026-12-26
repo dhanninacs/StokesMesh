@@ -933,6 +933,59 @@ def filled_round_a_propeller(b):
 
 
 @feature
+def filled_with_hexahedra(b):
+    """Squares on the walls carry hexahedra; where a corner would bend one there are prisms."""
+    for part, length, fewest in (("pipe", 0.08, 0.3), ("elbow", 0.05, 0.3), ("drilled", 0.2, 0.4)):
+        case = b.work / f"fill_hexahedra_{part}"
+        shutil.rmtree(case, ignore_errors=True)
+        run_parts.prepare(case)
+        said = run_tool("surface-remesh", b.parts / f"{part}.stl", "--length", length, "--quads", "-o", case / "s.stl")
+        paired = float(re.search(r"quads \(([\d.]+) %\)", said)[1])
+        assert paired > 95, said
+        walls = ",".join(n for n in run_parts.solids(b.parts / f"{part}.stl") if n not in ("inlet", "outlet"))
+        words = ("--walls", walls, "--layers", 6, "--first", length / 6, "--ratio", 1.3)
+        run_tool("fill", case, "--surface", case / "s.stl", "--with", "hexahedra", *words)
+        r = run_parts.check(case)
+        assert r["ok"], f"{part}: checkMesh says {r['faults']}"
+        log = subprocess.run(["checkMesh"], cwd=case, capture_output=True, text=True).stdout
+        share = int(re.search(r"hexahedra: +(\d+)", log)[1]) / r["cells"]
+        print(f"  {part}: {paired:.0f} % of the triangles in squares, {100 * share:.0f} % of the cells hexahedra")
+        assert share > fewest, share
+        close(r["volume"], b.facts[part]["volume"], 0.006)
+
+
+@feature
+def bodies_filled_together(b):
+    """Several bodies from one surface mesh: the walls they share have the same faces on both sides, also where layers
+    grow on one side only, run out half-way across a wall, or stand beside it."""
+    kinds = {
+        "core,hole": (0.17, {"core": "core", "hole": "drilled"}, ("core_to_hole", "low_y,high_x,high_y,low_x")),
+        "air,chip,heater": (0.1, {}, ("air_to_chip,air_to_heater", "ymin,zmin")),
+    }
+    for regions, (size, files, walls) in kinds.items():
+        names = regions.split(",")
+        exact = [b.facts[files.get(name, name)]["volume"] for name in names]
+        for way in ("tetrahedra", "hexcore", "polyhedra", "poly-hexcore"):
+            for where in ("", *walls):
+                case = b.work / f"fill_{names[0]}_{way}_{'plain' if not where else where.split(',')[0]}"
+                shutil.rmtree(case, ignore_errors=True)
+                run_parts.prepare(case)
+                (case / "constant/geometry").mkdir(parents=True, exist_ok=True)
+                for name in names:
+                    shutil.copy(b.parts / f"{files.get(name, name)}.stl", case / f"constant/geometry/body_{name}.stl")
+                words = ["--walls", where, "--layers", 3, "--first", size / 10] if where else []
+                said = run_tool("fill-bodies", case, "--regions", regions, "--length", size, "--with", way, *words)
+                assert said.count(" match\n") == len(names) - 1 and "do not match" not in said, said
+                r = run_parts.check(case)
+                assert r["ok"], f"{case.name}: checkMesh says {r['faults']}"
+                close(r["volume"], sum(exact), 1e-6)
+                for name, volume in zip(names, exact):
+                    log = subprocess.run(["checkMesh", "-region", name], cwd=case, capture_output=True, text=True).stdout
+                    assert "Mesh OK" in log, (case.name, name)
+                    close(float(re.search(r"Total volume = ([\d.e+-]+)\.", log)[1]), volume, 1e-5)
+
+
+@feature
 def filling_says_what_is_wrong(b):
     """A surface with a triangle missing is refused before anything is filled."""
     source = (b.parts / "ell.stl").read_text()

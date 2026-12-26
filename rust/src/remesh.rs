@@ -157,7 +157,7 @@ impl Work {
             }
         }
     }
-    fn place(&mut self, t: u32, corners: [u32; 3]) {
+    pub fn place(&mut self, t: u32, corners: [u32; 3]) {
         for p in self.triangles[t as usize] {
             self.around[p as usize].remove(&t);
         }
@@ -218,6 +218,7 @@ impl Work {
     }
 }
 
+#[derive(Clone)]
 pub struct Wish {
     /// Length wanted for the edges.
     pub length: f64,

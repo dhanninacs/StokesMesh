@@ -5,7 +5,7 @@ use crate::mesh::*;
 use crate::vec3::*;
 use crate::surface::{self, Surface, Tree};
 use crate::fill::{self, layers};
-use crate::{blocks, convert, couple, cut, edit, export, fit, improve, quality, periodic, remesh, share, skin as folded, sweep, wrap};
+use crate::{blocks, convert, couple, cut, edit, export, fit, improve, quads, quality, periodic, remesh, share, skin as folded, sweep, wrap};
 
 /// A unit box of n x n x n cells with patches x0, x1 and sides.
 pub fn block(n: usize) -> Mesh {
@@ -832,7 +832,7 @@ fn polyhedra_fill_the_same_volume() {
         triangles: outside,
         ..layers::Front::empty()
     };
-    let (parts, n) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0);
+    let (parts, n) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default());
     let patch = Patch { name: "all".into(), kind: "wall".into(), extra: vec![], start: 0, size: 0 };
     let m = parts.finish(points, n, vec![patch]);
     // One cell for each point; the box is met exactly because its edges and corners are kept
@@ -847,6 +847,93 @@ fn polyhedra_fill_the_same_volume() {
     // Faces in the order OpenFOAM wants
     let order: Vec<(u32, u32)> = m.neighbour.iter().enumerate().map(|(f, n)| (m.owner[f], *n)).collect();
     assert!(order.windows(2).all(|w| w[0] <= w[1]) && order.iter().all(|x| x.0 < x.1));
+}
+
+#[test]
+fn layers_of_polyhedra_run_out_without_slivers() {
+    let (mut points, cells, outside) = grid_of_tetrahedra(4);
+    let tets = fill::tets::Tets::new(&points, cells, &outside).unwrap();
+    let mut on: Vec<u32> = outside.iter().flatten().copied().collect();
+    on.sort_unstable();
+    on.dedup();
+    // Two layers round the box, but none on the middle of its top
+    let bare = |p: V3| dist(p, [0.5, 0.5, 1.0]) < 1e-9;
+    let mut columns = vec![];
+    for p in &on {
+        let top = points[*p as usize];
+        let foot = add([0.5; 3], mul(sub(top, [0.5; 3]), 1.1));
+        let below = [0.0, 0.5].map(|x| add(mul(foot, 1.0 - x), mul(top, x)));
+        let column: Vec<u32> = if bare(top) {
+            vec![*p; 3]
+        } else {
+            points.extend(below);
+            vec![points.len() as u32 - 2, points.len() as u32 - 1, *p]
+        };
+        columns.push(column);
+    }
+    let column = |p: &u32| on.binary_search(p).unwrap() as u32;
+    let made = layers::Layers {
+        triangles: outside.iter().map(|t| [0, 1, 2].map(|k| column(&t[k]))).collect(),
+        patch: vec![0; outside.len()],
+        share: columns.iter().map(|c| if c[0] == c[2] { 0.0 } else { 1.0 }).collect(),
+        columns,
+    };
+    let front = layers::Front {
+        points: points.clone(),
+        from: (0..outside.len() as u32).map(layers::From::Layer).collect(),
+        triangles: outside,
+        layers: Some(made),
+        ..layers::Front::empty()
+    };
+    let (parts, n) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default());
+    let m = parts.finish(points, n, vec![Patch { name: "all".into(), kind: "wall".into(), extra: vec![], start: 0, size: 0 }]);
+    let g = m.geometry();
+    // One for each point, and two for each side of the wall at every column but the bare one, whose would be slivers
+    assert_eq!(m.n_cells(), 125 + 2 * (53 + 2 * 36 + 3 * 8));
+    // The box with its shell, less the dent over the six or eight triangles round the bare point
+    let whole: f64 = g.cell_volume.iter().sum();
+    assert!(whole > 1.32 && whole < 1.331, "{whole}");
+    for (c, faces) in m.cells().iter().enumerate() {
+        let shape = |(f, out): &(u32, bool)| (g.face_centre[*f as usize], mul(g.face_area[*f as usize], if *out { 1.0 } else { -1.0 }));
+        let deep = fill::dual::depth(&faces.iter().map(shape).collect::<Vec<_>>());
+        assert!(deep > 0.0 && g.cell_volume[c] > 1e-4, "cell {c}: {deep} {}", g.cell_volume[c]);
+    }
+}
+
+#[test]
+fn a_needle_in_the_surface_cuts_nothing() {
+    // A flat strip whose middle triangle is next to nothing but an edge, and leans over
+    let at: [V3; 5] = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.6, 1e-3, 1e-3], [0.5, 1.0, 0.0], [0.5, -1.0, 0.0]];
+    let triangles = [[0, 1, 2], [1, 3, 2], [3, 0, 2], [1, 0, 4]];
+    assert_eq!(fill::dual::sharp_edges(&triangles, &at, 30.0), 0);
+    // A real edge stays one
+    let mut bent = at;
+    bent[4] = [0.5, 0.0, -1.0];
+    assert!(fill::dual::sharp_edges(&triangles, &bent, 30.0) > 0);
+}
+
+#[test]
+fn a_cell_that_cannot_see_its_faces_is_divided() {
+    // A prism over an arrowhead, its ends in two triangles: its middle is outside of it, and no point of it can move
+    let dart = [[-1.0, 0.0], [0.0, 0.8], [1.0, 0.0], [0.0, 1.0]];
+    let mut b = crate::build::Builder::default();
+    b.points = [0.0, 1.0].iter().flat_map(|z| dart.map(|p| [p[0], p[1], *z])).collect();
+    b.patches = vec![Patch { name: "wall".into(), kind: "wall".into(), extra: vec![], start: 0, size: 0 }];
+    let mut faces = vec![vec![3, 1, 0], vec![3, 2, 1], vec![4, 5, 7], vec![5, 6, 7]];
+    faces.extend((0..4).map(|k| vec![k, (k + 1) % 4, (k + 1) % 4 + 4, k + 4]));
+    for f in &faces {
+        b.boundary(f, 0);
+    }
+    b.cells = vec![faces];
+    let m = b.finish().unwrap();
+    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 20.0, pyramid: 1e-5 };
+    assert!(improve::improve(&m, limits, 12, |_| false).bad_after > 0);
+    let done = improve::repair(&m, limits, 12, |_| false);
+    let g = done.mesh.geometry();
+    assert!(done.changed > 0 && done.folded == 0, "{} still turned over", done.folded);
+    assert!((g.cell_volume.iter().sum::<f64>() - 0.2).abs() < 1e-12 && g.cell_volume.iter().all(|v| *v > 0.0));
+    let walls = |m: &Mesh| (m.n_internal()..m.faces.len()).map(|f| norm(face_geometry(&m.points, &m.faces[f]).1)).sum::<f64>();
+    assert!((walls(&m) - walls(&done.mesh)).abs() < 1e-12);
 }
 
 #[test]
@@ -944,6 +1031,88 @@ fn cubes_have_a_closed_outside() {
 }
 
 #[test]
+fn work_shared_out_gives_what_one_core_gives() {
+    let mut x = 1u64;
+    let list: Vec<(u64, u32)> = (0..100_000u32)
+        .map(|i| {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (x >> 50, i)
+        })
+        .collect();
+    let mut sorted = list.clone();
+    sorted.sort_unstable();
+    let front = remesh::remesh(&skin(1), &wish(0.03));
+    assert!(front.triangles.len() > 8192, "{}", front.triangles.len());
+    let cubes = || {
+        let mut points = front.points.clone();
+        let core = fill::core::fill(&front, &fill::core::Wish { largest: 0.2, growth: 0.3, rows: 1.0 }, &mut points).unwrap();
+        (points, core.triangles, core.inner.sides, core.inner.flat, core.edges)
+    };
+    let mut seen = vec![];
+    for cores in [1, 3] {
+        fill::par::use_threads(cores);
+        let mut a = list.clone();
+        fill::par::sort(&mut a);
+        assert!(a == sorted);
+        let m = fill::only_surface(&front, &vec!["wall".to_string(); front.names.len()]);
+        let g = m.geometry();
+        seen.push((cubes(), m.points, m.faces.points, g.cell_centre, g.cell_volume));
+    }
+    fill::par::use_threads(0);
+    assert!(seen[0] == seen[1]);
+}
+
+#[test]
+fn a_large_tree_finds_what_a_search_of_all_finds() {
+    let s = remesh::remesh(&skin(1), &wish(0.03));
+    let tree = Tree::new(&s);
+    for i in 0..60 {
+        let p = [i % 5, i / 5 % 4, i / 20].map(|x| 0.31 * x as f64 - 0.13);
+        let to = |t: usize| dist(p, improve::nearest_on(&s.corners(t), p));
+        let (t, d) = (0..s.triangles.len()).map(|t| (t as u32, to(t))).min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0))).unwrap();
+        // The same whether or not it is known before about how far away it is
+        for within in [f64::MAX, 1.000001 * d] {
+            let near = tree.nearest(p, within).unwrap();
+            assert_eq!((near.0, near.2), (t, d));
+        }
+        assert!(tree.any_within(p, 1.001 * d) && !tree.any_within(p, 0.999 * d) && tree.nearest(p, 0.999 * d).is_none());
+        let inside = p.iter().all(|x| *x > 0.0 && *x < 1.0);
+        assert_eq!(tree.winding(p) > 0.5, inside);
+    }
+}
+
+#[test]
+fn tetrahedra_are_read_from_gmsh() {
+    // A triangle and the two tetrahedra on both sides of it, the last point being new
+    let places: [V3; 5] = [[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.1, 0.2, -1.0]];
+    let mut b = b"$MeshFormat\n4.1 1 8\n\x01\0\0\0\n$EndMeshFormat\n$Nodes\n".to_vec();
+    let long = |b: &mut Vec<u8>, list: &[u64]| list.iter().for_each(|x| b.extend(x.to_le_bytes()));
+    let ints = |b: &mut Vec<u8>, list: [i32; 3]| list.iter().for_each(|x| b.extend(x.to_le_bytes()));
+    long(&mut b, &[2, 5, 3, 9]);
+    for (dim, ids, from) in [(2, &[9u64, 4, 5, 3][..], 0), (3, &[7][..], 4)] {
+        ints(&mut b, [dim, 1, 0]);
+        long(&mut b, &[ids.len() as u64]);
+        long(&mut b, ids);
+        places[from..from + ids.len()].iter().flatten().for_each(|x| b.extend(x.to_le_bytes()));
+    }
+    b.extend(b"\n$EndNodes\n$Elements\n");
+    long(&mut b, &[2, 3, 1, 3]);
+    ints(&mut b, [2, 1, 2]);
+    long(&mut b, &[1, 1, 9, 4, 5]);
+    ints(&mut b, [3, 1, 4]);
+    long(&mut b, &[2, 2, 9, 4, 5, 3, 3, 9, 5, 4, 7]);
+    b.extend(b"\n$EndElements\n");
+    let mut points = places[..4].to_vec();
+    let sent = points.clone();
+    assert_eq!(fill::gmsh::read(&b, &mut points, &sent, &[0, 1, 2, 3]).unwrap(), [[0, 1, 2, 3], [0, 2, 1, 4]]);
+    assert_eq!(points, places);
+    // Cut off anywhere it is refused, not read in part
+    for n in 0..b.len() - 14 {
+        assert!(fill::gmsh::read(&b[..n], &mut sent.clone(), &sent, &[0, 1, 2, 3]).is_none(), "{n}");
+    }
+}
+
+#[test]
 fn layers_have_the_heights_asked_for() {
     let h = layers::heights(5, 0.01, 0.1);
     assert!((h[0] - 0.01).abs() < 1e-12 && (h.iter().sum::<f64>() - 0.1).abs() < 1e-9);
@@ -952,7 +1121,7 @@ fn layers_have_the_heights_asked_for() {
     assert_eq!(layers::heights(4, 0.01, 0.02), vec![0.005; 4]);
 
     let front = remesh::remesh(&skin(1), &wish(0.15));
-    let made = layers::grow(&front, &layers::Wish { walls: vec![true; front.names.len()], count: 3, first: 0.01, total: 0.04 }).unwrap();
+    let made = layers::grow(&front, &layers::Wish { walls: vec![true; front.names.len()], held: vec![false; front.names.len()], count: 3, first: 0.01, total: 0.04 }).unwrap();
     let l = made.layers.as_ref().unwrap();
     assert!(l.share.iter().all(|s| *s == 1.0));
     // A box stays a box, smaller by the thickness on every side
@@ -978,8 +1147,8 @@ fn layers_go_round_sharp_edges() {
     room.solid.iter_mut().for_each(|s| *s += shift);
     let mut s = together(&blade, &room);
     s.names.extend(room.names.clone());
-    let walls = (0..s.names.len()).map(|i| i < shift as usize).collect();
-    let made = layers::grow(&s, &layers::Wish { walls, count: 5, first: 0.004, total: 0.03 }).unwrap();
+    let walls: Vec<bool> = (0..s.names.len()).map(|i| i < shift as usize).collect();
+    let made = layers::grow(&s, &layers::Wish { held: vec![false; walls.len()], walls, count: 5, first: 0.004, total: 0.03 }).unwrap();
     assert!(blade.volume() < 0.0);
     let share = &made.layers.as_ref().unwrap().share;
     let cut = share.iter().filter(|s| **s < 1.0).count();
@@ -1013,6 +1182,19 @@ fn a_surface_is_shown_as_the_outside_of_one_cell() {
 }
 
 #[test]
+fn squares_cover_a_box() {
+    let s = quads::squares(&skin(1), &wish(0.1));
+    closed(&s);
+    assert!((s.volume() - 1.0).abs() < 1e-6, "{}", s.volume());
+    let with = quads::pairs(&s, 20.0, 0.8);
+    let paired = with.iter().flatten().count();
+    assert!(paired as f64 > 0.97 * with.len() as f64, "{paired} of {}", with.len());
+    for (t, o) in with.iter().enumerate() {
+        assert!(o.map_or(true, |o| with[o as usize] == Some(t as u32) && s.solid[o as usize] == s.solid[t]));
+    }
+}
+
+#[test]
 fn repairs_keep_every_point_in_the_body() {
     // A block whose inner points near one side were pushed about, right up to that side
     let mut m = block(6);
@@ -1030,4 +1212,62 @@ fn repairs_keep_every_point_in_the_body() {
     for p in &done.mesh.points {
         assert!(p.iter().all(|x| (-1e-12..=1.0 + 1e-12).contains(x)), "outside at {p:?}");
     }
+}
+
+#[test]
+fn touching_bodies_share_one_sheet() {
+    // A block on part of another's top, the outline of the wall between them with other points on either side
+    let quad = |a: V3, b: V3, c: V3, d: V3| vec![[a, b, c], [a, c, d]];
+    let cube = |low: V3, high: V3, top: Vec<[V3; 3]>, names: [&str; 2]| {
+        let p = |i: usize| [0, 1, 2].map(|k| if i >> k & 1 == 1 { high[k] } else { low[k] });
+        let mut s = Surface { names: names.map(String::from).to_vec(), ..Default::default() };
+        let mut add = |t: [V3; 3], solid: u32| {
+            let n = s.points.len() as u32;
+            s.points.extend(t);
+            s.triangles.push([n, n + 1, n + 2]);
+            s.solid.push(solid);
+        };
+        for q in [[0, 4, 6, 2], [1, 3, 7, 5], [0, 1, 5, 4], [2, 6, 7, 3], [0, 2, 3, 1]] {
+            for t in quad(p(q[0]), p(q[1]), p(q[2]), p(q[3])) {
+                add(t, 0);
+            }
+        }
+        for t in top {
+            add(t, 1);
+        }
+        s
+    };
+    // Both bodies turned so that the wall is each one's last side, the upper one upside down
+    let mut low = cube([0.0; 3], [1.0; 3], vec![], ["sides", "low_to_high"]);
+    let (a, b, c, d, m) = ([0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [1.0, 1.0, 1.0], [0.0, 1.0, 1.0], [0.5, 0.0, 1.0]);
+    for t in quad(a, b, c, d) {
+        let n = low.points.len() as u32;
+        low.points.extend(t);
+        low.triangles.push([n, n + 1, n + 2]);
+        low.solid.push(1);
+    }
+    let mut high = cube([0.0; 3], [1.0; 3], vec![[a, m, d], [m, b, c], [m, c, d]], ["sides", "high_to_low"]);
+    // Upside down about the wall: z becomes 2 - z, and every triangle turns round
+    high.points.iter_mut().for_each(|p| p[2] = 2.0 - p[2]);
+    high.triangles.iter_mut().for_each(|t| t.swap(1, 2));
+    // Its side at y = 0 has the point as well
+    let names = ["low", "high"];
+    let weld = |s: &Surface| {
+        let mut seen: Vec<V3> = vec![];
+        let of: Vec<u32> = s.points.iter().map(|p| seen.iter().position(|q| dist(*p, *q) < 1e-9).unwrap_or_else(|| { seen.push(*p); seen.len() - 1 }) as u32).collect();
+        Surface { points: seen, triangles: s.triangles.iter().map(|t| t.map(|p| of[p as usize])).collect(), ..s.clone() }
+    };
+    let joined = fill::bodies::join(&names, &[weld(&low), weld(&high)], 0.01).unwrap();
+    for i in 0..2 {
+        let (shell, shared) = joined.shell(i, &names);
+        closed(&shell);
+        assert!((shell.volume() - 1.0).abs() < 1e-12, "{}", shell.volume());
+        assert_eq!(shared.iter().filter(|s| **s).count(), 1);
+    }
+    let wall = |i: usize| {
+        let (shell, shared) = joined.shell(i, &names);
+        let own = shell.triangles.iter().zip(&shell.solid).filter(|x| shared[*x.1 as usize]);
+        own.map(|(t, _)| { let mut t = *t; t.sort_unstable(); t }).collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(wall(0), wall(1));
 }

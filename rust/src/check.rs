@@ -22,6 +22,8 @@ pub struct Limits {
     /// In degrees.
     pub non_orthogonality: f64,
     pub skewness: f64,
+    /// The region of every cell, or nothing. A face between two regions is a wall to each of them.
+    pub regions: Vec<u32>,
 }
 
 /// A number with six digits, as C++ streams write it.
@@ -345,12 +347,16 @@ fn sides(mesh: &Mesh, face: &[(V3, V3)], centre: &[V3], pairs: &[Pair], limits: 
                     _ => (None, true),
                 }
             };
+            let apart = i < inner && !limits.regions.is_empty() && {
+                let region = |c: u32| limits.regions[c as usize];
+                region(mesh.owner[i]) != region(mesh.neighbour[i])
+            };
             let to = sub(x, o);
             s.pyramids += (dot(a, to) / 3.0 < -f64::EPSILON) as usize;
             if i < inner {
                 s.pyramids += (dot(a, sub(other.unwrap(), x)) / 3.0 < -f64::EPSILON) as usize;
             }
-            let (d, share) = match other {
+            let (d, share) = match other.filter(|_| !apart) {
                 Some(c) => {
                     let d = sub(c, o);
                     let straight = dot(d, a) / (norm(d) * size + TINY);
@@ -374,14 +380,21 @@ fn sides(mesh: &Mesh, face: &[(V3, V3)], centre: &[V3], pairs: &[Pair], limits: 
                 }
             };
             // From the middle of the face to where the line between the centres crosses it, over the face's size
-            let off = sub(to, mul(d, dot(a, to) / (dot(a, d) + TINY)));
-            let far = norm(off);
-            let way = mul(off, 1.0 / (far + TINY));
-            let reach = mesh.faces[i]
-                .iter()
-                .map(|p| dot(way, sub(mesh.points[*p as usize], x)).abs())
-                .fold(share * norm(d) + TINY, f64::max);
-            let skew = far / reach;
+            let skewness = |to: V3, d: V3| {
+                let off = sub(to, mul(d, dot(a, to) / (dot(a, d) + TINY)));
+                let far = norm(off);
+                let way = mul(off, 1.0 / (far + TINY));
+                let reach = mesh.faces[i]
+                    .iter()
+                    .map(|p| dot(way, sub(mesh.points[*p as usize], x)).abs())
+                    .fold(share * norm(d) + TINY, f64::max);
+                far / reach
+            };
+            let mut skew = skewness(to, d);
+            if apart {
+                let to = sub(x, other.unwrap());
+                skew = skew.max(skewness(to, mul(a, dot(a, to) / (size * size + TINY))));
+            }
             s.skewness = s.skewness.max(skew);
             s.skewed += (counts && skew > limits.skewness) as usize;
         }
@@ -592,6 +605,9 @@ pub fn check(mesh: &Mesh, limits: &Limits, say: &mut dyn FnMut(String)) -> Resul
 
     cores::lap("faces");
 
+    if !limits.regions.is_empty() && limits.regions.len() != n {
+        return Err(format!("The mesh has {n} cells, and the region of {} is known", limits.regions.len()));
+    }
     // The directions the flow is solved in, and those the mesh is resolved in
     let wedge = wedges(mesh, &face)?;
     let mut flat = [0.0; 3];
@@ -873,7 +889,7 @@ mod tests {
 
     fn said(mesh: &Mesh) -> (usize, String) {
         let mut text = String::new();
-        let limits = Limits { non_orthogonality: 70.0, skewness: 4.0 };
+        let limits = Limits { non_orthogonality: 70.0, skewness: 4.0, regions: vec![] };
         let failed = check(mesh, &limits, &mut |line| text += &(line + "\n")).unwrap();
         (failed, text)
     }
@@ -968,6 +984,24 @@ mod tests {
         assert_eq!(failed, 0, "{text}");
         assert!(text.contains("Mesh non-orthogonality Max: 0 "), "{text}");
         assert!(text.contains("Coupled point location match"), "{text}");
+    }
+
+    #[test]
+    fn faces_between_regions_are_walls() {
+        // The middle layer of points pushed along, so that lines between cell centres lean there
+        let mut m = block(4);
+        for p in m.points.iter_mut().filter(|p| p[2] > 0.6) {
+            p[0] += 0.8;
+        }
+        let regions: Vec<u32> = m.geometry().cell_centre.iter().map(|c| (c[2] > 0.5) as u32).collect();
+        let look = |regions: Vec<u32>| {
+            let mut text = String::new();
+            let limits = Limits { non_orthogonality: 30.0, skewness: 4.0, regions };
+            check(&m, &limits, &mut |line| text += &(line + "\n")).unwrap();
+            let at = text.find("severely non-orthogonal (> 30 degrees) faces: ").unwrap() + 46;
+            text[at..].split('.').next().unwrap().parse::<usize>().unwrap()
+        };
+        assert_eq!(look(vec![0; 64]) - look(regions), 16);
     }
 
     #[test]

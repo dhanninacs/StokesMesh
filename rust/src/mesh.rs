@@ -1,12 +1,14 @@
 //! An OpenFOAM mesh in memory: reading and writing constant/polyMesh, ASCII and binary, and its geometry.
 
 use crate::cores;
+use crate::fill::par;
 use crate::gz;
 use crate::lists::List;
 use crate::vec3::*;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 pub type Result<T> = std::result::Result<T, String>;
@@ -134,45 +136,39 @@ impl Mesh {
 
     /// For every cell its faces, and whether they point out of it.
     pub fn cells(&self) -> Vec<Vec<(u32, bool)>> {
-        let mut cells = vec![vec![]; self.n_cells()];
-        for (f, c) in self.owner.iter().enumerate() {
-            cells[*c as usize].push((f as u32, true));
-        }
-        for (f, c) in self.neighbour.iter().enumerate() {
-            cells[*c as usize].push((f as u32, false));
-        }
-        cells
+        self.per_cell(vec![], |cell, _, f, sign| cell.push((f as u32, sign > 0.0)))
+    }
+
+    /// Something for every cell from its faces, always in the same order: those it owns, then the others. `act` is given
+    /// what there is so far, the cell, the face, and 1 or -1 for one that points out or in.
+    fn per_cell<T: Clone + Send + Sync>(&self, start: T, act: impl Fn(&mut T, usize, usize, f64) + Sync) -> Vec<T> {
+        let mut out = vec![start; self.n_cells()];
+        let size = out.len().div_ceil(par::threads()).max(1 << 12);
+        // Everyone goes through all faces and takes those of its own cells
+        par::each(out.chunks_mut(size).enumerate().collect(), |(i, mine)| {
+            for (cells, sign) in [(&self.owner, 1.0), (&self.neighbour, -1.0)] {
+                for (f, c) in cells.iter().enumerate() {
+                    if let Some(x) = mine.get_mut((*c as usize).wrapping_sub(i * size)) {
+                        act(x, *c as usize, f, sign);
+                    }
+                }
+            }
+        });
+        out
     }
 
     pub fn geometry(&self) -> Geometry {
         let (face_centre, face_area): (Vec<V3>, Vec<V3>) =
-            self.faces.iter().map(|f| face_geometry(&self.points, f)).unzip();
-        let n = self.n_cells();
-        let (mut middle, mut count) = (vec![[0.0; 3]; n], vec![0.0; n]);
-        let each = |act: &mut dyn FnMut(usize, usize, f64)| {
-            for (f, c) in self.owner.iter().enumerate() {
-                act(f, *c as usize, 1.0);
-            }
-            for (f, c) in self.neighbour.iter().enumerate() {
-                act(f, *c as usize, -1.0);
-            }
-        };
-        each(&mut |f, c, _| {
-            middle[c] = add(middle[c], face_centre[f]);
-            count[c] += 1.0;
-        });
-        for (m, k) in middle.iter_mut().zip(&count) {
-            *m = mul(*m, 1.0 / f64::max(*k, 1.0));
-        }
-        let (mut volume, mut moment) = (vec![0.0; n], vec![[0.0; 3]; n]);
-        each(&mut |f, c, sign| {
+            par::map(self.faces.len(), |f| face_geometry(&self.points, &self.faces[f])).into_iter().unzip();
+        let middle: Vec<(V3, f64)> = self.per_cell(([0.0; 3], 0.0), |m, _, f, _| *m = (add(m.0, face_centre[f]), m.1 + 1.0));
+        let middle: Vec<V3> = middle.into_iter().map(|(m, k)| mul(m, 1.0 / f64::max(k, 1.0))).collect();
+        let sum: Vec<(f64, V3)> = self.per_cell((0.0, [0.0; 3]), |s, c, f, sign| {
             let v = sign * dot(face_area[f], sub(face_centre[f], middle[c])) / 3.0;
-            volume[c] += v;
-            moment[c] = add(moment[c], mul(add(mul(face_centre[f], 0.75), mul(middle[c], 0.25)), v));
+            *s = (s.0 + v, add(s.1, mul(add(mul(face_centre[f], 0.75), mul(middle[c], 0.25)), v)));
         });
-        let cell_centre = (0..n)
-            .map(|c| if volume[c].abs() > 1e-300 { mul(moment[c], 1.0 / volume[c]) } else { middle[c] })
-            .collect();
+        let cell_centre =
+            sum.iter().zip(&middle).map(|((v, m), middle)| if v.abs() > 1e-300 { mul(*m, 1.0 / v) } else { *middle }).collect();
+        let volume = sum.into_iter().map(|s| s.0).collect();
         Geometry { face_centre, face_area, cell_centre, cell_volume: volume }
     }
 
@@ -244,23 +240,22 @@ impl Mesh {
         }
         let _ = fs::remove_dir_all(dir.join("sets"));
 
-        let mut s = String::with_capacity(self.points.len() * 48);
-        let _ = writeln!(s, "{}\n(", self.points.len());
-        for p in &self.points {
+        save_list(dir, "points", "vectorField", "", self.points.len(), |s, i| {
+            let p = self.points[i];
             let _ = writeln!(s, "({} {} {})", p[0], p[1], p[2]);
-        }
-        save(dir, "points", "vectorField", "", &(s + ")\n"))?;
-
-        let mut s = String::with_capacity(self.faces.points.len() * 9);
-        let _ = writeln!(s, "{}\n(", self.faces.len());
-        for f in self.faces.iter() {
-            let _ = write!(s, "{}(", f.len());
+        })?;
+        save_list(dir, "faces", "faceList", "", self.faces.len(), |s, i| {
+            let f = &self.faces[i];
+            digits(s, f.len());
+            s.push(b'(');
             for (i, p) in f.iter().enumerate() {
-                let _ = write!(s, "{}{p}", if i > 0 { " " } else { "" });
+                if i > 0 {
+                    s.push(b' ');
+                }
+                digits(s, *p as usize);
             }
-            s.push_str(")\n");
-        }
-        save(dir, "faces", "faceList", "", &(s + ")\n"))?;
+            s.extend(b")\n");
+        })?;
 
         let note = format!(
             "    note        \"nPoints: {} nCells: {} nFaces: {} nInternalFaces: {}\";\n",
@@ -269,8 +264,12 @@ impl Mesh {
             self.faces.len(),
             self.n_internal()
         );
-        save(dir, "owner", "labelList", &note, &label_list(&self.owner))?;
-        save(dir, "neighbour", "labelList", &note, &label_list(&self.neighbour))?;
+        for (name, list) in [("owner", &self.owner), ("neighbour", &self.neighbour)] {
+            save_list(dir, name, "labelList", &note, list.len(), |s, i| {
+                digits(s, list[i] as usize);
+                s.push(b'\n');
+            })?;
+        }
 
         let mut s = format!("{}\n(\n", self.patches.len());
         for p in &self.patches {
@@ -317,12 +316,54 @@ fn label_list(v: &[u32]) -> String {
     s
 }
 
+fn digits(s: &mut Vec<u8>, mut x: usize) {
+    let mut b = [0u8; 20];
+    let mut i = b.len();
+    loop {
+        i -= 1;
+        b[i] = b'0' + (x % 10) as u8;
+        x /= 10;
+        if x == 0 {
+            break;
+        }
+    }
+    s.extend_from_slice(&b[i..]);
+}
+
+/// A list of n things, some at a time so that there is never all of its text in memory.
+fn save_list(dir: &Path, name: &str, class: &str, note: &str, n: usize, one: impl Fn(&mut Vec<u8>, usize) + Sync) -> Result<()> {
+    const SOME: usize = 1 << 18;
+    save_parts(dir, name, class, note, &mut |file| {
+        writeln!(file, "{n}\n(")?;
+        for from in (0..n).step_by(SOME) {
+            for text in par::ranges(SOME.min(n - from), 1024, |r| {
+                let mut s = vec![];
+                r.for_each(|i| one(&mut s, from + i));
+                s
+            }) {
+                file.write_all(&text)?;
+            }
+        }
+        writeln!(file, ")")
+    })
+}
+
 fn save(dir: &Path, name: &str, class: &str, note: &str, body: &str) -> Result<()> {
-    let text = format!(
+    save_parts(dir, name, class, note, &mut |file| file.write_all(body.as_bytes()))
+}
+
+fn save_parts(dir: &Path, name: &str, class: &str, note: &str, body: &mut dyn FnMut(&mut fs::File) -> std::io::Result<()>) -> Result<()> {
+    let head = format!(
         "FoamFile\n{{\n    version     2.0;\n    format      ascii;\n    class       {class};\n{note}    \
-         location    \"constant/polyMesh\";\n    object      {name};\n}}\n\n{body}\n"
+         location    \"constant/polyMesh\";\n    object      {name};\n}}\n\n"
     );
-    fs::write(dir.join(name), text).map_err(|e| format!("Cannot write {name}: {e}"))?;
+    let mut write = || {
+        let mut file = fs::File::create(dir.join(name))?;
+        file.write_all(head.as_bytes())?;
+        body(&mut file)?;
+        file.write_all(b"\n")
+    };
+    write().map_err(|e: std::io::Error| format!("Cannot write {name}: {e}"))?;
     // The one from before, had it been compressed
     let _ = fs::remove_file(dir.join(format!("{name}.gz")));
     Ok(())

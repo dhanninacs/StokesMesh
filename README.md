@@ -22,8 +22,8 @@
 - **Cell sizes.** By curvature, by the cells wanted across a gap, by patch, box, sphere, cone, line, surface or edge.
 - **Swept meshes.** Hexahedra carried through ducts, pipes and plates.
 - **From a surface mesh.** `stokesmesh fill` keeps the triangles you give it and fills the space with tetrahedra, cubes
-  and tetrahedra, polyhedra, or cubes and polyhedra, on all cores, with layers on the walls. See
-  [Filling from a surface mesh](docs/FILLING.md).
+  and tetrahedra, polyhedra, or cubes and polyhedra, on all cores, with layers on the walls. Bodies that
+  touch share the faces between them. See [Filling from a surface mesh](docs/FILLING.md).
 - **`stokesmesh`.** A tool for finished meshes and STL surfaces: improve, convert, repeat, mirror, extrude,
   cut along a plane, thin plates, periodic sides, wrap, remesh, export.
 - **A quick mesh check.** `stokesmesh check` makes the checks `checkMesh` makes without options, in the same words, on all
