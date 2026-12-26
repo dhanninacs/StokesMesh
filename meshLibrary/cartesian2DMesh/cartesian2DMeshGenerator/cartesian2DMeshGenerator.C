@@ -26,6 +26,7 @@ Description
 \*---------------------------------------------------------------------------*/
 
 #include "cartesian2DMeshGenerator.H"
+#include "surfaceFitting.H"
 #include "triSurface2DCheck.H"
 #include "polyMeshGen2DEngine.H"
 #include "triSurf.H"
@@ -110,7 +111,8 @@ void cartesian2DMeshGenerator::mapMeshToSurface()
 
     mapper.adjustZCoordinates();
 
-    mapper.preMapVertices();
+    const surfaceFitting fitting(meshDict_, 2);
+    mapper.preMapVertices(fitting.passes, fitting.step);
 
     //- map mesh surface on the geometry surface
     mapper.mapVerticesOntoSurface();

@@ -1,5 +1,6 @@
 //! stokesmesh: inspect, convert, edit and export finished OpenFOAM meshes.
 
+mod align;
 mod blocks;
 mod build;
 mod convert;
@@ -12,6 +13,7 @@ mod hdf5;
 mod improve;
 mod mesh;
 mod periodic;
+mod pinch;
 mod quality;
 mod remesh;
 mod share;
@@ -60,6 +62,7 @@ Swept meshes (cartesian2DMesh runs between the two)
                [--symmetry c,d] [--zones name=b.stl,...] [--most cells]   structured hexahedra, for a body square to three directions
                                                 or one outline (four corners, round, or a ring) carried through
   sweep-finish    <case> --surface a.stl (--layers n | --size h) [--ratio r [--both-ends]] [--walls a,b]
+              [--flat name]                     with --layers 1: both ends one empty patch, for a run in 2D
 
 The whole mesh
   move        [--scale s|x,y,z] [--turn axis degrees [--about point]] [--by x,y,z]
@@ -104,6 +107,9 @@ Surfaces (STL files instead of a case)
                                                 a closed surface, with gaps up to g covered
   surface-leak    a.stl --size h --inside point [--json file]   the widest way out, and how wide
   surface-remesh  a.stl -o b.stl --length l [--angle 30] [--bend degrees [--shortest s]] [--passes 6]
+  surface-pinch   a.stl -o b.stl --size s [--angle 30]   edges and faces narrower than s closed up
+  surface-align   a.stl -o b.stl --patch name   turned so that this flat patch faces along an axis; then mesh, then
+  align-back      <case> --surface b.stl        turns the mesh to where the part was
   surface-thicken a.stl -o b.stl --thickness t
 
 Files
@@ -124,7 +130,7 @@ fn words_after(option: &str) -> Option<usize> {
         | "--about" | "--by" | "--mirror" | "--count" | "--tolerance" | "--thickness" | "--ratio" | "--along"
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
         | "--fluent" | "--cgns" | "--non-orthogonality" | "--skewness" | "--pyramid" | "--passes" | "--around"
-        | "--hold" | "--within" | "--wall" | "--regions" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--radius" | "--to" | "--first" | "--zones" | "--most" | "--symmetry" | "--cores" | "--mark" => 1,
+        | "--hold" | "--within" | "--wall" | "--regions" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--radius" | "--to" | "--first" | "--zones" | "--most" | "--symmetry" | "--cores" | "--mark" | "--flat" => 1,
         _ => return None,
     })
 }
@@ -281,6 +287,11 @@ fn run() -> Result<()> {
         "layers-start" => return couple::layers_start(&case, args.need("--name")?),
         "layers-finish" => return couple::layers_finish(&case, args.need("--name")?, limits(&args)?),
         "region-store" => return couple::store(&case, args.need("--name")?),
+        "align-back" => {
+            let mut mesh = Mesh::read(&case)?;
+            align::back(&mut mesh, &align::load(&Path::new(args.need("--surface")?).with_extension("turn"))?);
+            return mesh.write(&case);
+        }
         "bodies" => {
             let improve = args.pairs("--improve").first().copied();
             for w in args.get("--mark").into_iter().chain(improve.into_iter().flat_map(|x| [x.0, x.1])) {
@@ -461,8 +472,11 @@ fn run() -> Result<()> {
             if n == 0 {
                 return Err("--layers has to be one or more".into());
             }
+            if args.get("--flat").is_some() && n != 1 {
+                return Err("--flat is for one layer: --layers 1".into());
+            }
             let at = sweep::heights(n, args.number("--ratio", 1.0)?, args.has("--both-ends"));
-            let mut new = sweep::finish(&mesh, &surface, &w, &at)?;
+            let mut new = sweep::finish(&mesh, &surface, &w, &at, args.get("--flat"))?;
             let walls: Vec<&str> = args.get("--walls").map_or(vec![], |w| w.split(',').collect());
             for p in new.patches.iter_mut().filter(|p| walls.contains(&p.name.as_str())) {
                 p.kind = "wall".into();
@@ -735,6 +749,18 @@ fn on_surface(command: &str, args: &Args) -> Result<()> {
                 None => None,
             };
             return write(&wrap::wrap(&s, size("--size")?, args.number("--gap", 0.0)?, args.point("--inside")?, only)?);
+        }
+        "surface-pinch" => {
+            let (new, said) = pinch::pinch(&s, size("--size")?, args.number("--angle", 30.0)?);
+            println!("{} short edges and {} narrow faces closed, {} left", said.edges, said.narrow, said.left);
+            println!("The volume was {} and is {}", s.volume(), new.volume());
+            return write(&new);
+        }
+        "surface-align" => {
+            let (new, frame) = align::align(&s, args.need("--patch")?)?;
+            align::save(&Path::new(args.need("-o")?).with_extension("turn"), &frame)?;
+            println!("Turned by {:.3} degrees", align::angle(&frame));
+            return write(&new);
         }
         "surface-remesh" => {
             let length = size("--length")?;

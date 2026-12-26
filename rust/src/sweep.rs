@@ -136,7 +136,8 @@ pub fn heights(n: usize, ratio: f64, both: bool) -> Vec<f64> {
 }
 
 /// The body from its mesh of one layer. `original` is the surface it was prepared from, which names the two ends.
-pub fn finish(mesh: &Mesh, original: &Surface, sweep: &Sweep, at: &[f64]) -> Result<Mesh> {
+/// With `flat` both ends go to that patch, of type `empty`: a mesh for a run in two dimensions.
+pub fn finish(mesh: &Mesh, original: &Surface, sweep: &Sweep, at: &[f64], flat: Option<&str>) -> Result<Mesh> {
     // Points at the foot of the one layer
     let top = mesh.points.iter().map(|p| p[2]).fold(f64::MIN, f64::max);
     let foot = mesh.points.iter().map(|p| p[2]).fold(f64::MAX, f64::min);
@@ -187,7 +188,10 @@ pub fn finish(mesh: &Mesh, original: &Surface, sweep: &Sweep, at: &[f64]) -> Res
             let down: Vec<u32> = base.iter().map(|p| p + l).collect();
             let up = reversed(&base.iter().map(|p| p + l + 1).collect::<Vec<_>>());
             for (end, face) in [(l == 0, &down), (l + 1 == n, &up)] {
-                if end {
+                if let (true, Some(name)) = (end, flat) {
+                    let p = patch(&mut b, name, "empty");
+                    b.boundary(face, p);
+                } else if end {
                     let c = face_geometry(&b.points, face).0;
                     let t = tree.nearest(c, f64::MAX).ok_or("the surface has no triangles")?.0;
                     let name = &names[original.solid[t as usize] as usize];

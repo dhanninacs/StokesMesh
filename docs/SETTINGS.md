@@ -114,7 +114,11 @@ cartesian2DMesh                                                                 
 stokesmesh sweep-finish . --surface constant/part.stl --layers 40 --ratio 1.1 --both-ends
 ```
 
-`--thin` sweeps the short way, for a few layers through a plate. Layers on the sides go into `meshDict` as usual.
+`--thin` sweeps the short way, for a few layers through a plate. Layers on the sides go into `meshDict` as usual. A corner
+inside one patch is cut off unless it is marked: run `surfaceFeatureEdges` on the ribbon and mesh the `.fms` file.
+
+**In two dimensions:** `sweep-prepare ... --direction 0,0,1` and `sweep-finish ... --layers 1 --flat frontAndBack` give one cell
+through the body between `empty` sides. Several bodies between the same two planes can be meshed this way and coupled.
 
 ## Structured blocks
 
@@ -155,6 +159,40 @@ surfaceFeatureEdges part.stl part.fms -angle 30 -smooth casting,blade  # nor any
 A scanned or cast surface has places as sharp as a corner that are none, and cells forced onto them are poor: ten bumps on
 a flat face took the worst non-orthogonality of a tetrahedral mesh from 42 to 86 degrees. Edges between two patches always
 stay.
+
+## Tiny details
+
+```bash
+stokesmesh surface-pinch part.stl -o part.stl --size 0.0002
+```
+
+Closes up edges, steps and slivers smaller than the size and leaves the rest where it is; nothing moves further than the size.
+Gaps between separate pieces are for `surface-wrap`.
+
+## Cells along a tilted face
+
+```bash
+stokesmesh surface-align part.stl -o aligned.stl --patch floor      # mesh aligned.stl instead of part.stl
+stokesmesh align-back . --surface aligned.stl                       # and turn the mesh to where the part was
+```
+
+`cartesianMesh` cuts its cells from a grid along x, y and z, so a tilted part is cut at a slant. This turns the part so that a
+flat patch and its longest side lie along the grid. Boxes and other sizes given by coordinates in `meshDict` are not turned.
+
+## Fitting to the surface
+
+```cpp
+surfaceFitting
+{
+    passes       3;    // smoothed moves towards the surface before the last one onto it
+    step         0.5;  // share of the way in each of them
+    largestMove  0.3;  // and no further than this share of a cell
+    smoothing    5;    // rounds of smoothing once on the surface
+}
+```
+
+For the 3D meshers; `cartesian2DMesh` reads `passes` and `step`. Every entry may be left out. The usual settings are good for
+most parts: on a dented test part these changed the worst angles by less than a degree.
 
 ## Corners
 

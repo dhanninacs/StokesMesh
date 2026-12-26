@@ -6,22 +6,22 @@ use crate::vec3::*;
 use std::collections::{BTreeSet, HashMap};
 
 #[derive(Clone, Copy, PartialEq, PartialOrd, Debug)]
-enum Hold {
+pub enum Hold {
     Free,
     /// On a kept edge: may move along it.
     Edge,
     Corner,
 }
 
-struct Work {
-    points: Vec<V3>,
-    triangles: Vec<[u32; 3]>,
-    solid: Vec<u32>,
-    alive: Vec<bool>,
-    around: Vec<BTreeSet<u32>>,
-    hold: Vec<Hold>,
+pub struct Work {
+    pub points: Vec<V3>,
+    pub triangles: Vec<[u32; 3]>,
+    pub solid: Vec<u32>,
+    pub alive: Vec<bool>,
+    pub around: Vec<BTreeSet<u32>>,
+    pub hold: Vec<Hold>,
     /// Kept edges, lower point first.
-    kept: BTreeSet<(u32, u32)>,
+    pub kept: BTreeSet<(u32, u32)>,
 }
 
 fn pair(a: u32, b: u32) -> (u32, u32) {
@@ -29,12 +29,129 @@ fn pair(a: u32, b: u32) -> (u32, u32) {
 }
 
 impl Work {
-    fn on_edge(&self, a: u32, b: u32) -> Vec<u32> {
+    pub fn new(surface: &Surface, angle: f64) -> Work {
+        Work::with_bends(surface, angle).0
+    }
+    /// The surface to be changed, its edges sharper than `angle` kept, and how much it bends at each point.
+    fn with_bends(surface: &Surface, angle: f64) -> (Work, Vec<f64>) {
+        let mut w = Work {
+            points: surface.points.clone(),
+            triangles: surface.triangles.clone(),
+            solid: surface.solid.clone(),
+            alive: vec![true; surface.triangles.len()],
+            around: vec![BTreeSet::new(); surface.points.len()],
+            hold: vec![Hold::Free; surface.points.len()],
+            kept: BTreeSet::new(),
+        };
+        for (i, t) in surface.triangles.iter().enumerate() {
+            for p in t {
+                w.around[*p as usize].insert(i as u32);
+            }
+        }
+        let sharp = angle.to_radians().cos();
+        let mut bend = vec![0.0f64; surface.points.len()];
+        let mut ends: HashMap<u32, Vec<u32>> = HashMap::new();
+        for ((a, b), list) in surface.edges() {
+            let smooth = match list[..] {
+                [(s, x), (t, y)] => {
+                    let (s, t) = (s as usize, t as usize);
+                    let c = dot(unit(surface.area(s)), unit(surface.area(t))).clamp(-1.0, 1.0);
+                    let apart = (norm(surface.area(s)) + norm(surface.area(t)))
+                        / dist(surface.points[a as usize], surface.points[b as usize]).max(1e-300);
+                    if x != y && c >= sharp && apart > 0.0 {
+                        for p in [a, b] {
+                            bend[p as usize] = bend[p as usize].max(c.acos() / apart);
+                        }
+                    }
+                    x != y && c >= sharp && surface.solid[s] == surface.solid[t]
+                }
+                _ => false,
+            };
+            if !smooth {
+                w.kept.insert((a, b));
+                ends.entry(a).or_default().push(b);
+                ends.entry(b).or_default().push(a);
+            }
+        }
+        for (p, others) in &ends {
+            let at = |q: u32| surface.points[q as usize];
+            w.hold[*p as usize] = match others[..] {
+                // A kept edge that turns a corner has a corner there
+                [a, b] if dot(unit(sub(at(a), at(*p))), unit(sub(at(b), at(*p)))) < -0.7 => Hold::Edge,
+                _ => Hold::Corner,
+            };
+        }
+        (w, bend)
+    }
+    pub fn on_edge(&self, a: u32, b: u32) -> Vec<u32> {
         self.around[a as usize].intersection(&self.around[b as usize]).copied().collect()
     }
-    fn normal(&self, t: [u32; 3]) -> V3 {
+    pub fn normal(&self, t: [u32; 3]) -> V3 {
         let [a, b, c] = t.map(|i| self.points[i as usize]);
         cross(sub(b, a), sub(c, a))
+    }
+    /// What is left, with the solids' names of the surface it was made from.
+    pub fn surface(&self, from: &Surface) -> Surface {
+        let w = self;
+        let mut out = Surface { names: from.names.clone(), ..Default::default() };
+        let mut number = vec![u32::MAX; w.points.len()];
+        for (t, tri) in w.triangles.iter().enumerate() {
+            if !w.alive[t] {
+                continue;
+            }
+            out.triangles.push(tri.map(|p| {
+                if number[p as usize] == u32::MAX {
+                    number[p as usize] = out.points.len() as u32;
+                    out.points.push(w.points[p as usize]);
+                }
+                number[p as usize]
+            }));
+            out.solid.push(w.solid[t]);
+        }
+        out
+    }
+    /// A new point `at` on the edge (a, b), its triangles cut in two there.
+    pub fn split(&mut self, a: u32, b: u32, at: V3) -> u32 {
+        let sides = self.on_edge(a, b);
+        let m = self.points.len() as u32;
+        self.points.push(at);
+        self.around.push(BTreeSet::new());
+        let on = self.kept.remove(&pair(a, b));
+        self.hold.push(if on { Hold::Edge } else { Hold::Free });
+        if on {
+            self.kept.extend([pair(a, m), pair(b, m)]);
+        }
+        for t in sides {
+            let old = self.triangles[t as usize];
+            let new = self.triangles.len() as u32;
+            self.triangles.push([m; 3]);
+            self.solid.push(self.solid[t as usize]);
+            self.alive.push(true);
+            self.place(t, old.map(|p| if p == b { m } else { p }));
+            self.place(new, old.map(|p| if p == a { m } else { p }));
+        }
+        m
+    }
+    /// `go` taken away and its triangles given to `stay`; `sides` are those between the two.
+    pub fn merge(&mut self, stay: u32, go: u32, sides: &[u32]) {
+        for t in sides {
+            self.alive[*t as usize] = false;
+            for p in self.triangles[*t as usize] {
+                self.around[p as usize].remove(t);
+            }
+        }
+        for t in self.around[go as usize].clone() {
+            let old = self.triangles[t as usize];
+            self.place(t, old.map(|p| if p == go { stay } else { p }));
+        }
+        let moved: Vec<(u32, u32)> = self.kept.iter().filter(|e| e.0 == go || e.1 == go).copied().collect();
+        for e in moved {
+            self.kept.remove(&e);
+            let other = if e.0 == go { e.1 } else { e.0 };
+            if other != stay {
+                self.kept.insert(pair(stay, other));
+            }
+        }
     }
     fn place(&mut self, t: u32, corners: [u32; 3]) {
         for p in self.triangles[t as usize] {
@@ -45,7 +162,7 @@ impl Work {
             self.around[p as usize].insert(t);
         }
     }
-    fn edges(&self) -> BTreeSet<(u32, u32)> {
+    pub fn edges(&self) -> BTreeSet<(u32, u32)> {
         self.triangles
             .iter()
             .zip(&self.alive)
@@ -53,7 +170,7 @@ impl Work {
             .flat_map(|(t, _)| [pair(t[0], t[1]), pair(t[1], t[2]), pair(t[2], t[0])])
             .collect()
     }
-    fn neighbours(&self, p: u32) -> BTreeSet<u32> {
+    pub fn neighbours(&self, p: u32) -> BTreeSet<u32> {
         self.around[p as usize].iter().flat_map(|t| self.triangles[*t as usize]).filter(|q| *q != p).collect()
     }
 }
@@ -71,53 +188,7 @@ pub struct Wish {
 
 pub fn remesh(surface: &Surface, wish: &Wish) -> Surface {
     let tree = Tree::new(surface);
-    let mut w = Work {
-        points: surface.points.clone(),
-        triangles: surface.triangles.clone(),
-        solid: surface.solid.clone(),
-        alive: vec![true; surface.triangles.len()],
-        around: vec![BTreeSet::new(); surface.points.len()],
-        hold: vec![Hold::Free; surface.points.len()],
-        kept: BTreeSet::new(),
-    };
-    for (i, t) in surface.triangles.iter().enumerate() {
-        for p in t {
-            w.around[*p as usize].insert(i as u32);
-        }
-    }
-    let sharp = wish.angle.to_radians().cos();
-    let mut bend = vec![0.0f64; surface.points.len()];
-    let mut ends: HashMap<u32, Vec<u32>> = HashMap::new();
-    for ((a, b), list) in surface.edges() {
-        let smooth = match list[..] {
-            [(s, x), (t, y)] => {
-                let (s, t) = (s as usize, t as usize);
-                let c = dot(unit(surface.area(s)), unit(surface.area(t))).clamp(-1.0, 1.0);
-                let apart = (norm(surface.area(s)) + norm(surface.area(t)))
-                    / dist(surface.points[a as usize], surface.points[b as usize]).max(1e-300);
-                if x != y && c >= sharp && apart > 0.0 {
-                    for p in [a, b] {
-                        bend[p as usize] = bend[p as usize].max(c.acos() / apart);
-                    }
-                }
-                x != y && c >= sharp && surface.solid[s] == surface.solid[t]
-            }
-            _ => false,
-        };
-        if !smooth {
-            w.kept.insert((a, b));
-            ends.entry(a).or_default().push(b);
-            ends.entry(b).or_default().push(a);
-        }
-    }
-    for (p, others) in &ends {
-        let at = |q: u32| surface.points[q as usize];
-        w.hold[*p as usize] = match others[..] {
-            // A kept edge that turns a corner has a corner there
-            [a, b] if dot(unit(sub(at(a), at(*p))), unit(sub(at(b), at(*p)))) < -0.7 => Hold::Edge,
-            _ => Hold::Corner,
-        };
-    }
+    let (mut w, bend) = Work::with_bends(surface, wish.angle);
     // Kept edges as they were, to slide along
     let lines: Vec<[V3; 2]> = w.kept.iter().map(|(a, b)| [*a, *b].map(|p| surface.points[p as usize])).collect();
     let mut line_box: HashMap<[i64; 3], Vec<usize>> = HashMap::new();
@@ -202,27 +273,10 @@ pub fn remesh(surface: &Surface, wish: &Wish) -> Surface {
             }
             long.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
             for (_, (a, b)) in long {
-                let sides = w.on_edge(a, b);
-                if sides.is_empty() {
+                if w.on_edge(a, b).is_empty() {
                     continue;
                 }
-                let m = w.points.len() as u32;
-                w.points.push(mul(add(w.points[a as usize], w.points[b as usize]), 0.5));
-                w.around.push(BTreeSet::new());
-                let on = w.kept.remove(&pair(a, b));
-                w.hold.push(if on { Hold::Edge } else { Hold::Free });
-                if on {
-                    w.kept.extend([pair(a, m), pair(b, m)]);
-                }
-                for t in sides {
-                    let old = w.triangles[t as usize];
-                    let new = w.triangles.len() as u32;
-                    w.triangles.push([m; 3]);
-                    w.solid.push(w.solid[t as usize]);
-                    w.alive.push(true);
-                    w.place(t, old.map(|p| if p == b { m } else { p }));
-                    w.place(new, old.map(|p| if p == a { m } else { p }));
-                }
+                w.split(a, b, mul(add(w.points[a as usize], w.points[b as usize]), 0.5));
             }
         }
         // Remove short edges
@@ -264,24 +318,7 @@ pub fn remesh(surface: &Surface, wish: &Wish) -> Surface {
                 continue;
             }
             w.points[stay as usize] = to;
-            for t in sides {
-                w.alive[t as usize] = false;
-                for p in w.triangles[t as usize] {
-                    w.around[p as usize].remove(&t);
-                }
-            }
-            for t in w.around[go as usize].clone() {
-                let old = w.triangles[t as usize];
-                w.place(t, old.map(|p| if p == go { stay } else { p }));
-            }
-            let moved: Vec<(u32, u32)> = w.kept.iter().filter(|e| e.0 == go || e.1 == go).copied().collect();
-            for e in moved {
-                w.kept.remove(&e);
-                let other = if e.0 == go { e.1 } else { e.0 };
-                if other != stay {
-                    w.kept.insert(pair(stay, other));
-                }
-            }
+            w.merge(stay, go, &sides);
         }
         // Swap edges for more even angles
         for (a, b) in w.edges() {
@@ -357,20 +394,5 @@ pub fn remesh(surface: &Surface, wish: &Wish) -> Surface {
         }
     }
 
-    let mut out = Surface { names: surface.names.clone(), ..Default::default() };
-    let mut number = vec![u32::MAX; w.points.len()];
-    for (t, tri) in w.triangles.iter().enumerate() {
-        if !w.alive[t] {
-            continue;
-        }
-        out.triangles.push(tri.map(|p| {
-            if number[p as usize] == u32::MAX {
-                number[p as usize] = out.points.len() as u32;
-                out.points.push(w.points[p as usize]);
-            }
-            number[p as usize]
-        }));
-        out.solid.push(w.solid[t]);
-    }
-    out
+    w.surface(surface)
 }

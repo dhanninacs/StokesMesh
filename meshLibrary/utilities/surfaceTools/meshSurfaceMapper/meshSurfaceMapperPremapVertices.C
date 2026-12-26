@@ -48,7 +48,12 @@ namespace Foam
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
-void meshSurfaceMapper::preMapVertices(const label nIterations)
+void meshSurfaceMapper::preMapVertices
+(
+    const label nIterations,
+    const scalar step,
+    const scalar largestMove
+)
 {
     Info << "Smoothing mesh surface before mapping." << endl;
 
@@ -280,7 +285,22 @@ void meshSurfaceMapper::preMapVertices(const label nIterations)
                 );
             }
 
-            const point newP = p + 0.5 * (pMap - p);
+            vector move = step * (pMap - p);
+
+            //- no further than a share of the faces at the point
+            scalar size(0.0);
+            forAllRow(pointFaces, bpI, pfI)
+                size =
+                    Foam::max
+                    (
+                        size,
+                        1.414 * mag(p - faceCentres[pointFaces(bpI, pfI)])
+                    );
+            const scalar length = mag(move);
+            if( largestMove < GREAT && length > largestMove * size )
+                move *= largestMove * size / length;
+
+            const point newP = p + move;
 
             surfaceModifier.moveBoundaryVertexNoUpdate(bpI, newP);
 
