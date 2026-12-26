@@ -20,6 +20,7 @@ in `--symmetry` of type `symmetry`. `--only-surface` writes the surface mesh as 
 | `hexcore` | cubes inside, tetrahedra between them and the surface |
 | `polyhedra` | polyhedra, polygons on the surface: about a quarter as many cells as tetrahedra |
 | `poly-hexcore` | cubes inside, polyhedra between them and the surface |
+| `hexahedra` | hexahedra on the walls, cubes inside, tetrahedra between the two |
 
 - **Layers.** `--layers n --first h1` with `--ratio r` or `--thickness t`. They slide along the solids that are not walls,
   so an inlet does not have to be flat. Where there is no room they get thinner, and in the tip of a wedge they run out.
@@ -28,6 +29,29 @@ in `--symmetry` of type `symmetry`. `--only-surface` writes the surface mesh as 
 - **The surface.** Tetrahedra and `hexcore` have your triangles on the outside, one for one. Polygons have their corners on
   the curve through them.
 - **Repairs.** Points are moved where cells are over the limits of `checkMesh`. `--as-made` leaves that out.
+
+## Hexahedra from the walls
+
+```bash
+stokesmesh surface-remesh part.stl -o surface.stl --length 0.01 --quads
+stokesmesh fill . --surface surface.stl --with hexahedra --walls wall --layers 6 --first 0.002 --ratio 1.3
+```
+
+`--quads` lines the triangles up with the part's edges, so that nearly all go together in pairs as squares, and has one
+length everywhere. `fill` grows a hexahedron from each square, and two prisms where a corner would bend it. Without
+`--layers` there are three rows as high as the squares are wide.
+
+It is not a replacement for `cartesianMesh`, which cuts its hexahedra from a grid. Six layers, the same cell size, on Linux:
+
+| | Hexahedra of all cells | Volume off by | `checkMesh` |
+|---|---|---|---|
+| Pipe, `fill --with hexahedra` | 34 % | -0.4 % | passes |
+| Pipe, `cartesianMesh` | 99 % | -0.3 % | passes |
+| Elbow, `fill --with hexahedra` | 39 % | -0.01 % | passes |
+| Elbow, `cartesianMesh`, then `improve` | 91 % | -1.2 % | 3 faces the wrong way round |
+
+Take it where cells should stand square on curved walls and the part's shape has to be kept. Not for several bodies: the
+body behind a wall cannot have the same squares.
 
 ## Several bodies
 

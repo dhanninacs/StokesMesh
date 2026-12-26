@@ -897,6 +897,28 @@ def filled_with_sharp_edges(b):
 
 
 @feature
+def filled_with_hexahedra(b):
+    """Squares on the walls carry hexahedra; where a corner would bend one there are prisms."""
+    for part, length, fewest in (("pipe", 0.08, 0.3), ("elbow", 0.05, 0.3), ("drilled", 0.2, 0.4)):
+        case = b.work / f"fill_hexahedra_{part}"
+        shutil.rmtree(case, ignore_errors=True)
+        run_parts.prepare(case)
+        said = run_tool("surface-remesh", b.parts / f"{part}.stl", "--length", length, "--quads", "-o", case / "s.stl")
+        paired = float(re.search(r"quads \(([\d.]+) %\)", said)[1])
+        assert paired > 95, said
+        walls = ",".join(n for n in run_parts.solids(b.parts / f"{part}.stl") if n not in ("inlet", "outlet"))
+        words = ("--walls", walls, "--layers", 6, "--first", length / 6, "--ratio", 1.3)
+        run_tool("fill", case, "--surface", case / "s.stl", "--with", "hexahedra", *words)
+        r = run_parts.check(case)
+        assert r["ok"], f"{part}: checkMesh says {r['faults']}"
+        log = subprocess.run(["checkMesh"], cwd=case, capture_output=True, text=True).stdout
+        share = int(re.search(r"hexahedra: +(\d+)", log)[1]) / r["cells"]
+        print(f"  {part}: {paired:.0f} % of the triangles in squares, {100 * share:.0f} % of the cells hexahedra")
+        assert share > fewest, share
+        close(r["volume"], b.facts[part]["volume"], 0.006)
+
+
+@feature
 def bodies_filled_together(b):
     """Several bodies from one surface mesh: the walls they share have the same faces on both sides, also where layers
     grow on one side only, run out half-way across a wall, or stand beside it."""
