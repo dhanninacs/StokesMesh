@@ -402,47 +402,61 @@ fn sides(mesh: &Mesh, face: &[(V3, V3)], centre: &[V3], pairs: &[Pair], limits: 
 
 /// The points of a patch, and how its faces hang together.
 fn patch_shape(mesh: &Mesh, p: &Patch) -> (usize, &'static str) {
-    // Every corner of every face, numbered; every edge with the corners at its ends
-    let mut corners: Vec<(u32, u32)> = vec![];
-    let mut edges: Vec<(u32, u32, u32, u32)> = vec![];
-    for f in p.start..p.start + p.size {
-        let f = &mesh.faces[f];
-        let first = corners.len() as u32;
-        for (i, a) in f.iter().enumerate() {
-            let j = (i + 1) % f.len();
-            let (x, y) = ((*a, first + i as u32), (f[j], first + j as u32));
-            let (x, y) = if x.0 < y.0 { (x, y) } else { (y, x) };
-            edges.push((x.0, y.0, x.1, y.1));
-            corners.push((*a, first + i as u32));
-        }
-    }
-    edges.sort_unstable();
-    let mut points: Vec<u32> = corners.iter().map(|c| c.0).collect();
-    points.sort_unstable();
-    points.dedup();
-    let mut open = false;
-    let (mut a, mut b) = (vec![], vec![]);
-    for same in edges.chunk_by(|x, y| (x.0, x.1) == (y.0, y.1)) {
-        match same {
-            [_] => open = true,
-            [x, y] => {
-                a.extend([x.2, x.3]);
-                b.extend([y.2, y.3]);
+    let corners = &mesh.faces.offset[p.start..=p.start + p.size];
+    let points: usize = cores::gather(
+        p.size,
+        |r, give| r.flat_map(|f| &mesh.faces[p.start + f]).for_each(|a| give(*a, *a)),
+        |all| all.chunk_by(|x, y| x == y).count(),
+    )
+    .into_iter()
+    .sum();
+    // Every edge with the corners at its ends, numbered through the patch. For each two that meet: the corners that are one
+    let found = cores::gather(
+        p.size,
+        |r, give| {
+            for f in r {
+                let first = (corners[f] - corners[0]) as u32;
+                let f = &mesh.faces[p.start + f];
+                for (i, a) in f.iter().enumerate() {
+                    let j = (i + 1) % f.len();
+                    let (x, y) = ((*a, first + i as u32), (f[j], first + j as u32));
+                    let (x, y) = if x.0 < y.0 { (x, y) } else { (y, x) };
+                    give(x.0, (x.0, y.0, x.1, y.1));
+                }
             }
-            _ => return (points.len(), "multiply connected (shared edge)"),
-        }
-    }
-    let said = if p.size == 0 {
+        },
+        |edges| {
+            let (mut open, mut shared, mut a, mut b) = (false, false, vec![], vec![]);
+            for same in edges.chunk_by(|x, y| (x.0, x.1) == (y.0, y.1)) {
+                match same {
+                    [_] => open = true,
+                    [x, y] => {
+                        a.extend([x.2, x.3]);
+                        b.extend([y.2, y.3]);
+                    }
+                    _ => shared = true,
+                }
+            }
+            (open, shared, a, b)
+        },
+    );
+    let fans = || {
+        let joins: Vec<(&[u32], &[u32])> = found.iter().map(|f| (&f.2[..], &f.3[..])).collect();
+        parts(corners[p.size] - corners[0], &joins)
+    };
+    let said = if found.iter().any(|f| f.1) {
+        "multiply connected (shared edge)"
+    } else if p.size == 0 {
         "ok (empty)"
-    } else if open {
+    } else if found.iter().any(|f| f.0) {
         "ok (non-closed singly connected)"
-    } else if parts(corners.len(), &[(&a, &b)]) > points.len() {
+    } else if fans() > points {
         // Somewhere two fans of faces meet in nothing but a point
         "multiply connected (shared point)"
     } else {
         "ok (closed singly connected)"
     };
-    (points.len(), said)
+    (points, said)
 }
 
 struct Wedge {
@@ -502,37 +516,36 @@ fn wedges_fit(mesh: &Mesh, all: &[Wedge], say: &mut dyn FnMut(String)) -> bool {
 
 /// Edges at an angle to the plane of a mesh in two dimensions, other than those on its wedges.
 fn askew(mesh: &Mesh, flow: [bool; 3], wedges: &[Wedge]) -> usize {
-    let mut found: Vec<(u32, u32)> = cores::pieces(mesh.faces.len(), |range| {
-        let mut out = vec![];
-        for f in range.map(|i| &mesh.faces[i]) {
-            for (i, a) in f.iter().enumerate() {
-                let b = f[(i + 1) % f.len()];
-                let d = sub(mesh.points[b as usize], mesh.points[*a as usize]);
-                let l = norm(d);
-                if *a < b && l > TINY {
-                    let along = |k: &usize| (d[*k] / l).abs() > 1e-6;
-                    let across = (0..3).filter(|k| !flow[*k]).filter(along).count();
-                    if across > 1 || across == 1 && (0..3).filter(|k| flow[*k]).any(|k| along(&k)) {
-                        out.push((*a, b));
+    let on: Vec<_> = wedges.iter().map(|w| &mesh.patches[w.patch]).map(|p| p.start..p.start + p.size).collect();
+    // The edges on wedges as (.., false), so that they come before the same edge at an angle
+    cores::gather(
+        mesh.faces.len(),
+        |range, give| {
+            for i in range {
+                let f = &mesh.faces[i];
+                let on = on.iter().any(|w| w.contains(&i));
+                for (i, a) in f.iter().enumerate() {
+                    let b = f[(i + 1) % f.len()];
+                    if on {
+                        give(b.min(*a), (b.min(*a), b.max(*a), false));
+                        continue;
+                    }
+                    let d = sub(mesh.points[b as usize], mesh.points[*a as usize]);
+                    let l = norm(d);
+                    if *a < b && l > TINY {
+                        let along = |k: &usize| (d[*k] / l).abs() > 1e-6;
+                        let across = (0..3).filter(|k| !flow[*k]).filter(along).count();
+                        if across > 1 || across == 1 && (0..3).filter(|k| flow[*k]).any(|k| along(&k)) {
+                            give(*a, (*a, b, true));
+                        }
                     }
                 }
             }
-        }
-        out
-    })
-    .concat();
-    found.sort_unstable();
-    found.dedup();
-    if !wedges.is_empty() && !found.is_empty() {
-        let mut on = std::collections::HashSet::new();
-        for p in wedges.iter().map(|w| &mesh.patches[w.patch]) {
-            for f in (p.start..p.start + p.size).map(|f| &mesh.faces[f]) {
-                on.extend((0..f.len()).map(|i| (f[i].min(f[(i + 1) % f.len()]), f[i].max(f[(i + 1) % f.len()]))));
-            }
-        }
-        found.retain(|e| !on.contains(e));
-    }
-    found.len()
+        },
+        |edges| edges.chunk_by(|x, y| (x.0, x.1) == (y.0, y.1)).filter(|same| same[0].2).count(),
+    )
+    .into_iter()
+    .sum()
 }
 
 /// Whether the points of periodic faces lie on each other: the faces that do not, and how far off the others are.
@@ -639,7 +652,11 @@ pub fn check(mesh: &Mesh, limits: &Limits, say: &mut dyn FnMut(String)) -> Resul
     say("\nChecking topology...".into());
     let mut test = |fine: bool, good: String, bad: String, say: &mut dyn FnMut(String)| {
         failed += !fine as usize;
-        say(if fine { format!("    {good}") } else { format!(" ***{bad}") });
+        if fine {
+            say(format!("    {good}"));
+        } else if !bad.is_empty() {
+            say(format!(" ***{bad}"));
+        }
     };
     let mut names: Vec<&str> = mesh.patches.iter().map(|p| p.name.as_str()).collect();
     names.sort_unstable();
@@ -748,7 +765,8 @@ pub fn check(mesh: &Mesh, limits: &Limits, say: &mut dyn FnMut(String)) -> Resul
                 say,
             );
         } else {
-            failed_line(&mut test, "The wedges do not fit together.".into(), say);
+            // What is wrong has been said
+            failed_line(&mut test, String::new(), say);
         }
     }
     let (sum, size) = face[inner..].iter().fold(([0.0; 3], 0.0), |(s, m), f| (add(s, f.1), m + norm(f.1)));

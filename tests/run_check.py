@@ -157,7 +157,7 @@ def repeat(case):
 
 # The comparison ---------------------------------------------------------------------------------------------------------
 
-NUMBER = re.compile(r"-?\d+\.?\d*(?:e[+-]?\d+)?", re.I)
+NUMBER = re.compile(r"-?\d+(?:\.\d+)?(?:e[+-]?\d+)?", re.I)
 
 
 def said(log):
@@ -173,6 +173,9 @@ def said(log):
 
 
 def alike(a, b):
+    # checkMesh runs a long name of a patch and its number of faces together
+    if a.replace(" ", "") == b.replace(" ", ""):
+        return True
     if NUMBER.sub("#", a) != NUMBER.sub("#", b):
         return False
     pairs = zip(map(float, NUMBER.findall(a)), map(float, NUMBER.findall(b)))
@@ -181,10 +184,22 @@ def alike(a, b):
     return all(abs(x - y) <= max(least, 1e-4 * max(abs(x), abs(y))) for x, y in pairs)
 
 
-def run(*command):
+def run(*command, cwd=None):
     start = time.perf_counter()
-    done = subprocess.run([str(c) for c in command], capture_output=True, text=True)
+    done = subprocess.run([str(c) for c in command], capture_output=True, text=True, cwd=cwd)
     return done.returncode, done.stdout + done.stderr, time.perf_counter() - start
+
+
+def verdict(report):
+    return next((x.strip() for x in report.splitlines() if x.strip().startswith(("Mesh OK", "Failed"))), "no verdict")
+
+
+def compare_reports(theirs, ours, but=None):
+    """The lines that differ, as pairs."""
+    a, b = ([x for x in said(log) if not but or not x.startswith(but)] for log in (theirs, ours))
+    if len(a) != len(b):
+        return [(x, "") for x in a if not any(alike(x, y) for y in b)] + [("", y) for y in b if not any(alike(x, y) for x in a)]
+    return [(x, y) for x, y in zip(a, b) if not alike(x, y)]
 
 
 def compare(name, case, tool, but=None):
@@ -195,12 +210,8 @@ def compare(name, case, tool, but=None):
         fine = ours_code != 0 or "Failed" in ours
         print(f"{'ok  ' if fine else 'FAIL'} {name:22} checkMesh stops; ours: {ours.strip().splitlines()[-1]}")
         return fine
-    a, b = ([x for x in said(log) if not but or not x.startswith(but)] for log in (theirs, ours))
-    wrong = [(x, y) for x, y in zip(a, b) if not alike(x, y)]
-    if len(a) != len(b):
-        wrong = [(x, "") for x in a if not any(alike(x, y) for y in b)] + [("", y) for y in b if not any(alike(x, y) for x in a)]
-    verdict = next((x for x in b if x.startswith(("Mesh OK", "Failed"))), "no verdict")
-    print(f"{'FAIL' if wrong else 'ok  '} {name:22} {verdict:24} {slow:8.2f} s {fast:8.2f} s")
+    wrong = compare_reports(theirs, ours, but)
+    print(f"{'FAIL' if wrong else 'ok  '} {name:22} {verdict(ours):24} {slow:8.2f} s {fast:8.2f} s")
     for x, y in wrong:
         print(f"       checkMesh:  {x}\n       stokesmesh: {y}")
     return not wrong

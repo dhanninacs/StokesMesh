@@ -1,6 +1,7 @@
 //! An OpenFOAM mesh in memory: reading and writing constant/polyMesh, ASCII and binary, and its geometry.
 
 use crate::cores;
+use crate::gz;
 use crate::lists::List;
 use crate::vec3::*;
 use std::collections::BTreeMap;
@@ -163,14 +164,18 @@ impl Mesh {
     }
 
     fn read_parts(moved: &Path, dir: &Path) -> Result<Mesh> {
-        let list = |name| List::open(dir, name);
-        let points = List::open(moved, "points");
+        // At the same time, for those that are compressed: one core can unpack one file
+        let [points, faces, owner, neighbour] = std::thread::scope(|s| {
+            [(moved, "points"), (dir, "faces"), (dir, "owner"), (dir, "neighbour")]
+                .map(|(d, name)| s.spawn(move || List::open(d, name)))
+                .map(|h| h.join().expect("a thread stopped"))
+        });
         let points = points.and_then(|l| l.vectors()).map_or_else(|| Text::open(moved, "points")?.vectors(), Ok)?;
         cores::lap("reading points");
-        let faces = list("faces").and_then(|l| l.faces()).map_or_else(|| Text::open(dir, "faces")?.faces(), Ok)?;
+        let faces = faces.and_then(|l| l.faces()).map_or_else(|| Text::open(dir, "faces")?.faces(), Ok)?;
         cores::lap("reading faces");
-        let labels = |name| list(name).and_then(|l| l.labels()).map_or_else(|| Text::open(dir, name)?.labels(), Ok);
-        let (owner, mut neighbour) = (labels("owner")?, labels("neighbour")?);
+        let labels = |list: Option<List>, name| list.and_then(|l| l.labels()).map_or_else(|| Text::open(dir, name)?.labels(), Ok);
+        let (owner, mut neighbour) = (labels(owner, "owner")?, labels(neighbour, "neighbour")?);
         cores::lap("reading owner and neighbour");
         // Some programs, cfMesh among them, list boundary faces too, with -1
         neighbour.truncate(neighbour.iter().position(|n| *n == u32::MAX).unwrap_or(neighbour.len()));
@@ -187,12 +192,12 @@ impl Mesh {
         if end != mesh.faces.len() {
             return Err("The patches in boundary do not cover the faces".into());
         }
-        if dir.join("cellZones").exists() {
+        if gz::exists(dir, "cellZones") {
             for (name, _, body) in dictionaries(&Text::open(dir, "cellZones")?)? {
                 mesh.cell_zones.insert(name, body.labels_of(&["indices", "cellLabels"])?);
             }
         }
-        if dir.join("faceZones").exists() {
+        if gz::exists(dir, "faceZones") {
             for (name, _, body) in dictionaries(&Text::open(dir, "faceZones")?)? {
                 let labels = body.labels_of(&["indices", "faceLabels"])?;
                 let mut flips = body.flags_of("flipMap")?;
@@ -212,6 +217,7 @@ impl Mesh {
         fs::create_dir_all(dir).map_err(|e| format!("Cannot make {}: {e}", dir.display()))?;
         for old in ["cellZones", "faceZones", "pointZones", "cellLevel", "pointLevel", "level0Edge", "surfaceIndex"] {
             let _ = fs::remove_file(dir.join(old));
+            let _ = fs::remove_file(dir.join(format!("{old}.gz")));
         }
         let _ = fs::remove_dir_all(dir.join("sets"));
 
@@ -293,14 +299,17 @@ fn save(dir: &Path, name: &str, class: &str, note: &str, body: &str) -> Result<(
         "FoamFile\n{{\n    version     2.0;\n    format      ascii;\n    class       {class};\n{note}    \
          location    \"constant/polyMesh\";\n    object      {name};\n}}\n\n{body}\n"
     );
-    fs::write(dir.join(name), text).map_err(|e| format!("Cannot write {name}: {e}"))
+    fs::write(dir.join(name), text).map_err(|e| format!("Cannot write {name}: {e}"))?;
+    // The one from before, had it been compressed
+    let _ = fs::remove_file(dir.join(format!("{name}.gz")));
+    Ok(())
 }
 
 /// The mesh of a case: in constant, or in the last time folder that has one. The folder of its points comes first: a
 /// mesh that moves writes nothing else, and has its faces from before.
 fn find_mesh(case: &Path) -> Result<(PathBuf, PathBuf)> {
     // A region's own folder
-    if case.join("polyMesh/points").exists() {
+    if gz::exists(&case.join("polyMesh"), "points") {
         return Ok((case.join("polyMesh"), case.join("polyMesh")));
     }
     let mut found = vec![];
@@ -309,14 +318,14 @@ fn find_mesh(case: &Path) -> Result<(PathBuf, PathBuf)> {
         let time = if name == "constant" { Some(f64::NEG_INFINITY) } else { name.parse::<f64>().ok() };
         let dir = entry.path().join("polyMesh");
         if let Some(t) = time {
-            if dir.join("points").exists() || dir.join("points.gz").exists() {
+            if gz::exists(&dir, "points") {
                 found.push((t, dir));
             }
         }
     }
     found.sort_by(|a, b| b.0.total_cmp(&a.0));
     let last = found.first().ok_or_else(|| format!("There is no mesh in {}", case.display()))?.1.clone();
-    let whole = found.into_iter().map(|f| f.1).find(|d| d.join("faces").exists() || d.join("faces.gz").exists());
+    let whole = found.into_iter().map(|f| f.1).find(|d| gz::exists(d, "faces"));
     Ok((last.clone(), whole.unwrap_or(last)))
 }
 
@@ -333,15 +342,7 @@ pub struct Text {
 
 impl Text {
     fn open(dir: &Path, name: &str) -> Result<Text> {
-        let path = dir.join(name);
-        let bytes = fs::read(&path).map_err(|e| {
-            if dir.join(format!("{name}.gz")).exists() {
-                format!("{name} is compressed. Run foamFormatConvert with writeCompression off first")
-            } else {
-                format!("Cannot read {}: {e}", path.display())
-            }
-        })?;
-        Text::new(name, bytes)
+        Text::new(name, gz::read(dir, name)?)
     }
 
     pub fn new(name: &str, bytes: Vec<u8>) -> Result<Text> {

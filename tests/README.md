@@ -37,7 +37,18 @@ python3 tests/run_check.py checks --stokesmesh rust/target/release/stokesmesh
 ```
 
 `run_check.py` gives `stokesmesh check` and `checkMesh` the same meshes, sound ones and ones broken on purpose, and compares
-the reports line by line. `--also` adds cases of your own. What differs by design:
+the reports line by line. `--also` adds cases of your own.
+
+`run_kinds.py` does the same with 29 kinds of mesh of any size, and times both programs: blocks, long ducts, thin wall layers,
+two dimensions, wedges, periodic and sliding patches, zones, baffles, a region of its own, many pieces, many patches, cells
+refined in place, tetrahedra, polyhedra, prisms, cfMesh's and snappyHexMesh's meshes with layers, compressed files, cells in
+random order, and some of these with their points moved until checks fail.
+
+```bash
+python3 tests/run_kinds.py kinds --cells 3000 200000 --stokesmesh rust/target/release/stokesmesh
+```
+
+What differs by design:
 
 - The openness of the boundary is reported. OpenFOAM 14 means to, but passes the limit where the mesh check expects
   something else, so its line never appears. It does not count as a failed check here either.

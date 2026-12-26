@@ -4,6 +4,7 @@
 //! cannot take apart gives None, and is then read from front to back by `mesh`, which also says what is wrong with it.
 
 use crate::cores;
+use crate::gz;
 use crate::mesh::{find, Cursor, Faces, Text};
 use crate::vec3::V3;
 use std::cell::RefCell;
@@ -14,8 +15,14 @@ use std::path::{Path, PathBuf};
 const PART: usize = 1 << 22;
 const BEYOND: usize = 1 << 16;
 
+enum From {
+    File(PathBuf),
+    /// What was in a compressed one.
+    Memory(Vec<u8>),
+}
+
 pub struct List {
-    path: PathBuf,
+    from: From,
     size: usize,
     /// Where the list starts, and how long it is.
     at: usize,
@@ -54,27 +61,39 @@ fn label(b: &[u8]) -> u32 {
 impl List {
     pub fn open(dir: &Path, name: &str) -> Option<List> {
         let path = dir.join(name);
-        let file = File::open(&path).ok()?;
-        let size = file.metadata().ok()?.len() as usize;
-        let mut start = vec![0; size.min(BEYOND)];
-        read_all(&file, &mut start, 0)?;
+        let (from, size, start) = if path.exists() {
+            let file = File::open(&path).ok()?;
+            let size = file.metadata().ok()?.len() as usize;
+            let mut start = vec![0; size.min(BEYOND)];
+            read_all(&file, &mut start, 0)?;
+            (From::File(path), size, start)
+        } else {
+            let all = gz::read(dir, name).ok()?;
+            let start = all[..all.len().min(BEYOND)].to_vec();
+            let size = all.len();
+            (From::Memory(all), size, start)
+        };
         let whole = start.len();
         let mut head = Text::new(name, start).ok()?;
         let (n, at) = head.list_at(0).ok()?;
         let at = whole - head.bytes.len() + at;
         head.bytes.clear();
-        Some(List { path, size, at, n, head })
+        Some(List { from, size, at, n, head })
     }
 
     /// Give `act` some of the file's bytes, in memory that the core uses again and again.
     fn with<T>(&self, at: usize, size: usize, act: impl FnOnce(&[u8]) -> Option<T>) -> Option<T> {
+        let path = match &self.from {
+            From::File(path) => path,
+            From::Memory(all) => return act(all.get(at..at + size)?),
+        };
         thread_local!(static MEMORY: RefCell<Vec<u8>> = const { RefCell::new(vec![]) });
         MEMORY.with_borrow_mut(|b| {
             if b.len() < size {
                 b.resize(size, 0);
             }
             // Opened anew for every part: Windows lets only one core at a time read through the same opening
-            read_all(&File::open(&self.path).ok()?, &mut b[..size], at)?;
+            read_all(&File::open(path).ok()?, &mut b[..size], at)?;
             act(&b[..size])
         })
     }
@@ -223,7 +242,8 @@ impl List {
                     c.blank();
                     Some(c.i)
                 } else {
-                    (1..size).find(|at| b[*at].is_ascii_digit() && !b[*at - 1].is_ascii_digit() && runs(*at))
+                    // One may start right here. Were this the middle of its number, what follows would not fit
+                    (0..size).find(|at| b[*at].is_ascii_digit() && (*at == 0 || !b[*at - 1].is_ascii_digit()) && runs(*at))
                 };
                 let mut out = (vec![], vec![]);
                 let Some(first) = first else {
@@ -317,8 +337,14 @@ mod tests {
             each.extend(raw(f));
             each.extend(b")\n");
         }
-        save("faces", "faceList", &[(m.faces.len(), each)]);
+        save("faces", "faceList", &[(m.faces.len(), each.clone())]);
         same(&dir, &m);
+        // With a face right where a part starts: one takes 22 bytes, so with some room before the first there is one
+        for room in 0..24 {
+            let head = format!("FoamFile\n{{\n format binary;\n class faceList;\n object faces;\n}}\n{}\n({}", m.faces.len(), " ".repeat(room));
+            std::fs::write(dir.join("faces"), [head.as_bytes(), &each, b")\n"].concat()).unwrap();
+            assert!(List::open(&dir, "faces").unwrap().faces().is_some_and(|f| f.points == m.faces.points), "{room}");
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

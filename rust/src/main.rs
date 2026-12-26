@@ -11,6 +11,7 @@ mod cut;
 mod edit;
 mod export;
 mod fit;
+mod gz;
 mod hdf5;
 mod improve;
 mod lists;

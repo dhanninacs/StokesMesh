@@ -73,6 +73,27 @@ pub fn pieces<T: Send>(n: usize, make: impl Fn(Range<usize>) -> T + Sync) -> Vec
     each(n.div_ceil(PIECE), |i| make(i * PIECE..((i + 1) * PIECE).min(n)))
 }
 
+/// Sort what belongs together next to each other. `make` gives things out for a piece of 0..n, each with a number that is the
+/// same for all that belong together, and `act` gets some of them, sorted: those of any one number are all in there.
+pub fn gather<T: Copy + Ord + Send + Sync, R: Send>(
+    n: usize,
+    make: impl Fn(Range<usize>, &mut dyn FnMut(u32, T)) + Sync,
+    act: impl Fn(&[T]) -> R + Sync,
+) -> Vec<R> {
+    let shares = if n <= PIECE { 1 } else { 64 };
+    let given = pieces(n, |r| {
+        let mut out: Vec<Vec<T>> = vec![vec![]; shares];
+        make(r, &mut |number, x| out[(number.wrapping_mul(0x9e37_79b1) >> 26) as usize % shares].push(x));
+        out
+    });
+    each(shares, |s| {
+        let mut all: Vec<T> = Vec::with_capacity(given.iter().map(|g| g[s].len()).sum());
+        given.iter().for_each(|g| all.extend_from_slice(&g[s]));
+        all.sort_unstable();
+        act(&all)
+    })
+}
+
 /// A list handed out in pieces of this size to be filled, each with the number it starts at.
 pub fn chunks<T: Send, R: Send>(out: &mut [T], size: usize, fill: impl Fn(usize, &mut [T]) -> R + Sync) -> Vec<R> {
     work(out.chunks_mut(size).enumerate().collect(), |(i, part)| fill(i * size, part))
