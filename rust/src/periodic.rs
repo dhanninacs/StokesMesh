@@ -8,7 +8,7 @@ use std::collections::HashMap;
 const NEAR: f64 = 0.3;
 
 /// How one side lies relative to the other: turned about an axis through a point, then moved.
-struct Place {
+pub struct Place {
     axis: V3,
     /// In radians.
     angle: f64,
@@ -17,10 +17,14 @@ struct Place {
 }
 
 impl Place {
-    fn there(&self, p: V3) -> V3 {
+    /// Both sides in the same place.
+    pub fn here() -> Place {
+        Place { axis: [0.0, 0.0, 1.0], angle: 0.0, centre: [0.0; 3], step: [0.0; 3] }
+    }
+    pub fn there(&self, p: V3) -> V3 {
         add(add(turn(sub(p, self.centre), self.axis, self.angle), self.centre), self.step)
     }
-    fn back(&self, p: V3) -> V3 {
+    pub fn back(&self, p: V3) -> V3 {
         add(turn(sub(sub(p, self.step), self.centre), self.axis, -self.angle), self.centre)
     }
 }
@@ -41,9 +45,16 @@ fn middle(mesh: &Mesh, patch: usize) -> Result<(V3, V3)> {
     Ok((mul(at, 1.0 / total), area))
 }
 
-fn place(mesh: &Mesh, a: usize, b: usize) -> Result<Place> {
+/// Where patch b lies from patch a. The axis of a turn and a point on it, where they are known, settle a half turn,
+/// which the sides alone do not.
+pub fn place(mesh: &Mesh, a: usize, b: usize, about: Option<(V3, V3)>) -> Result<Place> {
     let ((ca, na), (cb, nb)) = (middle(mesh, a)?, middle(mesh, b)?);
     let (from, to) = (unit(na), mul(unit(nb), -1.0));
+    if let Some((axis, centre)) = about {
+        let axis = unit(axis);
+        let angle = dot(cross(from, to), axis).atan2(dot(from, to));
+        return Ok(Place { axis, angle, centre, step: [0.0; 3] });
+    }
     let axis = cross(from, to);
     let angle = norm(axis).atan2(dot(from, to));
     if angle < 1e-3 {
@@ -68,7 +79,7 @@ pub fn pair(mesh: &mut Mesh, a: usize, b: usize) -> Result<String> {
     if a == b {
         return Err("A side cannot be paired with itself".into());
     }
-    let place = place(mesh, a, b)?;
+    let place = place(mesh, a, b, None)?;
     let faces = |m: &Mesh, p: usize| m.patches[p].start..m.patches[p].start + m.patches[p].size;
     let unlike = |why: String| {
         format!(
