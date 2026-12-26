@@ -3,3 +3,7 @@
 [target.x86_64-pc-windows-gnullvm]
 linker = "rust-lld"
 rustflags = ["-Clinker-flavor=ld.lld", "-Clink-self-contained=yes", "-Ctarget-feature=+crt-static"]
+
+# Visual Studio's toolchain: without this the program needs VCRUNTIME140.dll, which FoamWin does not bring.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-Ctarget-feature=+crt-static"]
