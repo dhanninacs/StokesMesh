@@ -3,15 +3,19 @@
 mod align;
 mod blocks;
 mod build;
+mod check;
 mod convert;
+mod cores;
 mod couple;
 mod cut;
 mod edit;
 mod export;
 mod fill;
 mod fit;
+mod gz;
 mod hdf5;
 mod improve;
+mod lists;
 mod mesh;
 mod periodic;
 mod pinch;
@@ -39,6 +43,8 @@ stokesmesh: inspect, convert, edit and export finished OpenFOAM meshes
 Without -o the case's own mesh is replaced. Vectors are written as x,y,z and lists as a,b,c.
 
 Looking
+  check       [--cores n] [--non-orthogonality 70] [--skewness 4] [--times]
+                                                what checkMesh checks without options, in its words, on all cores
   quality     [--worst n] [--json file]        17 measures, and where each is worst
   fit-check   --surface a.stl [--angle 30] [--within 0.1] [--stop]
                                                 whether the mesh follows the part's sharp edges, to a share of a cell
@@ -137,7 +143,7 @@ struct Args {
 fn words_after(option: &str) -> Option<usize> {
     Some(match option {
         "--box" | "--turn" | "--body" | "--improve" | "--on" => 2,
-        "--hold-boundary" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" | "--only-surface" => 0,
+        "--hold-boundary" | "--times" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" | "--only-surface" => 0,
         "-o" | "--worst" | "--json" | "--walls" | "--rows" | "--layers" | "--cell-zone" | "--patch" | "--scale"
         | "--about" | "--by" | "--mirror" | "--count" | "--tolerance" | "--thickness" | "--ratio" | "--along"
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
@@ -403,6 +409,11 @@ fn run() -> Result<()> {
         }
         _ => {}
     }
+    cores::set(args.count("--cores", 0)?);
+    fill::par::use_threads(args.count("--cores", 0)?);
+    if args.has("--times") {
+        cores::time_stages();
+    }
     let mut mesh = Mesh::read(&case)?;
     let to = args.get("-o").map_or(case, PathBuf::from);
     let write = |mesh: &Mesh| -> Result<()> {
@@ -421,6 +432,16 @@ fn run() -> Result<()> {
     let save = |path: &str, bytes: &[u8]| std::fs::write(Path::new(path), bytes).map_err(|e| format!("Cannot write {path}: {e}"));
 
     match command.as_str() {
+        "check" => {
+            let limits = check::Limits {
+                non_orthogonality: args.number("--non-orthogonality", 70.0)?,
+                skewness: args.number("--skewness", 4.0)?,
+            };
+            check::check(&mesh, &limits, &mut |line| println!("{line}"))?;
+            // Handing back a large mesh piece by piece takes longer than leaving it to the system
+            std::io::Write::flush(&mut std::io::stdout()).map_err(|e| e.to_string())?;
+            std::process::exit(0)
+        }
         "quality" => {
             let text = quality::report(&mesh, args.count("--worst", 5)?);
             match args.get("--json") {

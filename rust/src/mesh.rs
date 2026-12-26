@@ -1,10 +1,13 @@
 //! An OpenFOAM mesh in memory: reading and writing constant/polyMesh, ASCII and binary, and its geometry.
 
+use crate::cores;
+use crate::gz;
+use crate::lists::List;
 use crate::vec3::*;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -62,10 +65,25 @@ pub struct Mesh {
 
 /// Centre and area vector of a face, summed over the triangles about its middle, as OpenFOAM does it.
 pub fn face_geometry(p: &[V3], f: &[u32]) -> (V3, V3) {
-    shape_of(f.iter().map(|i| p[*i as usize]))
+    let at = |i: usize| p[f[i % f.len()] as usize];
+    if f.len() == 3 {
+        let area = mul(cross(sub(at(1), at(0)), sub(at(2), at(0))), 0.5);
+        return (mean([at(0), at(1), at(2)]), area);
+    }
+    let middle = mean((0..f.len()).map(at));
+    let part = |i: usize| mul(cross(sub(at(i + 1), at(i)), sub(middle, at(i))), 0.5);
+    let area = (0..f.len()).fold([0.0; 3], |s, i| add(s, part(i)));
+    let n = unit(area);
+    let (mut centre, mut total) = ([0.0; 3], 0.0);
+    for i in 0..f.len() {
+        let w = dot(part(i), n);
+        centre = add(centre, mul(mean([at(i), at(i + 1), middle]), w));
+        total += w;
+    }
+    (if total > 1e-300 { mul(centre, 1.0 / total) } else { middle }, area)
 }
 
-/// The same from the corners themselves.
+/// The same from the corners themselves, wherever they are kept.
 pub fn shape_of(corners: impl ExactSizeIterator<Item = V3> + Clone) -> (V3, V3) {
     let n = corners.len();
     let middle = mean(corners.clone());
@@ -159,15 +177,29 @@ impl Mesh {
     }
 
     pub fn read(case: &Path) -> Result<Mesh> {
-        Mesh::read_from(&find_mesh(case)?)
+        let (points, rest) = find_mesh(case)?;
+        Mesh::read_parts(&points, &rest)
     }
 
     /// Read the folder that holds points, faces, owner, neighbour and boundary.
     pub fn read_from(dir: &Path) -> Result<Mesh> {
-        let points = Text::open(dir, "points")?.vectors()?;
-        let faces = Text::open(dir, "faces")?.faces()?;
-        let owner = Text::open(dir, "owner")?.labels()?;
-        let mut neighbour = Text::open(dir, "neighbour")?.labels()?;
+        Mesh::read_parts(dir, dir)
+    }
+
+    fn read_parts(moved: &Path, dir: &Path) -> Result<Mesh> {
+        // At the same time, for those that are compressed: one core can unpack one file
+        let [points, faces, owner, neighbour] = std::thread::scope(|s| {
+            [(moved, "points"), (dir, "faces"), (dir, "owner"), (dir, "neighbour")]
+                .map(|(d, name)| s.spawn(move || List::open(d, name)))
+                .map(|h| h.join().expect("a thread stopped"))
+        });
+        let points = points.and_then(|l| l.vectors()).map_or_else(|| Text::open(moved, "points")?.vectors(), Ok)?;
+        cores::lap("reading points");
+        let faces = faces.and_then(|l| l.faces()).map_or_else(|| Text::open(dir, "faces")?.faces(), Ok)?;
+        cores::lap("reading faces");
+        let labels = |list: Option<List>, name| list.and_then(|l| l.labels()).map_or_else(|| Text::open(dir, name)?.labels(), Ok);
+        let (owner, mut neighbour) = (labels(owner, "owner")?, labels(neighbour, "neighbour")?);
+        cores::lap("reading owner and neighbour");
         // Some programs, cfMesh among them, list boundary faces too, with -1
         neighbour.truncate(neighbour.iter().position(|n| *n == u32::MAX).unwrap_or(neighbour.len()));
         let patches = read_patches(&Text::open(dir, "boundary")?)?;
@@ -175,19 +207,20 @@ impl Mesh {
         if mesh.owner.len() != mesh.faces.len() || mesh.neighbour.len() > mesh.owner.len() {
             return Err("The mesh files do not belong together: faces, owner and neighbour differ in length".into());
         }
-        if mesh.faces.points.iter().any(|p| *p as usize >= mesh.points.len()) {
+        let far = |r: std::ops::Range<usize>| mesh.faces.points[r].iter().any(|p| *p as usize >= mesh.points.len());
+        if cores::pieces(mesh.faces.points.len(), far).contains(&true) {
             return Err("A face refers to a point that does not exist".into());
         }
         let end = mesh.patches.iter().map(|p| p.start + p.size).max().unwrap_or(mesh.faces.len());
         if end != mesh.faces.len() {
             return Err("The patches in boundary do not cover the faces".into());
         }
-        if dir.join("cellZones").exists() {
+        if gz::exists(dir, "cellZones") {
             for (name, _, body) in dictionaries(&Text::open(dir, "cellZones")?)? {
                 mesh.cell_zones.insert(name, body.labels_of(&["indices", "cellLabels"])?);
             }
         }
-        if dir.join("faceZones").exists() {
+        if gz::exists(dir, "faceZones") {
             for (name, _, body) in dictionaries(&Text::open(dir, "faceZones")?)? {
                 let labels = body.labels_of(&["indices", "faceLabels"])?;
                 let mut flips = body.flags_of("flipMap")?;
@@ -207,6 +240,7 @@ impl Mesh {
         fs::create_dir_all(dir).map_err(|e| format!("Cannot make {}: {e}", dir.display()))?;
         for old in ["cellZones", "faceZones", "pointZones", "cellLevel", "pointLevel", "level0Edge", "surfaceIndex"] {
             let _ = fs::remove_file(dir.join(old));
+            let _ = fs::remove_file(dir.join(format!("{old}.gz")));
         }
         let _ = fs::remove_dir_all(dir.join("sets"));
 
@@ -288,52 +322,53 @@ fn save(dir: &Path, name: &str, class: &str, note: &str, body: &str) -> Result<(
         "FoamFile\n{{\n    version     2.0;\n    format      ascii;\n    class       {class};\n{note}    \
          location    \"constant/polyMesh\";\n    object      {name};\n}}\n\n{body}\n"
     );
-    fs::write(dir.join(name), text).map_err(|e| format!("Cannot write {name}: {e}"))
+    fs::write(dir.join(name), text).map_err(|e| format!("Cannot write {name}: {e}"))?;
+    // The one from before, had it been compressed
+    let _ = fs::remove_file(dir.join(format!("{name}.gz")));
+    Ok(())
 }
 
-/// The mesh of a case: in constant, or in the last time folder that has one.
-fn find_mesh(case: &Path) -> Result<std::path::PathBuf> {
+/// The mesh of a case: in constant, or in the last time folder that has one. The folder of its points comes first: a
+/// mesh that moves writes nothing else, and has its faces from before.
+fn find_mesh(case: &Path) -> Result<(PathBuf, PathBuf)> {
     // A region's own folder
-    if case.join("polyMesh/points").exists() {
-        return Ok(case.join("polyMesh"));
+    if gz::exists(&case.join("polyMesh"), "points") {
+        return Ok((case.join("polyMesh"), case.join("polyMesh")));
     }
-    let mut best = None;
+    let mut found = vec![];
     for entry in fs::read_dir(case).map_err(|e| format!("Cannot open {}: {e}", case.display()))?.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         let time = if name == "constant" { Some(f64::NEG_INFINITY) } else { name.parse::<f64>().ok() };
         let dir = entry.path().join("polyMesh");
         if let Some(t) = time {
-            if (dir.join("points").exists() || dir.join("points.gz").exists())
-                && best.as_ref().map_or(true, |(b, _)| t > *b)
-            {
-                best = Some((t, dir));
+            if gz::exists(&dir, "points") {
+                found.push((t, dir));
             }
         }
     }
-    best.map(|b| b.1).ok_or_else(|| format!("There is no mesh in {}", case.display()))
+    found.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let last = found.first().ok_or_else(|| format!("There is no mesh in {}", case.display()))?.1.clone();
+    let whole = found.into_iter().map(|f| f.1).find(|d| gz::exists(d, "faces"));
+    Ok((last.clone(), whole.unwrap_or(last)))
 }
 
 /// One OpenFOAM file: its bytes after the header, and how numbers are stored in it.
-struct Text {
+pub struct Text {
     name: String,
-    bytes: Vec<u8>,
-    binary: bool,
+    pub bytes: Vec<u8>,
+    pub binary: bool,
     /// Binary faces one by one, each a list of its own, as cfMesh's programs write them.
-    apart: bool,
-    label: usize,
-    scalar: usize,
+    pub apart: bool,
+    pub label: usize,
+    pub scalar: usize,
 }
 
 impl Text {
     fn open(dir: &Path, name: &str) -> Result<Text> {
-        let path = dir.join(name);
-        let bytes = fs::read(&path).map_err(|e| {
-            if dir.join(format!("{name}.gz")).exists() {
-                format!("{name} is compressed. Run foamFormatConvert with writeCompression off first")
-            } else {
-                format!("Cannot read {}: {e}", path.display())
-            }
-        })?;
+        Text::new(name, gz::read(dir, name)?)
+    }
+
+    pub fn new(name: &str, bytes: Vec<u8>) -> Result<Text> {
         let open = bytes.iter().position(|b| *b == b'{').ok_or(format!("{name} has no header"))?;
         let close = open + bytes[open..].iter().position(|b| *b == b'}').ok_or(format!("{name} has no header"))?;
         let head = String::from_utf8_lossy(&bytes[open..close]).into_owned();
@@ -358,7 +393,7 @@ impl Text {
     }
 
     /// The count before a list and where its contents start.
-    fn list_at(&self, from: usize) -> Result<(usize, usize)> {
+    pub fn list_at(&self, from: usize) -> Result<(usize, usize)> {
         let mut c = Cursor { b: &self.bytes, i: from };
         let n = c.integer().ok_or(format!("{}: expected the length of a list", self.name))?;
         c.blank();
@@ -457,26 +492,37 @@ impl Text {
         let Some(i) = find(&self.bytes, key.as_bytes()) else { return Ok(vec![]) };
         let from = i + self.bytes[i..].iter().position(|b| b.is_ascii_digit()).unwrap_or(0);
         let part = Text { bytes: self.bytes[from..].to_vec(), name: self.name.clone(), ..*self };
+        // All the same: 12{0}
+        let mut c = Cursor { b: &part.bytes, i: 0 };
+        if let Some(n) = c.integer() {
+            c.blank();
+            if c.b.get(c.i) == Some(&b'{') {
+                c.i += 1;
+                let raw = c.b.get(c.i).filter(|b| self.binary && **b < 2).map(|b| *b == 1);
+                let one = raw.or_else(|| c.flag()).ok_or(format!("{}: expected true or false", self.name))?;
+                return Ok(vec![one; n as usize]);
+            }
+        }
         let (n, at) = part.list_at(0)?;
         if self.binary {
             return Ok(part.bytes[at..at + n].iter().map(|b| *b != 0).collect());
         }
         let mut c = Cursor { b: &part.bytes, i: at };
-        (0..n).map(|_| c.integer().map(|x| x != 0).ok_or(format!("{}: expected 0 or 1", self.name))).collect()
+        (0..n).map(|_| c.flag().ok_or(format!("{}: expected true or false", self.name))).collect()
     }
 }
 
-fn find(b: &[u8], what: &[u8]) -> Option<usize> {
+pub fn find(b: &[u8], what: &[u8]) -> Option<usize> {
     b.windows(what.len()).position(|w| w == what)
 }
 
-struct Cursor<'a> {
-    b: &'a [u8],
-    i: usize,
+pub struct Cursor<'a> {
+    pub b: &'a [u8],
+    pub i: usize,
 }
 
 impl Cursor<'_> {
-    fn blank(&mut self) {
+    pub fn blank(&mut self) {
         while self.i < self.b.len() {
             if self.b[self.i].is_ascii_whitespace() {
                 self.i += 1;
@@ -499,15 +545,29 @@ impl Cursor<'_> {
             }
         }
     }
-    fn integer(&mut self) -> Option<i64> {
+    pub fn integer(&mut self) -> Option<i64> {
         self.skip();
-        let from = self.i;
-        while self.i < self.b.len() && (self.b[self.i].is_ascii_digit() || self.b[self.i] == b'-') {
+        let minus = self.b.get(self.i) == Some(&b'-');
+        self.i += minus as usize;
+        let (from, mut x) = (self.i, 0i64);
+        while let Some(d) = self.b.get(self.i).map(|b| b.wrapping_sub(b'0')).filter(|d| *d < 10) {
+            x = x.checked_mul(10)?.checked_add(d as i64)?;
             self.i += 1;
         }
-        std::str::from_utf8(&self.b[from..self.i]).ok()?.parse().ok()
+        (self.i > from).then_some(if minus { -x } else { x })
     }
-    fn number(&mut self) -> Option<f64> {
+    /// 0 and 1, or false and true.
+    fn flag(&mut self) -> Option<bool> {
+        self.skip();
+        for (word, is) in [("true", true), ("false", false), ("1", true), ("0", false)] {
+            if self.b[self.i..].starts_with(word.as_bytes()) {
+                self.i += word.len();
+                return Some(is);
+            }
+        }
+        None
+    }
+    pub fn number(&mut self) -> Option<f64> {
         self.skip();
         let from = self.i;
         while self.i < self.b.len() && !self.b[self.i].is_ascii_whitespace() && !matches!(self.b[self.i], b'(' | b')') {
