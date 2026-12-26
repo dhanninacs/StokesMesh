@@ -235,6 +235,138 @@ bool meshSurfaceEngineModifier::candidatePreservesPositiveCellVolumes
 }
 
 
+bool meshSurfaceEngineModifier::candidateKeepsFacesGood
+(
+    const label bpI,
+    const point& candidate
+) const
+{
+    const polyMeshGen& mesh = surfaceEngine_.mesh_;
+    const pointFieldPMG& points = mesh.points();
+    const faceListPMG& faces = mesh.faces();
+    const labelList& owner = mesh.owner();
+    const labelList& neighbour = mesh.neighbour();
+    const label movedI = surfaceEngine_.boundaryPoints()[bpI];
+    const VRWGraph& pointCells = mesh.addressingData().pointCells();
+    const point origin = points[movedI];
+
+    //- areas and centres as the mesh check has them, from the point's place
+    struct shape { vector area, centre; };
+    struct body { scalar volume; vector centre; };
+
+    const auto at = [&](const label pI, const bool moved) -> vector
+    {
+        return (moved && pI == movedI ? candidate : points[pI]) - origin;
+    };
+
+    const auto shapeOf = [&](const face& f, const bool moved)
+    {
+        vector middle(vector::zero);
+        forAll(f, pI)
+            middle += at(f[pI], moved);
+        middle /= f.size();
+
+        shape s;
+        s.area = s.centre = vector::zero;
+        scalar size(0.0);
+        forAll(f, pI)
+        {
+            const vector p = at(f[pI], moved);
+            const vector q = at(f[f.fcIndex(pI)], moved);
+            const vector n = 0.5 * ((q - p) ^ (middle - p));
+            s.area += n;
+            size += mag(n);
+            s.centre += mag(n) * (p + q + middle) / 3.0;
+        }
+        s.centre = size > VSMALL ? s.centre / size : middle;
+        return s;
+    };
+
+    const auto bodyOf = [&](const label cellI, const bool moved)
+    {
+        const cell& c = mesh.cells()[cellI];
+        body b;
+        b.volume = 0.0;
+        b.centre = vector::zero;
+        const vector base = at(faces[c[0]][0], moved);
+        forAll(c, fI)
+        {
+            const shape s = shapeOf(faces[c[fI]], moved);
+            const scalar pyramid =
+                (owner[c[fI]] == cellI ? 1.0 : -1.0)
+              * (s.area & (s.centre - base)) / 3.0;
+            b.volume += pyramid;
+            b.centre += pyramid * (0.75 * s.centre + 0.25 * base);
+        }
+        if( b.volume > VSMALL )
+            b.centre /= b.volume;
+        return b;
+    };
+
+    //- how bad a face is: above one when turned over, too far from square to
+    //- the line between its cells, or too far off that line
+    const auto badness = [&](const label faceI, const bool moved)
+    {
+        const face& f = faces[faceI];
+        const shape s = shapeOf(f, moved);
+        const scalar size = mag(s.area);
+        const body own = bodyOf(owner[faceI], moved);
+        if( own.volume < VSMALL || size < VSMALL )
+            return GREAT;
+
+        const vector n = s.area / size;
+        const vector out = s.centre - own.centre;
+        scalar least = size * (n & out) / 3.0 / own.volume;
+        vector d = (n & out) * n;
+        scalar worst(0.0);
+
+        if( neighbour[faceI] >= 0 )
+        {
+            const body nei = bodyOf(neighbour[faceI], moved);
+            if( nei.volume < VSMALL )
+                return GREAT;
+            least =
+                Foam::min
+                (
+                    least,
+                    size * (n & (nei.centre - s.centre)) / 3.0 / nei.volume
+                );
+            d = nei.centre - own.centre;
+            //- 65 degrees
+            worst = 0.4226 * mag(d) / Foam::max(n & d, 1e-6 * mag(d));
+        }
+        if( least < VSMALL || (n & d) < VSMALL )
+            return GREAT;
+        worst = Foam::max(worst, 0.005 / least);
+
+        const vector off = out - ((n & out) / (n & d)) * d;
+        const vector offHat = off / (mag(off) + VSMALL);
+        scalar width = 0.2 * mag(d);
+        forAll(f, pI)
+            width =
+                Foam::max(width, mag(offHat & (at(f[pI], moved) - s.centre)));
+
+        return Foam::max(worst, mag(off) / (3.5 * width + VSMALL));
+    };
+
+    DynList<label, 64> around;
+    forAllRow(pointCells, movedI, i)
+    {
+        const cell& c = mesh.cells()[pointCells(movedI, i)];
+        forAll(c, fI)
+            around.appendIfNotIn(c[fI]);
+    }
+
+    forAll(around, i)
+    {
+        const scalar after = badness(around[i], true);
+        if( after > 1.0 && after >= badness(around[i], false) )
+            return false;
+    }
+
+    return true;
+}
+
 void meshSurfaceEngineModifier::moveBoundaryVertexNoUpdate
 (
     const label bpI,

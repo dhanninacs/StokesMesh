@@ -1529,7 +1529,11 @@ void meshSurfaceMapper::mapVerticesOntoSurfacePatches
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
-label meshSurfaceMapper::approachSurface(const scalar tolerance)
+label meshSurfaceMapper::approachSurface
+(
+    const scalar tolerance,
+    const bool keepFaces
+)
 {
     const labelList& bPoints = surfaceEngine_.boundaryPoints();
     const pointFieldPMG& points = surfaceEngine_.points();
@@ -1597,6 +1601,10 @@ label meshSurfaceMapper::approachSurface(const scalar tolerance)
                 (
                     bpI, candidate, touchesBad, ratio
                 ) && (ratio > 0.1 || share < 0.1)
+             && (
+                    !keepFaces
+                 || modifier.candidateKeepsFacesGood(bpI, candidate)
+                )
             )
             {
                 modifier.moveBoundaryVertexNoUpdate(bpI, candidate);
@@ -1609,6 +1617,62 @@ label meshSurfaceMapper::approachSurface(const scalar tolerance)
     modifier.updateGeometry(moved);
 
     return nAway;
+}
+
+void meshSurfaceMapper::pointsOnSharpEdges(labelLongList& onEdge) const
+{
+    const labelList& bPoints = surfaceEngine_.boundaryPoints();
+    const pointFieldPMG& points = surfaceEngine_.points();
+    const scalar near = 1e-6 * mag(meshOctree_.rootBox().span());
+
+    boolList found(bPoints.size(), false);
+    DynList<label> edges;
+    # ifdef USE_OMP
+    # pragma omp parallel for schedule(dynamic, 100) private(edges)
+    # endif
+    forAll(bPoints, bpI)
+    {
+        const point& p = points[bPoints[bpI]];
+        const vector size(near, near, near);
+
+        meshOctree_.findEdgesInBox(boundBox(p - size, p + size), edges);
+        found[bpI] = edges.size() > 0;
+    }
+
+    onEdge.clear();
+    forAll(found, bpI)
+        if( found[bpI] )
+            onEdge.append(bpI);
+}
+
+void meshSurfaceMapper::returnToSurface
+(
+    polyMeshGen& mesh,
+    const meshOctree& octree
+)
+{
+    if( Pstream::parRun() )
+        return;
+
+    const meshSurfaceEngine mse(mesh);
+    meshSurfaceMapper mapper(mse, octree);
+
+    label nBefore(-1), nAway(labelMax);
+    for(label i=0;i<20;++i)
+    {
+        const label n = mapper.approachSurface(0.02, true);
+        if( nBefore < 0 )
+            nBefore = n;
+        if( n == 0 || n >= nAway )
+        {
+            nAway = Foam::min(n, nAway);
+            break;
+        }
+        nAway = n;
+    }
+
+    Info << "Points away from the surface: " << nBefore
+        << " after smoothing, " << nAway << " in the end" << endl;
 }
 
 void meshSurfaceMapper::repairRejectedPoints()

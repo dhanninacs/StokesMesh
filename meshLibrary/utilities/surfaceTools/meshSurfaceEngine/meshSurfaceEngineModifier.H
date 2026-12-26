@@ -98,6 +98,14 @@ public:
             scalar& minPositiveRatio
         ) const;
 
+        //- would a move leave every face of the point's cells within the
+        //- limits of the mesh check, or better than it is now
+        bool candidateKeepsFacesGood
+        (
+            const label bpI,
+            const point& candidate
+        ) const;
+
         //- relocate the selected boundary vertex
         void moveBoundaryVertexNoUpdate(const label bpI, const point& newP);
         

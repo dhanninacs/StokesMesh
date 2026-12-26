@@ -995,6 +995,22 @@ def filling_says_what_is_wrong(b):
     assert r.returncode and "not closed" in r.stderr, r.stderr
 
 
+@feature
+def thin_solids_stay(b):
+    """A plate and a sharp blade thinner than the cells keep their walls, up to the edges."""
+    size = 0.08
+    for part in ("plate_in_box", "blade_in_box"):
+        r = b.mesh(part, "tetMesh", part, f"maxCellSize {size};", True)
+        points, faces, _, _, patches = read(r["case"])
+        wall = [points[faces[i]] for i in patches["thin"]]
+        assert wall, f"{part}: lost"
+        area = sum(np.linalg.norm(np.cross(p - p[0], np.roll(p, -1, 0) - p[0]).sum(0)) / 2 for p in wall)
+        close(area, b.facts[part]["area"], 0.06)
+        wall = np.concatenate(wall)
+        off = max(np.linalg.norm(wall - c, axis=1).min() for c in b.facts[part]["corners"])
+        assert off < size, f"{part}: {off / size:.2f} cells from a corner"
+
+
 def main():
     bench = Bench(sys.argv[1], sys.argv[2])
     failed = 0
