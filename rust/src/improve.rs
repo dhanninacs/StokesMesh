@@ -1,6 +1,7 @@
 //! Making a finished mesh better by moving points, only where it is bad.
 
 use crate::build::*;
+use crate::fill::assemble::{Parts, PATCH};
 use crate::mesh::*;
 use crate::vec3::*;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -496,6 +497,104 @@ pub fn improve(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch)
     Outcome { mesh: new, bad_before, bad_after: bad.len(), moved: moved.len() }
 }
 
+/// For cells at these faces, the worst first, the neighbours that may go into them because the two together are better than
+/// they were apart: by neighbour the cell it goes into.
+fn partners(w: &mut Work, bad: impl Iterator<Item = u32>) -> Vec<Option<u32>> {
+    let mut with: Vec<Option<u32>> = vec![None; w.cells.len()];
+    let mut taken = vec![false; w.cells.len()];
+    for f in bad {
+        let sides = [Some(w.mesh.owner[f as usize]), w.mesh.neighbour.get(f as usize).copied()];
+        let mut best: Option<((usize, f64), u32, u32)> = None;
+        for c in sides.into_iter().flatten().filter(|c| !taken[*c as usize]) {
+            let next: BTreeSet<u32> = w.cells[c as usize]
+                .iter()
+                .filter_map(|(f, out)| w.mesh.neighbour.get(*f as usize).map(|n| if *out { *n } else { w.mesh.owner[*f as usize] }))
+                .filter(|n| !taken[*n as usize])
+                .collect();
+            for n in next {
+                let mine: BTreeSet<u32> = w.cells[c as usize].iter().map(|x| x.0).collect();
+                let theirs: BTreeSet<u32> = w.cells[n as usize].iter().map(|x| x.0).collect();
+                let all: Vec<u32> = mine.union(&theirs).copied().collect();
+                let before = w.cost(&all);
+                let kept = [w.centre[c as usize], w.centre[n as usize]];
+                let sizes = [w.volume[c as usize], w.volume[n as usize]];
+                let whole = std::mem::take(&mut w.cells[c as usize]);
+                w.cells[c as usize] =
+                    whole.iter().chain(&w.cells[n as usize]).filter(|x| !(mine.contains(&x.0) && theirs.contains(&x.0))).copied().collect();
+                let (centre, volume) = w.cell(c);
+                w.cells[c as usize] = whole;
+                (w.centre[c as usize], w.centre[n as usize]) = (centre, centre);
+                (w.volume[c as usize], w.volume[n as usize]) = (volume, volume);
+                let left: Vec<u32> = mine.symmetric_difference(&theirs).copied().collect();
+                let after = w.cost(&left);
+                [w.centre[c as usize], w.centre[n as usize]] = kept;
+                [w.volume[c as usize], w.volume[n as usize]] = sizes;
+                let less = |a: (usize, f64), b: (usize, f64)| a.0 < b.0 || (a.0 == b.0 && a.1 < b.1);
+                if less(after, (before.0, 0.8 * before.1)) && best.map_or(true, |b| less(after, b.0)) {
+                    best = Some((after, c, n));
+                }
+            }
+        }
+        if let Some((_, c, n)) = best {
+            with[n as usize] = Some(c);
+            // What was weighed holds only while the cells round the two stay as they are
+            for x in [c, n] {
+                for (f, _) in &w.cells[x as usize] {
+                    taken[w.mesh.owner[*f as usize] as usize] = true;
+                    if let Some(o) = w.mesh.neighbour.get(*f as usize) {
+                        taken[*o as usize] = true;
+                    }
+                }
+            }
+        }
+    }
+    with
+}
+
+/// As `improve`, and where moving points leaves faces that no solver should get, turned over or skewed, their cells go
+/// into a neighbour. For meshes without named sets of cells or faces.
+pub fn repair(mesh: &Mesh, limits: Limits, passes: usize) -> Outcome {
+    let mut done = improve(mesh, limits, passes, |_| false);
+    for _ in 0..4 {
+        let Some(mesh) = join_unfit(&done.mesh, limits) else { break };
+        done = Outcome { bad_before: done.bad_before, ..improve(&mesh, limits, passes, |_| false) };
+    }
+    done
+}
+
+/// Cells with faces that are turned over or skewed, joined with a neighbour. None if there is nothing to join.
+fn join_unfit(mesh: &Mesh, limits: Limits) -> Option<Mesh> {
+    let g = mesh.geometry();
+    let mut w = Work {
+        mesh,
+        points: mesh.points.clone(),
+        cells: vec![],
+        around: vec![],
+        centre: g.cell_centre,
+        volume: g.cell_volume,
+        limits: Limits { non_orthogonality: 89.0, pyramid: 1e-300, ..limits },
+    };
+    let unfit: Vec<u32> = (0..mesh.faces.len() as u32).filter(|f| w.fault(*f as usize) > 0.0).collect();
+    if unfit.is_empty() {
+        return None;
+    }
+    w.limits = limits;
+    w.cells = mesh.cells();
+    let with = partners(&mut w, unfit.into_iter());
+    if with.iter().all(Option::is_none) {
+        return None;
+    }
+    let into = |c: u32| with[c as usize].unwrap_or(c);
+    let mut parts = Parts::default();
+    for (f, own) in mesh.owner.iter().enumerate() {
+        let other = mesh.neighbour.get(f).map_or_else(|| PATCH | mesh.patch_of(f) as u32, |n| into(*n));
+        if into(*own) != other {
+            parts.face(&mesh.faces[f], into(*own), other);
+        }
+    }
+    Some(parts.finish(mesh.points.clone(), mesh.n_cells(), mesh.patches.clone()))
+}
+
 /// Move points and join cells in turn, until every cell is within the limits or neither helps. Returns how many cells
 /// went into a neighbour.
 pub fn mend(mesh: &Mesh, limits: Limits, held: impl Fn(&Patch) -> bool) -> Result<(Mesh, usize)> {
@@ -541,54 +640,7 @@ fn join_bad(mesh: &Mesh, limits: Limits, passes: usize) -> Result<(Mesh, usize)>
             .filter(|(cost, _)| cost.0 > 0 || cost.1 > 0.0)
             .collect();
         bad.sort_by(|a, b| b.0 .0.cmp(&a.0 .0).then(b.0 .1.total_cmp(&a.0 .1)).then(a.1.cmp(&b.1)));
-        let mut with: Vec<Option<u32>> = vec![None; w.cells.len()];
-        let mut taken = vec![false; w.cells.len()];
-        for (_, f) in bad {
-            let sides = [Some(mesh.owner[f as usize]), mesh.neighbour.get(f as usize).copied()];
-            let mut best: Option<((usize, f64), u32, u32)> = None;
-            for c in sides.into_iter().flatten().filter(|c| !taken[*c as usize]) {
-                let next: BTreeSet<u32> = w.cells[c as usize]
-                    .iter()
-                    .filter_map(|(f, out)| mesh.neighbour.get(*f as usize).map(|n| if *out { *n } else { mesh.owner[*f as usize] }))
-                    .filter(|n| !taken[*n as usize])
-                    .collect();
-                for n in next {
-                    let mine: BTreeSet<u32> = w.cells[c as usize].iter().map(|x| x.0).collect();
-                    let theirs: BTreeSet<u32> = w.cells[n as usize].iter().map(|x| x.0).collect();
-                    let all: Vec<u32> = mine.union(&theirs).copied().collect();
-                    let before = w.cost(&all);
-                    let kept = [w.centre[c as usize], w.centre[n as usize]];
-                    let sizes = [w.volume[c as usize], w.volume[n as usize]];
-                    let whole = std::mem::take(&mut w.cells[c as usize]);
-                    w.cells[c as usize] =
-                        whole.iter().chain(&w.cells[n as usize]).filter(|x| !(mine.contains(&x.0) && theirs.contains(&x.0))).copied().collect();
-                    let (centre, volume) = w.cell(c);
-                    w.cells[c as usize] = whole;
-                    (w.centre[c as usize], w.centre[n as usize]) = (centre, centre);
-                    (w.volume[c as usize], w.volume[n as usize]) = (volume, volume);
-                    let left: Vec<u32> = mine.symmetric_difference(&theirs).copied().collect();
-                    let after = w.cost(&left);
-                    [w.centre[c as usize], w.centre[n as usize]] = kept;
-                    [w.volume[c as usize], w.volume[n as usize]] = sizes;
-                    let less = |a: (usize, f64), b: (usize, f64)| a.0 < b.0 || (a.0 == b.0 && a.1 < b.1);
-                    if less(after, (before.0, 0.8 * before.1)) && best.map_or(true, |b| less(after, b.0)) {
-                        best = Some((after, c, n));
-                    }
-                }
-            }
-            if let Some((_, c, n)) = best {
-                with[n as usize] = Some(c);
-                // What was weighed holds only while the cells round the two stay as they are
-                for x in [c, n] {
-                    for (f, _) in &w.cells[x as usize] {
-                        taken[mesh.owner[*f as usize] as usize] = true;
-                        if let Some(o) = mesh.neighbour.get(*f as usize) {
-                            taken[*o as usize] = true;
-                        }
-                    }
-                }
-            }
-        }
+        let with = partners(&mut w, bad.into_iter().map(|x| x.1));
         let joined = with.iter().flatten().count();
         if joined == 0 {
             break;

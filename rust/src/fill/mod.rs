@@ -8,7 +8,7 @@ pub mod layers;
 pub mod par;
 pub mod tets;
 
-use crate::improve::{improve, Limits};
+use crate::improve::{repair, Limits};
 use crate::mesh::*;
 use crate::skin::folds;
 use crate::surface::*;
@@ -180,7 +180,7 @@ pub fn fill(case: &Path, surface: &Surface, wish: &Wish) -> Result<(Mesh, String
             // Polyhedra have small faces that are as they should be
             let small = matches!(wish.with, With::Polyhedra | With::PolyHexcore);
             let limits = Limits { pyramid: if small { 1e-3 * limits.pyramid } else { limits.pyramid }, ..limits };
-            let done = improve(&mesh, limits, 12, |_| false);
+            let done = repair(&mesh, limits, 12);
             time(&mut said, "repairs");
             said += &format!("  {} faces over the limits before, {} after\n", done.bad_before, done.bad_after);
             done.mesh
