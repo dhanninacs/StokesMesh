@@ -130,6 +130,7 @@ pub fn fill(front: &Surface, wish: &Wish, points: &mut Vec<V3>) -> Option<Core> 
         at: P,
         c: i64,
         inside: bool,
+        near: Option<u32>,
         of: &(Tree, &[f64], &Wish, f64, f64, &(dyn Fn(V3) -> V3 + Sync), &[Option<Tree>]),
         out: &mut Vec<(u64, u32)>,
     ) {
@@ -137,7 +138,7 @@ pub fn fill(front: &Surface, wish: &Wish, points: &mut Vec<V3>) -> Option<Core> 
         let size = c as f64 * unit_size;
         let half = 0.8661 * size;
         let p = place(at.map(|x| x as f64 + 0.5 * c as f64));
-        let Some((t, _, d)) = tree.nearest(p, f64::MAX) else { return };
+        let Some((t, _, d)) = tree.nearer(p, f64::MAX, near) else { return };
         let mut inside = inside;
         if d > half && !inside {
             if tree.winding(p) < 0.5 {
@@ -164,7 +165,7 @@ pub fn fill(front: &Surface, wish: &Wish, points: &mut Vec<V3>) -> Option<Core> 
                 }
             }
             for i in 0..8i64 {
-                visit([at[0] + h * (i & 1), at[1] + h * (i >> 1 & 1), at[2] + h * (i >> 2)], h, inside, of, out);
+                visit([at[0] + h * (i & 1), at[1] + h * (i >> 1 & 1), at[2] + h * (i >> 2)], h, inside, Some(t), of, out);
             }
         }
     }
@@ -174,7 +175,7 @@ pub fn fill(front: &Surface, wish: &Wish, points: &mut Vec<V3>) -> Option<Core> 
         let i = i as i64;
         let at = [i % count[0], i / count[0] % count[1], i / count[0] / count[1]].map(|x| x * most);
         let mut out = vec![];
-        visit(at, most, false, &of, &mut out);
+        visit(at, most, false, None, &of, &mut out);
         out
     });
     let mut leaves = Leaves(found.into_iter().flatten().collect());

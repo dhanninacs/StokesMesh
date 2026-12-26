@@ -241,22 +241,32 @@ impl<'a> Tree<'a> {
 
     /// The nearest point on the surface within a distance: triangle, point, distance.
     pub fn nearest(&self, p: V3, within: f64) -> Option<(u32, V3, f64)> {
+        self.nearer(p, within, None)
+    }
+
+    /// The same, starting from a triangle that is likely to be close: most of the others are then never looked at.
+    pub fn nearer(&self, p: V3, within: f64, start: Option<u32>) -> Option<(u32, V3, f64)> {
         let mut best: Option<(u32, V3, f64)> = None;
         let mut limit = within;
-        let mut todo = vec![0u32];
+        if let Some(t) = start {
+            let q = crate::improve::nearest_on(&self.surface.corners(t as usize), p);
+            if dist(p, q) <= limit {
+                limit = dist(p, q);
+                best = Some((t, q, limit));
+            }
+        }
         let away = |n: &Node| norm([0, 1, 2].map(|k| (n.low[k] - p[k]).max(p[k] - n.high[k]).max(0.0)));
-        while let Some(i) = todo.pop() {
-            let n = &self.nodes[i as usize];
-            if away(n) > limit {
+        let mut todo = vec![(0u32, 0.0)];
+        while let Some((i, far)) = todo.pop() {
+            if far > limit {
                 continue;
             }
+            let n = &self.nodes[i as usize];
             if n.size == 0 {
                 let (a, b) = (i + 1, n.first);
-                if away(&self.nodes[a as usize]) < away(&self.nodes[b as usize]) {
-                    todo.extend([b, a]);
-                } else {
-                    todo.extend([a, b]);
-                }
+                let (x, y) = (away(&self.nodes[a as usize]), away(&self.nodes[b as usize]));
+                let pair = if x < y { [(b, y), (a, x)] } else { [(a, x), (b, y)] };
+                todo.extend(pair.into_iter().filter(|c| c.1 <= limit));
                 continue;
             }
             for t in self.list(n) {
