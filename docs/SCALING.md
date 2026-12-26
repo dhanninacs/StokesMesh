@@ -44,4 +44,4 @@ More than 8 threads bring nothing: much of the work still runs on one. The point
 
 OpenFOAM's `checkMesh` takes much longer than the meshing from a few million cells on: about an hour and a half at 52 million
 cells of `cartesianMesh`, and at 50 million tetrahedra it was not done after six hours. `stokesmesh check` does the same checks on all
-cores and takes 9 s for those tetrahedra.
+cores and takes 9 s for those tetrahedra. The `checkMesh` times were taken with other jobs running, so alone it is somewhat faster.
