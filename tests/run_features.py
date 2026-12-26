@@ -998,17 +998,24 @@ def filling_says_what_is_wrong(b):
 @feature
 def thin_solids_stay(b):
     """A plate and a sharp blade thinner than the cells keep their walls, up to the edges."""
-    size = 0.08
-    for part in ("plate_in_box", "blade_in_box"):
-        r = b.mesh(part, "tetMesh", part, f"maxCellSize {size};", True)
+    for part, mesher, size in (("plate", "tetMesh", 0.08), ("blade", "tetMesh", 0.08), ("plate", "pMesh", 0.1)):
+        part += "_in_box"
+        r = b.mesh(f"{part}_{mesher}", mesher, part, f"maxCellSize {size};", True)
         points, faces, _, _, patches = read(r["case"])
         wall = [points[faces[i]] for i in patches["thin"]]
-        assert wall, f"{part}: lost"
+        assert wall, f"{part}: {mesher} lost it"
         area = sum(np.linalg.norm(np.cross(p - p[0], np.roll(p, -1, 0) - p[0]).sum(0)) / 2 for p in wall)
         close(area, b.facts[part]["area"], 0.06)
         wall = np.concatenate(wall)
         off = max(np.linalg.norm(wall - c, axis=1).min() for c in b.facts[part]["corners"])
-        assert off < size, f"{part}: {off / size:.2f} cells from a corner"
+        assert off < size, f"{part}: {mesher} stays {off / size:.2f} cells from a corner"
+
+
+@feature
+def smoothed_mesh_returns_to_corners(b):
+    """The last smoothing of pMesh pulls points off the corners, by 0.4 cells here. One thread, so that it repeats."""
+    r = run_parts.run("ell_poly", b.parts, b.work, b.facts, 1, 600)
+    assert r["ok"] and r["corner_gap_cells"] < 0.2, r["corner_gap_cells"]
 
 
 def main():
