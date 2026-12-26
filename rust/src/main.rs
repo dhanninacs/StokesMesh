@@ -347,6 +347,11 @@ fn how_to_fill(body: &str, surface: &surface::Surface, shared: &[bool], args: &A
 /// A volume mesh from a surface mesh that is kept as it is.
 fn fill_volume(case: &Path, args: &Args) -> Result<()> {
     let mut surface = surface::Surface::read(Path::new(args.need("--surface")?))?;
+    // Layers would grow into a body that faces the wrong way, and its inside would be filled as well
+    let turned = surface::orient(&mut surface);
+    if turned > 0 {
+        println!("{turned} triangles faced the wrong way and were turned round");
+    }
     fill::par::use_threads(args.count("--cores", 0)?);
     let mut covered = None;
     if let (Some(name), Some(i)) = (args.get("--cover"), surface.names.iter().position(|n| n == "cover")) {

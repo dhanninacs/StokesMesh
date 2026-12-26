@@ -50,15 +50,17 @@ impl Parts {
     pub fn finish(self, points: Vec<V3>, n_cells: usize, patches: Vec<Patch>) -> Mesh {
         // Cells near each other get numbers near each other: the solver's memory is used in order
         let mut sum = vec![([0.0f64; 3], 0u32); n_cells];
-        for f in 0..self.sides.len() {
-            let c = self.corners(f);
-            let at = mean(c.iter().map(|p| points[*p as usize]));
-            let (from, into) = self.sides[f];
-            for cell in [from, into] {
-                if cell & PATCH == 0 {
-                    let s = &mut sum[cell as usize];
-                    s.0 = add(s.0, at);
-                    s.1 += 1;
+        // Some at a time, for the sake of memory
+        for (i, sides) in self.sides.chunks(1 << 20).enumerate() {
+            let middles =
+                par::map(sides.len(), |k| mean(self.corners((i << 20) + k).iter().map(|p| points[*p as usize])));
+            for ((from, into), at) in sides.iter().copied().zip(middles) {
+                for cell in [from, into] {
+                    if cell & PATCH == 0 {
+                        let s = &mut sum[cell as usize];
+                        s.0 = add(s.0, at);
+                        s.1 += 1;
+                    }
                 }
             }
         }
@@ -85,7 +87,7 @@ impl Parts {
             let p = sub(sum[used[i] as usize].0, low);
             (spread(p[0]) | spread(p[1]) << 1 | spread(p[2]) << 2, used[i])
         });
-        order.sort_unstable();
+        par::sort(&mut order);
         let mut number = vec![u32::MAX; n_cells];
         for (i, (_, c)) in order.iter().enumerate() {
             number[*c as usize] = i as u32;
@@ -102,27 +104,47 @@ impl Parts {
             let b = number[into as usize];
             ((a.min(b) as u64) << 32 | a.max(b) as u64, f as u32, a > b)
         });
-        list.sort_unstable();
+        par::sort(&mut list);
         let mut mesh = Mesh { faces: Faces::new(), ..Default::default() };
+        mesh.faces.offset.reserve(list.len());
+        for (_, f, _) in &list {
+            mesh.faces.offset.push(mesh.faces.offset.last().unwrap() + self.corners(*f as usize).len());
+        }
+        mesh.faces.points = vec![0; self.flat.len()];
+        let mut jobs = vec![];
+        let mut rest = &mut mesh.faces.points[..];
+        for part in list.chunks(1 << 15) {
+            let (mine, others) = rest.split_at_mut(part.iter().map(|x| self.corners(x.1 as usize).len()).sum());
+            jobs.push((part, mine));
+            rest = others;
+        }
+        par::each(jobs, |(part, mut to)| {
+            for (_, f, turn) in part {
+                let from = self.corners(*f as usize);
+                let (face, others) = to.split_at_mut(from.len());
+                face.copy_from_slice(from);
+                if *turn {
+                    face[1..].reverse();
+                }
+                to = others;
+            }
+        });
+        drop(self);
+        // Points in the order they are needed
         let mut fresh = vec![u32::MAX; points.len()];
-        let mut face = vec![];
+        mesh.points.reserve(points.len());
+        for p in &mut mesh.faces.points {
+            let n = &mut fresh[*p as usize];
+            if *n == u32::MAX {
+                *n = mesh.points.len() as u32;
+                mesh.points.push(points[*p as usize]);
+            }
+            *p = *n;
+        }
         let mut sizes = vec![0usize; patches.len()];
         let mut inner = 0;
-        for (key, f, turn) in list {
-            face.clear();
-            face.extend_from_slice(self.corners(f as usize));
-            if turn {
-                face[1..].reverse();
-            }
-            for p in &mut face {
-                let n = &mut fresh[*p as usize];
-                if *n == u32::MAX {
-                    *n = mesh.points.len() as u32;
-                    mesh.points.push(points[*p as usize]);
-                }
-                *p = *n;
-            }
-            mesh.faces.push(&face);
+        mesh.owner.reserve(list.len());
+        for (key, ..) in list {
             let high = (key >> 32) as u32;
             if high & PATCH != 0 {
                 sizes[(high & !PATCH) as usize] += 1;

@@ -1,6 +1,7 @@
 //! Even triangles on a surface, by splitting long edges, removing short ones, swapping and smoothing (Botsch and
 //! Kobbelt, Symposium on Geometry Processing, 2004). Sharp edges, open rims and borders between solids are kept.
 
+use crate::fill::par;
 use crate::surface::*;
 use crate::vec3::*;
 use std::collections::{BTreeSet, HashMap};
@@ -90,6 +91,10 @@ impl Work {
         let [a, b, c] = t.map(|i| self.points[i as usize]);
         cross(sub(b, a), sub(c, a))
     }
+    fn longest(&self, t: [u32; 3]) -> f64 {
+        let [a, b, c] = t.map(|i| self.points[i as usize]);
+        dist(a, b).max(dist(b, c)).max(dist(c, a))
+    }
     /// What is left, with the solids' names of the surface it was made from.
     pub fn surface(&self, from: &Surface) -> Surface {
         let w = self;
@@ -134,6 +139,7 @@ impl Work {
     }
     /// `go` taken away and its triangles given to `stay`; `sides` are those between the two.
     pub fn merge(&mut self, stay: u32, go: u32, sides: &[u32]) {
+        let ends = self.neighbours(go);
         for t in sides {
             self.alive[*t as usize] = false;
             for p in self.triangles[*t as usize] {
@@ -144,11 +150,9 @@ impl Work {
             let old = self.triangles[t as usize];
             self.place(t, old.map(|p| if p == go { stay } else { p }));
         }
-        let moved: Vec<(u32, u32)> = self.kept.iter().filter(|e| e.0 == go || e.1 == go).copied().collect();
-        for e in moved {
-            self.kept.remove(&e);
-            let other = if e.0 == go { e.1 } else { e.0 };
-            if other != stay {
+        // Every kept edge has a triangle, so its other end was a neighbour
+        for other in ends {
+            if self.kept.remove(&pair(go, other)) && other != stay {
                 self.kept.insert(pair(stay, other));
             }
         }
@@ -160,6 +164,45 @@ impl Work {
         self.triangles[t as usize] = corners;
         for p in corners {
             self.around[p as usize].insert(t);
+        }
+    }
+    /// Edges swapped for more even angles, but for those in `still`.
+    fn swap(&mut self, still: &BTreeSet<(u32, u32)>) {
+        for (a, b) in self.edges() {
+            if self.kept.contains(&(a, b)) || still.contains(&(a, b)) {
+                continue;
+            }
+            let sides = self.on_edge(a, b);
+            let [s, t] = sides[..] else { continue };
+            let far = |t: u32| self.triangles[t as usize].into_iter().find(|p| *p != a && *p != b).unwrap();
+            let (c, d) = (far(s), far(t));
+            if c == d || !self.on_edge(c, d).is_empty() {
+                continue;
+            }
+            // s runs p, q, c with (p, q) the edge
+            let ts = self.triangles[s as usize];
+            let k = ts.iter().position(|x| *x == c).unwrap();
+            let (p, q) = (ts[(k + 1) % 3], ts[(k + 2) % 3]);
+            let new = [[c, p, d], [c, d, q]];
+            let old = add(self.normal(ts), self.normal(self.triangles[t as usize]));
+            let n = new.map(|x| self.normal(x));
+            if n.iter().any(|m| dot(unit(*m), unit(old)) < 0.8) {
+                continue;
+            }
+            let least = |t: [u32; 3]| {
+                let x = t.map(|i| self.points[i as usize]);
+                (0..3)
+                    .map(|i| {
+                        let (u, v) = (sub(x[(i + 1) % 3], x[i]), sub(x[(i + 2) % 3], x[i]));
+                        norm(cross(u, v)).atan2(dot(u, v))
+                    })
+                    .fold(f64::MAX, f64::min)
+            };
+            let before = least(ts).min(least(self.triangles[t as usize]));
+            if least(new[0]).min(least(new[1])) > before + 1e-6 {
+                self.place(s, new[0]);
+                self.place(t, new[1]);
+            }
         }
     }
     pub fn edges(&self) -> BTreeSet<(u32, u32)> {
@@ -193,12 +236,12 @@ pub struct Wish {
 /// What a surface that is being changed has to follow: the one it was made from, its kept edges and the lengths wanted.
 pub struct Guide<'a> {
     tree: &'a Tree<'a>,
-    to_line: Box<dyn Fn(V3) -> V3 + 'a>,
+    to_line: Box<dyn Fn(V3) -> V3 + Sync + 'a>,
     length_at: Box<dyn Fn(V3) -> f64 + Sync + 'a>,
 }
 
 /// The nearest place on a set of lines, from places not much further away than `reach`.
-fn along<'a>(lines: Vec<[V3; 2]>, reach: f64) -> Box<dyn Fn(V3) -> V3 + 'a> {
+fn along<'a>(lines: Vec<[V3; 2]>, reach: f64) -> Box<dyn Fn(V3) -> V3 + Sync + 'a> {
     let mut line_box: HashMap<[i64; 3], Vec<usize>> = HashMap::new();
     let cell = 2.0 * reach;
     let at = move |p: V3| p.map(|x| (x / cell).floor() as i64);
@@ -306,47 +349,31 @@ impl<'a> Guide<'a> {
         Guide { tree, to_line: along(lines, reach), length_at: Box::new(length_at) }
     }
 
-    /// Split, remove, swap and smooth once. The edges in `still` stay as they are; their points are to be held.
-    pub fn pass(&self, w: &mut Work, still: &BTreeSet<(u32, u32)>) {
-        let (tree, to_line, length_at) = (self.tree, &self.to_line, &self.length_at);
-        // Split long edges, the longest first
-        loop {
-            let mut long: Vec<(f64, (u32, u32))> = w
-                .edges()
-                .into_iter()
-                .filter(|e| !still.contains(e))
-                .filter_map(|(a, b)| {
-                    let (p, q) = (w.points[a as usize], w.points[b as usize]);
-                    let r = dist(p, q) / length_at(mul(add(p, q), 0.5));
-                    (r > 4.0 / 3.0).then_some((r, (a, b)))
-                })
-                .collect();
-            if long.is_empty() || w.points.len() > 20_000_000 {
-                break;
-            }
-            long.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
-            for (_, (a, b)) in long {
-                if w.on_edge(a, b).is_empty() {
-                    continue;
-                }
-                w.split(a, b, mul(add(w.points[a as usize], w.points[b as usize]), 0.5));
-            }
-        }
-        // Remove short edges
-        for (a, b) in w.edges() {
+    /// Short edges taken away, where what is left is no worse for it. No edge gets longer than those there already,
+    /// or half as long again as wanted.
+    fn remove(&self, w: &mut Work, still: &BTreeSet<(u32, u32)>) {
+        let length_at = &self.length_at;
+        let edges: Vec<(u32, u32)> = w.edges().into_iter().filter(|e| !still.contains(e)).collect();
+        let now = &*w;
+        let short = |w: &Work, (a, b): (u32, u32)| {
+            let (p, q) = (w.points[a as usize], w.points[b as usize]);
+            dist(p, q) <= 0.8 * length_at(mul(add(p, q), 0.5))
+        };
+        let list = par::map(edges.len(), |i| short(now, edges[i]).then_some(edges[i]));
+        for (a, b) in list.into_iter().flatten() {
             let sides = w.on_edge(a, b);
             if sides.is_empty() {
                 continue;
             }
             let (p, q) = (w.points[a as usize], w.points[b as usize]);
-            if dist(p, q) > 0.8 * length_at(mul(add(p, q), 0.5)) {
+            if !short(w, (a, b)) {
                 continue;
             }
             // Onto the one that may move least
             let (stay, go) = if w.hold[a as usize] >= w.hold[b as usize] { (a, b) } else { (b, a) };
             let (hs, hg) = (w.hold[stay as usize], w.hold[go as usize]);
             let on = w.kept.contains(&pair(a, b));
-            if hg == Hold::Corner || (hg == Hold::Edge && !on) || still.contains(&(a, b)) {
+            if hg == Hold::Corner || (hg == Hold::Edge && !on) {
                 continue;
             }
             // The two may only share the points across the edge, or the surface would fold onto itself
@@ -355,16 +382,25 @@ impl<'a> Guide<'a> {
                 continue;
             }
             let to = if hs == hg && hs == Hold::Free { mul(add(p, q), 0.5) } else { w.points[stay as usize] };
+            // No longer than wanted, or than what is there now and still to be split. Moving a point sideways makes
+            // the long ones a little longer
+            let length = length_at(to);
+            let there = [stay, go].into_iter().flat_map(|x| &w.around[x as usize]).map(|t| w.longest(w.triangles[*t as usize]));
+            let there = there.fold(1.5 * length, f64::max);
+            let most = if there > 2.0 * length { there + 0.5 * length } else { there };
             let good = [stay, go].iter().all(|x| {
                 w.around[*x as usize].iter().filter(|t| !sides.contains(t)).all(|t| {
                     let old = w.triangles[*t as usize];
                     let before = w.normal(old);
+                    let was = w.longest(old);
                     let [a, b, c] = old.map(|i| if i == *x { to } else { w.points[i as usize] });
                     let after = cross(sub(b, a), sub(c, a));
                     let longest = dist(a, b).max(dist(b, c)).max(dist(c, a));
-                    dot(unit(before), unit(after)) > 0.5
-                        && norm(after) > 0.02 * longest * longest
-                        && longest < 1.5 * length_at(to)
+                    // One that was narrow before may stay so for now, as long as it does not turn
+                    let narrow = norm(before) / (was * was).max(1e-300);
+                    let (flat, shape) = (dot(unit(before), unit(after)), norm(after) / (longest * longest).max(1e-300));
+                    let fine = (flat > 0.5 && shape > 0.02) || (flat > 0.95 && shape > 0.3 * narrow);
+                    fine && longest <= most
                 })
             });
             if !good {
@@ -373,68 +409,65 @@ impl<'a> Guide<'a> {
             w.points[stay as usize] = to;
             w.merge(stay, go, &sides);
         }
-        // Swap edges for more even angles
-        for (a, b) in w.edges() {
-            if w.kept.contains(&(a, b)) {
-                continue;
+    }
+
+    /// Split, remove, swap and smooth once. The edges in `still` stay as they are; their points are to be held.
+    pub fn pass(&self, w: &mut Work, still: &BTreeSet<(u32, u32)>) {
+        let (tree, to_line, length_at) = (self.tree, &self.to_line, &self.length_at);
+        // Split long edges, the longest first
+        loop {
+            let edges: Vec<(u32, u32)> = w.edges().into_iter().filter(|e| !still.contains(e)).collect();
+            let now = &*w;
+            let mut long: Vec<(f64, (u32, u32))> = par::map(edges.len(), |i| {
+                let (a, b) = edges[i];
+                let (p, q) = (now.points[a as usize], now.points[b as usize]);
+                let r = dist(p, q) / length_at(mul(add(p, q), 0.5));
+                (r > 4.0 / 3.0).then_some((r, (a, b)))
+            })
+            .into_iter()
+            .flatten()
+            .collect();
+            if long.is_empty() || w.points.len() > 20_000_000 {
+                break;
             }
-            let sides = w.on_edge(a, b);
-            let [s, t] = sides[..] else { continue };
-            let far = |t: u32| w.triangles[t as usize].into_iter().find(|p| *p != a && *p != b).unwrap();
-            let (c, d) = (far(s), far(t));
-            if c == d || !w.on_edge(c, d).is_empty() {
-                continue;
-            }
-            // s runs p, q, c with (p, q) the edge
-            let ts = w.triangles[s as usize];
-            let k = ts.iter().position(|x| *x == c).unwrap();
-            let (p, q) = (ts[(k + 1) % 3], ts[(k + 2) % 3]);
-            let new = [[c, p, d], [c, d, q]];
-            let old = add(w.normal(ts), w.normal(w.triangles[t as usize]));
-            let n = new.map(|x| w.normal(x));
-            if n.iter().any(|m| dot(unit(*m), unit(old)) < 0.8) {
-                continue;
-            }
-            let least = |t: [u32; 3]| {
-                let x = t.map(|i| w.points[i as usize]);
-                (0..3)
-                    .map(|i| {
-                        let (u, v) = (sub(x[(i + 1) % 3], x[i]), sub(x[(i + 2) % 3], x[i]));
-                        norm(cross(u, v)).atan2(dot(u, v))
-                    })
-                    .fold(f64::MAX, f64::min)
-            };
-            let before = least(ts).min(least(w.triangles[t as usize]));
-            if least(new[0]).min(least(new[1])) > before + 1e-6 {
-                w.place(s, new[0]);
-                w.place(t, new[1]);
-            }
-        }
-        // Move points to the middle of their neighbours, along the surface
-        let old = w.points.clone();
-        for p in 0..w.points.len() as u32 {
-            let i = p as usize;
-            if w.around[i].is_empty() || w.hold[i] == Hold::Corner {
-                continue;
-            }
-            let near = w.neighbours(p);
-            let new = if w.hold[i] == Hold::Edge {
-                let two: Vec<V3> =
-                    near.iter().filter(|q| w.kept.contains(&pair(p, **q))).map(|q| old[*q as usize]).collect();
-                if two.len() != 2 {
+            long.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+            let worst = long[0].0;
+            for (_, (a, b)) in long {
+                if w.on_edge(a, b).is_empty() {
                     continue;
                 }
-                to_line(add(mul(old[i], 0.5), mul(mean(two), 0.5)))
-            } else {
-                let mut n = [0.0; 3];
-                for t in &w.around[i] {
-                    n = add(n, w.normal(w.triangles[*t as usize]));
-                }
-                let n = unit(n);
-                let d = sub(mean(near.iter().map(|q| old[*q as usize])), old[i]);
-                let q = add(old[i], mul(sub(d, mul(n, dot(n, d))), 0.7));
-                tree.nearest(q, f64::MAX).map_or(q, |x| x.1)
-            };
+                w.split(a, b, mul(add(w.points[a as usize], w.points[b as usize]), 0.5));
+            }
+            // Cutting long thin triangles shorter leaves many that are far too narrow, so those go as they come
+            if worst > 2.0 {
+                self.remove(w, still);
+                w.swap(still);
+            }
+        }
+        self.remove(w, still);
+        w.swap(still);
+        // Move points to the middle of their neighbours, along the surface
+        let now = &*w;
+        let old = &now.points;
+        let new: Vec<Option<V3>> = par::map(old.len(), |i| {
+            if now.around[i].is_empty() || now.hold[i] == Hold::Corner {
+                return None;
+            }
+            let p = i as u32;
+            let near = now.neighbours(p);
+            if now.hold[i] == Hold::Edge {
+                let two: Vec<V3> =
+                    near.iter().filter(|q| now.kept.contains(&pair(p, **q))).map(|q| old[*q as usize]).collect();
+                return (two.len() == 2).then(|| to_line(add(mul(old[i], 0.5), mul(mean(two), 0.5))));
+            }
+            let n = unit(now.around[i].iter().fold([0.0; 3], |n, t| add(n, now.normal(now.triangles[*t as usize]))));
+            let d = sub(mean(near.iter().map(|q| old[*q as usize])), old[i]);
+            let q = add(old[i], mul(sub(d, mul(n, dot(n, d))), 0.7));
+            Some(tree.nearest(q, f64::MAX).map_or(q, |x| x.1))
+        });
+        for (i, new) in new.into_iter().enumerate() {
+            let Some(new) = new else { continue };
+            let p = i as u32;
             let turned = w.around[i].iter().any(|t| {
                 let t = w.triangles[*t as usize];
                 let before = w.normal(t);

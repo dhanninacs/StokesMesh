@@ -19,8 +19,12 @@ pub fn threads() -> usize {
 
 /// `f` over the ranges that make up 0..n, the results in the order of the ranges.
 pub fn ranges<T: Send>(n: usize, smallest: usize, f: impl Fn(std::ops::Range<usize>) -> T + Sync) -> Vec<T> {
+    pieces(n, n.div_ceil(threads() * 8).max(smallest).max(1), f)
+}
+
+/// The same for ranges of this size.
+fn pieces<T: Send>(n: usize, size: usize, f: impl Fn(std::ops::Range<usize>) -> T + Sync) -> Vec<T> {
     let workers = threads();
-    let size = n.div_ceil(workers * 8).max(smallest).max(1);
     let count = n.div_ceil(size);
     if workers < 2 || count < 2 {
         return (0..count).map(|i| f(i * size..((i + 1) * size).min(n))).collect();
@@ -53,7 +57,55 @@ pub fn map<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
     out
 }
 
-/// The same for work that takes long for every single item.
+/// The same for work that takes long for every single item, and longer for some than for others.
 pub fn map_each<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
-    ranges(n, 1, |r| r.map(&f).collect::<Vec<T>>()).into_iter().flatten().collect()
+    pieces(n, 1, |r| f(r.start))
+}
+
+/// For things that are used up, such as parts of a list to be filled.
+pub fn each<J: Send, T: Send>(jobs: Vec<J>, f: impl Fn(J) -> T + Sync) -> Vec<T> {
+    let jobs: Vec<Mutex<Option<J>>> = jobs.into_iter().map(|j| Mutex::new(Some(j))).collect();
+    map_each(jobs.len(), |i| f(jobs[i].lock().unwrap().take().unwrap()))
+}
+
+/// Two things at the same time.
+pub fn both<A: Send, B: Send>(a: impl FnOnce() -> A + Send, b: impl FnOnce() -> B) -> (A, B) {
+    std::thread::scope(|s| {
+        let a = s.spawn(a);
+        let b = b();
+        (a.join().unwrap(), b)
+    })
+}
+
+/// Sorted by sharing out into heaps that follow each other, each of which is then sorted by itself.
+pub fn sort<T: Ord + Copy + Send + Sync>(list: &mut [T]) {
+    let heaps = 4 * threads();
+    if threads() < 2 || list.len() < 1 << 14 {
+        return list.sort_unstable();
+    }
+    let mut some: Vec<T> = list.iter().step_by((list.len() / (32 * heaps)).max(1)).copied().collect();
+    some.sort_unstable();
+    let ends: Vec<T> = (1..heaps).map(|h| some[h * some.len() / heaps]).collect();
+    let shared = ranges(list.len(), 1024, |r| {
+        let mut out = vec![vec![]; heaps];
+        for x in &list[r] {
+            out[ends.partition_point(|e| e <= x)].push(*x);
+        }
+        out
+    });
+    let mut jobs = vec![];
+    let mut rest = list;
+    for h in 0..heaps {
+        let (mine, others) = rest.split_at_mut(shared.iter().map(|s| s[h].len()).sum());
+        jobs.push((h, mine));
+        rest = others;
+    }
+    each(jobs, |(h, mine)| {
+        let mut at = 0;
+        for s in &shared {
+            mine[at..at + s[h].len()].copy_from_slice(&s[h]);
+            at += s[h].len();
+        }
+        mine.sort_unstable();
+    });
 }

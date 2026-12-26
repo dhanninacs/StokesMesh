@@ -896,6 +896,42 @@ def filled_with_sharp_edges(b):
             close(r["volume"], b.facts[part]["volume"], 1e-4)
 
 
+def propeller(path):
+    """The propeller in its box as an STL, every triangle the way round it has in the repository's own file."""
+    words = (Path(__file__).parent.parent / "PropellerCleanDomain_singleFarfield.fms").read_text().split("\n(\n")
+    points = np.array(words[2].split("\n)")[0].replace("(", " ").replace(")", " ").split(), float).reshape(-1, 3)
+    rows = np.array(words[3].split("\n)")[0].replace("(", " ").replace(")", " ").split(), int).reshape(-1, 4)
+    with open(path, "w") as f:
+        for s, name in enumerate(("propeller", "farfield")):
+            f.write(f"solid {name}\n")
+            for t in points[rows[rows[:, 3] == s, :3]]:
+                corners = "".join("vertex %.9g %.9g %.9g\n" % tuple(p) for p in t)
+                f.write(f"facet normal 0 0 0\nouter loop\n{corners}endloop\nendfacet\n")
+            f.write(f"endsolid {name}\n")
+
+
+@feature
+def filled_round_a_propeller(b):
+    """Thin blades with sharp edges, narrow CAD triangles that face the wrong way, and a box far away."""
+    case = b.work / "fill_propeller"
+    shutil.rmtree(case, ignore_errors=True)
+    run_parts.prepare(case)
+    propeller(b.parts / "propeller.stl")
+    size = ("--length", 0.25, "--on", "propeller", 0.012)
+    # The file has an edge of 0.3 mm where each blade meets the hub, too short for any mesh there to be good
+    run_tool("surface-pinch", b.parts / "propeller.stl", "-o", b.parts / "propeller_even.stl", "--size", 0.0006)
+    run_tool("surface-remesh", b.parts / "propeller_even.stl", *size, "-o", case / "s.stl")
+    layers = ("--walls", "propeller", "--layers", 5, "--first", 0.0005, "--ratio", 1.2)
+    said = run_tool("fill", case, "--surface", case / "s.stl", "--with", "hexcore", *layers)
+    assert "turned round" in said, said
+    r = run_parts.check(case)
+    assert r["ok"], r["faults"]
+    # The box less the metal. With the inside of the metal filled as well it was 40.338
+    close(r["volume"], 40.3023, 1e-4)
+    h = [len(x) for x in stacks(case, "propeller")]
+    assert np.mean(np.array(h) >= 5) > 0.95, np.bincount(h)
+
+
 @feature
 def bodies_filled_together(b):
     """Several bodies from one surface mesh: the walls they share have the same faces on both sides, also where layers

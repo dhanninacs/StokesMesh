@@ -155,7 +155,7 @@ impl Zone<'_> {
         for k in 0..steps[0].len() {
             let at = levels.last().unwrap();
             let normals: Vec<V3> = par::map(self.triangles.len(), |t| unit(self.inward(at, t)));
-            let way: Vec<(V3, f64)> = par::map(at.len(), |c| {
+            let way: Vec<(V3, f64, f64)> = par::map(at.len(), |c| {
                 let list: Vec<V3> = self.around[c].iter().map(|t| normals[*t as usize]).collect();
                 let mut d = away(&list);
                 for _ in 0..2 {
@@ -167,7 +167,7 @@ impl Zone<'_> {
                     }
                 }
                 let least = list.iter().map(|n| dot(*n, d)).fold(1.0, f64::min);
-                (d, 1.0 / least.max(0.5))
+                (d, 1.0 / least.max(0.5), least)
             });
             let mut new: Vec<V3> = par::map(at.len(), |c| {
                 if steps[c][k] <= 0.0 {
@@ -186,7 +186,11 @@ impl Zone<'_> {
                     // Slowly, and never so far that the columns lean over
                     let most = 0.15 * steps[c][k];
                     let p = add(new[c], mul(d, 0.4 * (most / (0.4 * norm(d)).max(1e-300)).min(1.0)));
-                    if self.slides[c].is_empty() { p } else { self.onto(p, c) }
+                    let p = if self.slides[c].is_empty() { p } else { self.onto(p, c) };
+                    // On a sharp edge a column leans far over already: it must not lie down on one side
+                    let e = unit(sub(p, at[c]));
+                    let low = way[c].2.min(0.35);
+                    if self.around[c].iter().any(|t| dot(normals[*t as usize], e) < low) { new[c] } else { p }
                 });
             }
             let bad: BTreeSet<u32> = par::map(self.triangles.len(), |t| {
