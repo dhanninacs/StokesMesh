@@ -913,27 +913,100 @@ fn a_needle_in_the_surface_cuts_nothing() {
 }
 
 #[test]
+fn a_warped_wall_face_is_cut_along_the_surface() {
+    use crate::fill::{assemble::{Parts, PATCH}, dual::unbent};
+    // Round a point of the surface, the first: flat, and with a fold along its diagonal
+    for (height, faces) in [(0.0, 1), (0.5, 2)] {
+        let points = [[0.0; 3], [1.0, 0.0, 0.0], [1.0, 1.0, height], [0.0, 1.0, 0.0]];
+        let mut parts = Parts::default();
+        parts.face(&[0, 1, 2, 3], 0, PATCH);
+        parts.face(&[3, 2, 1, 0], 0, 1);
+        let out = unbent(parts, &points, 1);
+        assert_eq!(out.sides.iter().filter(|s| s.1 == PATCH).count(), faces);
+        assert_eq!(out.sides.len(), faces + 1);
+    }
+}
+
+#[test]
 fn a_cell_that_cannot_see_its_faces_is_divided() {
-    // A prism over an arrowhead, its ends in two triangles: its middle is outside of it, and no point of it can move
+    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 20.0, pyramid: 1e-5 };
+    let mended = |points: Vec<V3>, faces: Vec<Vec<u32>>| {
+        let mut b = crate::build::Builder::default();
+        b.points = points;
+        b.patches = vec![Patch { name: "wall".into(), kind: "wall".into(), extra: vec![], start: 0, size: 0 }];
+        for f in &faces {
+            b.boundary(f, 0);
+        }
+        b.cells = vec![faces];
+        let m = b.finish().unwrap();
+        assert!(improve::improve(&m, limits, 12, |_| false).folded > 0);
+        let done = improve::repair(&m, limits, 12, |_| false);
+        assert!(done.changed > 0 && done.folded == 0, "{} still turned over", done.folded);
+        let volume = |m: &Mesh| m.geometry().cell_volume;
+        assert!((volume(&done.mesh).iter().sum::<f64>() - volume(&m)[0]).abs() < 1e-12);
+        assert!(volume(&done.mesh).iter().all(|v| *v > 0.0));
+        // A wall that is held, as one that two bodies share, keeps its faces
+        let held = improve::repair(&m, limits, 12, |_| true).mesh;
+        assert_eq!(held.faces.len() - held.n_internal(), m.faces.len());
+        done.mesh
+    };
+    // A prism over an arrowhead, the ends in two triangles: the middle is outside, a place inside sees all faces
     let dart = [[-1.0, 0.0], [0.0, 0.8], [1.0, 0.0], [0.0, 1.0]];
-    let mut b = crate::build::Builder::default();
-    b.points = [0.0, 1.0].iter().flat_map(|z| dart.map(|p| [p[0], p[1], *z])).collect();
-    b.patches = vec![Patch { name: "wall".into(), kind: "wall".into(), extra: vec![], start: 0, size: 0 }];
     let mut faces = vec![vec![3, 1, 0], vec![3, 2, 1], vec![4, 5, 7], vec![5, 6, 7]];
     faces.extend((0..4).map(|k| vec![k, (k + 1) % 4, (k + 1) % 4 + 4, k + 4]));
-    for f in &faces {
-        b.boundary(f, 0);
+    mended([0.0, 1.0].iter().flat_map(|z| dart.map(|p| [p[0], p[1], *z])).collect(), faces);
+    // A block without two opposite eighths: only the corner where they meet sees all faces
+    let mut points: Vec<V3> = vec![];
+    let mut faces = vec![];
+    let ends = [[-1.3, 0.0, 1.0], [-1.0, 0.0, 1.0], [-1.0, 0.0, 1.0]];
+    for axis in 0..3 {
+        for side in [-1i32, 1] {
+            // On the outside all but one quarter, and that quarter in the middle
+            let whole = [[1, 0], [1, -1], [-1, -1], [-1, 1], [0, 1], [0, 0]].to_vec();
+            for (level, ring) in [(1, whole), (0, vec![[0, 0], [1, 0], [1, 1], [0, 1]])] {
+                let mut face: Vec<u32> = vec![];
+                for [u, v] in ring {
+                    let mut at = [0; 3];
+                    (at[axis], at[(axis + 1) % 3], at[(axis + 2) % 3]) = (level * side, u * side, v * side);
+                    let p: V3 = std::array::from_fn(|k| ends[k][(at[k] + 1) as usize]);
+                    face.push(points.iter().position(|q| *q == p).unwrap_or_else(|| {
+                        points.push(p);
+                        points.len() - 1
+                    }) as u32);
+                }
+                // Both look away from the block: towards this side
+                if crate::mesh::face_geometry(&points, &face).1[axis] * (side as f64) < 0.0 {
+                    face.reverse();
+                }
+                faces.push(face);
+            }
+        }
     }
-    b.cells = vec![faces];
-    let m = b.finish().unwrap();
-    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 20.0, pyramid: 1e-5 };
-    assert!(improve::improve(&m, limits, 12, |_| false).bad_after > 0);
-    let done = improve::repair(&m, limits, 12, |_| false);
-    let g = done.mesh.geometry();
-    assert!(done.changed > 0 && done.folded == 0, "{} still turned over", done.folded);
-    assert!((g.cell_volume.iter().sum::<f64>() - 0.2).abs() < 1e-12 && g.cell_volume.iter().all(|v| *v > 0.0));
-    let walls = |m: &Mesh| (m.n_internal()..m.faces.len()).map(|f| norm(face_geometry(&m.points, &m.faces[f]).1)).sum::<f64>();
-    assert!((walls(&m) - walls(&done.mesh)).abs() < 1e-12);
+    mended(points, faces);
+}
+
+#[test]
+fn points_are_not_put_on_each_other() {
+    let mut m = block(2);
+    let mut x = 1296 * 7919 + 1u64;
+    let mut any = || {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        (x % 100000) as f64 / 1e5 - 0.5
+    };
+    for x in m.points.iter_mut().flatten().filter(|x| **x > 1e-9 && **x < 1.0 - 1e-9) {
+        *x = 0.5 + 0.98 * any();
+    }
+    let shortest = |m: &Mesh| {
+        let at = |p: u32| m.points[p as usize];
+        let edges = m.faces.iter().flat_map(|f| (0..f.len()).map(move |i| (f[i], f[(i + 1) % f.len()])));
+        edges.map(|(a, b)| dist(at(a), at(b))).fold(1.0, f64::min)
+    };
+    assert!(shortest(&m) > 0.03);
+    // Cells of a mesh as bad as this are not all mended, but none may shrink to nothing for it
+    let done = improve::improve(&m, LIMITS, 12, |_| false).mesh;
+    assert!(shortest(&done) > 0.01, "{}", shortest(&done));
 }
 
 #[test]

@@ -5,7 +5,7 @@ use crate::fill::assemble::{Parts, PATCH};
 use crate::fill::par;
 use crate::mesh::*;
 use crate::vec3::*;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
@@ -329,13 +329,13 @@ impl<'a> Near<'a> {
         }
         // Faces that are turned over and parts of faces that are, in one number: it may only go down
         let mut cost = (folds + self.turned(start), sum);
-        let reach = self
-            .faces
-            .iter()
-            .flat_map(|f| self.work.mesh.faces[f.0 as usize].iter())
-            .filter(|q| **q != self.point)
-            .map(|q| dist(self.work.points[*q as usize], start))
-            .fold(f64::MAX, f64::min);
+        let others: BTreeSet<u32> =
+            self.faces.iter().flat_map(|f| &self.work.mesh.faces[f.0 as usize]).copied().filter(|q| *q != self.point).collect();
+        let others: Vec<V3> = others.iter().map(|q| self.work.points[*q as usize]).collect();
+        let nearest = |p: V3| others.iter().map(|q| dist(*q, p)).fold(f64::MAX, f64::min);
+        let reach = nearest(start);
+        // No nearer to another point than this, or faces and cells shrink to nothing, which no angle shows
+        let least = reach.min(0.02 * others.iter().map(|q| dist(*q, start)).sum::<f64>() / others.len() as f64);
         let mut step = 0.3 * reach / (1.0 + pass as f64 * 0.3);
         let mut here = start;
         // A step has to be worth it, or a point creeps along a flat stretch of the cost for ever
@@ -352,7 +352,7 @@ impl<'a> Near<'a> {
                 let less = |c: Cost, than: Cost| c.0 < than.0 || (c.0 == than.0 && c.1 < than.1 * (1.0 - 1e-3));
                 let c = self.cost(q, best.0);
                 // The parts take longer to count, so only where they decide
-                if less(c, best.0) {
+                if less(c, best.0) && nearest(q) >= least {
                     let c = (c.0 + self.turned(q), c.1);
                     if less(c, best.0) {
                         best = (c, q);
@@ -635,7 +635,7 @@ pub fn repair(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch) 
     let mut now = done.mesh.clone();
     let (mut changed, mut idle) = (0, 0);
     while idle < 4 {
-        let Some((mesh, many)) = join_unfit(&now, unfit, limits).or_else(|| divide_folded(&now, unfit)) else { break };
+        let Some((mesh, many)) = join_unfit(&now, unfit, limits).or_else(|| divide_folded(&now, unfit, &held)) else { break };
         changed += many;
         let next = improve_at(&mesh, unfit, limits, passes, &held);
         now = next.mesh;
@@ -669,9 +669,126 @@ fn inmost(planes: &[(V3, V3)], start: V3) -> (V3, f64) {
     best
 }
 
-/// Cells whose middle is behind one of their faces, divided into pyramids that meet where all faces are seen from, and
-/// how many. If a cell has no such place it takes neighbours with it. None if nothing was divided.
-fn divide_folded(mesh: &Mesh, unfit: Limits) -> Option<(Mesh, usize)> {
+/// A face of a cell or of several taken as one: its number, whether it points out as it is, its corners looking out.
+type Outer = (u32, bool, Vec<u32>);
+
+/// Some cells divided into pieces that all meet in one point.
+#[derive(Default)]
+struct Pieces {
+    /// Faces as they were, and the piece each belongs to now.
+    kept: Vec<(u32, bool, usize)>,
+    /// Between two pieces, pointing out of the first.
+    between: Vec<([u32; 3], usize, usize)>,
+    /// Parts of faces on the boundary.
+    cut: Vec<(u32, [u32; 3], usize)>,
+    many: usize,
+}
+
+impl Pieces {
+    /// One piece for every face without the point `top`. Faces that have it are cut there if `cut` allows it; otherwise
+    /// the pieces along them become one.
+    fn new(faces: &[Outer], top: u32, cut: impl Fn(u32) -> bool) -> Pieces {
+        let ends = |k: &[u32]| (0..k.len()).map(|i| (k[i], k[(i + 1) % k.len()])).collect::<Vec<_>>();
+        let (at_top, others): (Vec<&Outer>, Vec<&Outer>) = faces.iter().partition(|x| x.2.contains(&top));
+        let mut own: HashMap<(u32, u32), usize> = HashMap::new();
+        for (i, x) in others.iter().enumerate() {
+            own.extend(ends(&x.2).into_iter().map(|e| (e, i)));
+        }
+        // The pieces beyond the edges of a face at the point
+        let beyond = |k: &[u32]| -> Vec<([u32; 3], usize)> {
+            let far = ends(k).into_iter().filter(|(a, b)| *a != top && *b != top);
+            far.filter_map(|(a, b)| own.get(&(b, a)).map(|i| ([top, a, b], *i))).collect()
+        };
+        let mut group: Vec<usize> = (0..others.len()).collect();
+        for (_, _, k) in at_top.iter().filter(|x| x.2.len() > 3 && !cut(x.0)) {
+            for pair in beyond(k).windows(2) {
+                let (from, into) = (group[pair[0].1], group[pair[1].1]);
+                group.iter_mut().filter(|g| **g == from).for_each(|g| *g = into);
+            }
+        }
+        let mut names = group.clone();
+        names.sort_unstable();
+        names.dedup();
+        let of = |i: usize| names.binary_search(&group[i]).unwrap();
+        let mut out = Pieces { many: names.len(), ..Default::default() };
+        for (i, (f, way, k)) in others.iter().enumerate() {
+            out.kept.push((*f, *way, of(i)));
+            for (a, b) in ends(k) {
+                match own.get(&(b, a)) {
+                    Some(o) if *o < i && of(*o) != of(i) => out.between.push(([top, b, a], of(i), of(*o))),
+                    _ => {}
+                }
+            }
+        }
+        for (f, way, k) in at_top {
+            let parts = beyond(k);
+            if k.len() > 3 && cut(*f) {
+                out.cut.extend(parts.into_iter().map(|(t, i)| (*f, t, of(i))));
+            } else if let Some((_, i)) = parts.first() {
+                out.kept.push((*f, *way, of(*i)));
+            }
+        }
+        out
+    }
+
+    /// How far the middle of every piece is in front of its nearest face, to the piece's size.
+    fn depth(&self, mesh: &Mesh, g: &Geometry) -> f64 {
+        let turn = |a: V3, out: bool| if out { a } else { mul(a, -1.0) };
+        let mut shape: Vec<Vec<(V3, V3)>> = vec![vec![]; self.many];
+        for (f, out, i) in &self.kept {
+            shape[*i].push((g.face_centre[*f as usize], turn(g.face_area[*f as usize], *out)));
+        }
+        for (_, t, i) in &self.cut {
+            shape[*i].push(face_geometry(&mesh.points, t));
+        }
+        for (t, i, o) in &self.between {
+            let (c, a) = face_geometry(&mesh.points, t);
+            shape[*i].push((c, a));
+            shape[*o].push((c, turn(a, false)));
+        }
+        shape.iter().map(|s| if s.len() < 4 { f64::MIN } else { crate::fill::dual::depth(s) }).fold(f64::MAX, f64::min)
+    }
+}
+
+/// The faces round some cells taken as one, looking out.
+fn outside_of(w: &Work, list: &[u32]) -> Vec<Outer> {
+    let mut faces: BTreeMap<u32, Outer> = BTreeMap::new();
+    for c in list {
+        let cell = &w.cells[*c as usize];
+        for ((f, out), corners) in cell.iter().zip(outward(w.mesh, cell)) {
+            if faces.remove(f).is_none() {
+                faces.insert(*f, (*f, *out, corners));
+            }
+        }
+    }
+    faces.into_values().collect()
+}
+
+/// The best place inside to divide what these faces enclose from, and how deep it is to their size.
+fn inside_of(g: &Geometry, faces: &[Outer], start: V3) -> (f64, V3) {
+    let mut edges: HashSet<(u32, u32)> = HashSet::new();
+    // An outside that touches itself along an edge cannot be closed off piece by piece
+    let once = faces.iter().flat_map(|(_, _, k)| (0..k.len()).map(|i| (k[i], k[(i + 1) % k.len()]))).all(|e| edges.insert(e));
+    if !once {
+        return (f64::MIN, start);
+    }
+    let planes: Vec<(V3, V3)> = faces
+        .iter()
+        .map(|(f, out, _)| (g.face_centre[*f as usize], mul(unit(g.face_area[*f as usize]), if *out { 1.0 } else { -1.0 })))
+        .collect();
+    let volume: f64 = faces
+        .iter()
+        .map(|(f, out, _)| dot(g.face_area[*f as usize], sub(g.face_centre[*f as usize], start)) * if *out { 1.0 } else { -1.0 } / 3.0)
+        .sum();
+    let (apex, depth) = inmost(&planes, start);
+    (depth / volume.abs().cbrt(), apex)
+}
+
+/// Cells whose middle is behind one of their faces, divided into pieces that meet where all faces are seen from, and how
+/// many. That is a corner of the cell on the boundary or a new point inside; if there is neither, the cell takes
+/// neighbours with it. The boundary keeps its shape: only flat faces are cut there, and none that is held. None if
+/// nothing was divided.
+fn divide_folded(mesh: &Mesh, unfit: Limits, held: impl Fn(&Patch) -> bool) -> Option<(Mesh, usize)> {
     let g = mesh.geometry();
     let mut w = Work::new(mesh, &g, unfit);
     let mut folded: BTreeSet<u32> = BTreeSet::new();
@@ -684,26 +801,11 @@ fn divide_folded(mesh: &Mesh, unfit: Limits) -> Option<(Mesh, usize)> {
         return None;
     }
     w.cells = mesh.cells();
-    // What it takes to see all faces of some cells taken as one: the faces, and how deep the best place is to their size
-    let whole = |list: &[u32]| {
-        let faces: Vec<(u32, bool, Vec<u32>)> = list
-            .iter()
-            .flat_map(|c| w.cells[*c as usize].iter().zip(outward(mesh, &w.cells[*c as usize])))
-            .map(|((f, out), corners)| (*f, *out, corners))
-            .collect();
-        let twice: HashSet<u32> = faces.iter().filter(|x| !x.1).map(|x| x.0).filter(|f| faces.iter().any(|x| x.1 && x.0 == *f)).collect();
-        let faces: Vec<_> = faces.into_iter().filter(|x| !twice.contains(&x.0)).collect();
-        let planes: Vec<(V3, V3)> = faces
-            .iter()
-            .map(|(f, out, _)| (g.face_centre[*f as usize], mul(unit(g.face_area[*f as usize]), if *out { 1.0 } else { -1.0 })))
-            .collect();
-        let mut edges: HashSet<(u32, u32)> = HashSet::new();
-        let mut around = faces.iter().flat_map(|(_, _, k)| (0..k.len()).map(|i| (k[i], k[(i + 1) % k.len()])));
-        // An outside that touches itself along an edge cannot be closed off piece by piece
-        let once = around.all(|e| edges.insert(e));
-        let (apex, depth) = if once { inmost(&planes, w.centre[list[0] as usize]) } else { ([0.0; 3], f64::MIN) };
-        let size = list.iter().map(|c| w.volume[*c as usize]).sum::<f64>().abs().cbrt();
-        (depth / size, apex, faces, list.to_vec())
+    let boundary = |f: u32| f as usize >= mesh.n_internal();
+    let may_cut = |f: u32| {
+        let (c, a) = (g.face_centre[f as usize], g.face_area[f as usize]);
+        let off = |p: &u32| dot(unit(a), sub(mesh.points[*p as usize], c)).abs();
+        boundary(f) && !held(&mesh.patches[mesh.patch_of(f as usize)]) && mesh.faces[f as usize].iter().all(|p| off(p) < 1e-3 * norm(a).sqrt())
     };
     let mut points = mesh.points.clone();
     let mut parts = Parts::default();
@@ -716,52 +818,56 @@ fn divide_folded(mesh: &Mesh, unfit: Limits) -> Option<(Mesh, usize)> {
         if used.contains(&c) {
             continue;
         }
-        // The cell by itself, or with the neighbours that make the best of it
-        let (mut depth, mut apex, mut faces, mut list) = whole(&[c]);
-        while depth < 0.03 && list.len() < 6 {
-            let next: BTreeSet<u32> = faces
-                .iter()
-                .filter_map(|(f, out, _)| mesh.neighbour.get(*f as usize).map(|n| if *out { *n } else { mesh.owner[*f as usize] }))
-                .filter(|n| !used.contains(n))
-                .collect();
-            let more = next.into_iter().map(|n| whole(&[&list[..], &[n]].concat())).max_by(|a, b| a.0.total_cmp(&b.0));
-            match more {
-                Some(more) if more.0 > depth => (depth, apex, faces, list) = more,
+        let start = w.centre[c as usize];
+        let mut list = vec![c];
+        let mut faces = outside_of(&w, &list);
+        let (mut depth, mut apex) = inside_of(&g, &faces, start);
+        let mut pieces = None;
+        if depth < 0.03 {
+            let on: BTreeSet<u32> = faces.iter().filter(|x| boundary(x.0)).flat_map(|x| x.2.iter().copied()).collect();
+            let from = on.into_iter().map(|p| Pieces::new(&faces, p, may_cut)).filter(|p| p.many > 1);
+            let best = from.map(|p| (p.depth(mesh, &g), p)).max_by(|a, b| a.0.total_cmp(&b.0));
+            pieces = best.filter(|b| b.0 > 0.01).map(|b| b.1);
+        }
+        while pieces.is_none() && depth < 0.03 && list.len() < 6 {
+            let next = faces.iter().filter(|x| !boundary(x.0)).map(|(f, out, _)| if *out { mesh.neighbour[*f as usize] } else { mesh.owner[*f as usize] });
+            let next: BTreeSet<u32> = next.filter(|n| !used.contains(n)).collect();
+            let with = |n: u32| {
+                let list = [&list[..], &[n]].concat();
+                let faces = outside_of(&w, &list);
+                (inside_of(&g, &faces, start), faces, list)
+            };
+            match next.into_iter().map(with).max_by(|a, b| a.0 .0.total_cmp(&b.0 .0)) {
+                Some(more) if more.0 .0 > depth => ((depth, apex), faces, list) = more,
                 _ => break,
             }
         }
-        if depth <= 0.0 {
+        if pieces.is_none() && depth <= 0.0 {
             continue;
         }
-        let own: HashSet<u32> = faces.iter().map(|x| x.0).collect();
-        gone.extend(list.iter().flat_map(|c| w.cells[*c as usize].iter().map(|x| x.0)).filter(|f| !own.contains(f)));
-        used.extend(&list);
-        let top = points.len() as u32;
-        points.push(apex);
-        let mut edges: HashMap<(u32, u32), u32> = HashMap::new();
-        for (i, (f, out, corners)) in faces.iter().enumerate() {
-            let own = if i == 0 { c } else { count + i as u32 - 1 };
-            now.insert((*f, *out), own);
-            for k in 0..corners.len() {
-                let (a, b) = (corners[k], corners[(k + 1) % corners.len()]);
-                match edges.remove(&(b, a)) {
-                    Some(other) => parts.face(&[top, b, a], own, other),
-                    None => {
-                        edges.insert((a, b), own);
-                    }
-                }
-            }
+        let pieces = pieces.unwrap_or_else(|| {
+            points.push(apex);
+            Pieces::new(&faces, points.len() as u32 - 1, |_| false)
+        });
+        let number = |i: usize| if i == 0 { c } else { count + i as u32 - 1 };
+        let round: HashSet<u32> = faces.iter().map(|x| x.0).collect();
+        gone.extend(list.iter().flat_map(|c| w.cells[*c as usize].iter().map(|x| x.0)).filter(|f| !round.contains(f)));
+        gone.extend(pieces.cut.iter().map(|x| x.0));
+        now.extend(pieces.kept.iter().map(|(f, out, i)| ((*f, *out), number(*i))));
+        for (t, i, o) in &pieces.between {
+            parts.face(t, number(*i), number(*o));
         }
-        count += faces.len() as u32 - 1;
+        for (f, t, i) in &pieces.cut {
+            parts.face(t, number(*i), PATCH | mesh.patch_of(*f as usize) as u32);
+        }
+        used.extend(&list);
+        count += pieces.many as u32 - 1;
         many += 1;
     }
     if many == 0 {
         return None;
     }
-    for (f, own) in mesh.owner.iter().enumerate() {
-        if gone.contains(&(f as u32)) {
-            continue;
-        }
+    for (f, own) in mesh.owner.iter().enumerate().filter(|x| !gone.contains(&(x.0 as u32))) {
         let at = |c: u32, out: bool| now.get(&(f as u32, out)).copied().unwrap_or(c);
         let other = mesh.neighbour.get(f).map_or_else(|| PATCH | mesh.patch_of(f) as u32, |n| at(*n, false));
         parts.face(&mesh.faces[f], at(*own, true), other);

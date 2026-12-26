@@ -615,7 +615,8 @@ pub fn polyhedra(
         }
     }
     let (Some(l), Some(w), Some(wall_cut), Some(r)) = (&front.layers, &wall, &wall_cut, &wall_rounds) else {
-        return split(parts, all, points, &rounds, |p| p);
+        let (parts, cells) = split(parts, all, points, &rounds, |p| p);
+        return (unbent(parts, points, old), cells);
     };
 
     for c in (0..columns as u32).filter(|c| own_point(*c).is_none()) {
@@ -715,7 +716,27 @@ pub fn polyhedra(
         }
     }
     let parts = join(parts, &joined);
-    split(parts, all, points, &rounds, |p| feet.get(&p).copied().unwrap_or(p))
+    let (parts, cells) = split(parts, all, points, &rounds, |p| feet.get(&p).copied().unwrap_or(p));
+    (unbent(parts, points, old), cells)
+}
+
+/// Faces on the boundary that are far from flat, cut into triangles from their point of the surface, one of the first
+/// `old`: those lie on the surface's own triangles, so both sides of a wall get the same.
+pub fn unbent(parts: Parts, points: &[V3], old: usize) -> Parts {
+    let mut out = Parts::default();
+    for (f, (from, into)) in parts.sides.iter().enumerate() {
+        let k = parts.corners(f);
+        if into & PATCH != 0 && k.len() > 3 && (k[0] as usize) < old {
+            let (c, a) = crate::mesh::face_geometry(points, k);
+            let off = |p: &u32| dot(unit(a), sub(points[*p as usize], c)).abs();
+            if k.iter().any(|p| off(p) > 0.1 * norm(a).sqrt()) {
+                k[1..].windows(2).for_each(|e| out.face(&[k[0], e[0], e[1]], *from, *into));
+                continue;
+            }
+        }
+        out.face(k, *from, *into);
+    }
+    out
 }
 
 /// Which of these cells have faces that point into them.
