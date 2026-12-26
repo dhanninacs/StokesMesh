@@ -918,7 +918,9 @@ def filled_round_a_propeller(b):
     run_parts.prepare(case)
     propeller(b.parts / "propeller.stl")
     size = ("--length", 0.25, "--on", "propeller", 0.012)
-    run_tool("surface-remesh", b.parts / "propeller.stl", *size, "-o", case / "s.stl")
+    # The file has an edge of 0.3 mm where each blade meets the hub, too short for any mesh there to be good
+    run_tool("surface-pinch", b.parts / "propeller.stl", "-o", b.parts / "propeller_even.stl", "--size", 0.0006)
+    run_tool("surface-remesh", b.parts / "propeller_even.stl", *size, "-o", case / "s.stl")
     layers = ("--walls", "propeller", "--layers", 5, "--first", 0.0005, "--ratio", 1.2)
     said = run_tool("fill", case, "--surface", case / "s.stl", "--with", "hexcore", *layers)
     assert "turned round" in said, said
