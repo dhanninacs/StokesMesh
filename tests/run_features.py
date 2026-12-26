@@ -106,6 +106,25 @@ def layers_drop_but_keep_first(b):
     assert len({min(len(h), 9) for h in kept}) > 1, "no layers were dropped"
 
 
+def area(p):
+    return np.linalg.norm(np.cross(p - p[0], np.roll(p, -1, 0) - p[0]).sum(0)) / 2
+
+
+@feature
+def layers_exact_first_height(b):
+    """All layers fit only if the cells above make room: asked for 1.5 to 2 times the row's height."""
+    for mesher, size in (("cartesianMesh", 0.08), ("tetMesh", 0.1), ("pMesh", 0.1)):
+        entries = f"nLayers 8; thicknessRatio 1.2; firstLayerThickness {0.05 * size}; exactFirstLayerThickness yes;"
+        found, h = b.heights(f"exact_{mesher}", mesher, "pipe", size, "wall", entries, 8)
+        # Square to the wall: the distance between face centres is longer where a column leans
+        points, faces, owner, _, patches = read(b.work / f"exact_{mesher}")
+        volume = cells(b.work / f"exact_{mesher}")[1]
+        first = np.array([volume[owner[f]] / area(points[faces[f]]) for f in patches["wall"]])
+        assert np.mean(np.abs(first / (0.05 * size) - 1) < 0.05) > 0.95, f"{mesher}: {np.percentile(first, [5, 50, 95])}"
+        assert np.mean([len(x) >= 8 for x in found]) > 0.95, f"{mesher}: layers were left out"
+        close(sum(h), 0.05 * size * sum(1.2 ** np.arange(8)), 0.08)
+
+
 @feature
 def layers_exit_at_narrow_corners(b):
     entries = "nLayers 4; thicknessRatio 1.2; firstLayerThickness 0.004; layerExitAngle 50; maxLayerStep 1;"
