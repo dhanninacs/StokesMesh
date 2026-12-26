@@ -1129,9 +1129,8 @@ fn layers_have_the_heights_asked_for() {
     assert!((inner.volume() - 0.92f64.powi(3)).abs() < 2e-3, "volume {}", inner.volume());
 }
 
-#[test]
-fn layers_go_round_sharp_edges() {
-    // A blade of 37 degrees along its two sharp edges, twisted, in the middle of a box without layers
+/// A blade of 37 degrees along its two sharp edges, twisted, in the middle of a box, and how many solids are the blade's.
+fn blade() -> (Surface, usize) {
     let mut blade = remesh::remesh(&skin(1), &wish(0.1));
     for p in &mut blade.points {
         let [u, v, z] = p.map(|x| x - 0.5);
@@ -1147,12 +1146,57 @@ fn layers_go_round_sharp_edges() {
     room.solid.iter_mut().for_each(|s| *s += shift);
     let mut s = together(&blade, &room);
     s.names.extend(room.names.clone());
-    let walls: Vec<bool> = (0..s.names.len()).map(|i| i < shift as usize).collect();
-    let made = layers::grow(&s, &layers::Wish { held: vec![false; walls.len()], walls, count: 5, first: 0.004, total: 0.03 }).unwrap();
     assert!(blade.volume() < 0.0);
+    (s, shift as usize)
+}
+
+#[test]
+fn layers_go_round_sharp_edges() {
+    let (s, own) = blade();
+    let walls: Vec<bool> = (0..s.names.len()).map(|i| i < own).collect();
+    let made = layers::grow(&s, &layers::Wish { held: vec![false; walls.len()], walls, count: 5, first: 0.004, total: 0.03 }).unwrap();
     let share = &made.layers.as_ref().unwrap().share;
     let cut = share.iter().filter(|s| **s < 1.0).count();
     assert_eq!(cut, 0, "of {}", share.len());
+}
+
+#[test]
+fn layers_that_end_on_a_sharp_edge_are_not_skewed() {
+    // The blade's two ends keep their triangles, so nothing grows from their corners
+    let (mut s, own) = blade();
+    let end = s.names.len();
+    s.names.push("ends".into());
+    for t in 0..s.triangles.len() {
+        if (s.solid[t] as usize) < own && unit(s.area(t))[2].abs() > 0.99 {
+            s.solid[t] = end as u32;
+        }
+    }
+    // Long triangles on both sides of the last bit of the edge
+    for p in &mut s.points {
+        if p[0].hypot(p[1]) > 0.999 && p[0].hypot(p[1]) < 1.001 && p[2].abs() > 0.5 && p[2].abs() < 0.74 {
+            let z = 0.64f64.copysign(p[2]);
+            *p = turn([p[0].signum(), 0.0, z], [0.0, 0.0, 1.0], z / 1.5);
+        }
+    }
+    let walls = (0..=end).map(|i| i < own).collect();
+    let ends = (0..=end).map(|i| i == end).collect();
+    let made = layers::grow(&s, &layers::Wish { walls, held: ends, count: 12, first: 0.004, total: 0.2 }).unwrap();
+    let l = made.layers.as_ref().unwrap();
+    let count = l.columns[0].len() - 1;
+    let tets = fill::tets::Tets { corners: vec![], near: vec![] };
+    let (mut parts, n) = fill::tetrahedra(&tets, &made, None, false);
+    for (j, t) in l.triangles.iter().enumerate() {
+        let top = t.map(|c| l.columns[c as usize][count]);
+        parts.face(&[top[0], top[2], top[1]], (j * count + count - 1) as u32, fill::assemble::PATCH);
+    }
+    let patch = |n: &String| Patch { name: n.clone(), kind: "wall".into(), extra: vec![], start: 0, size: 0 };
+    let m = parts.finish(made.points.clone(), n, s.names.iter().map(patch).collect());
+    let all = quality::measure(&m);
+    let skew = all.iter().find(|x| x.name == "skewness").unwrap();
+    let bare: Vec<V3> = l.columns.iter().zip(&l.share).filter(|x| *x.1 <= 0.0).map(|x| made.points[x.0[0] as usize]).collect();
+    let ends = (0..m.n_internal()).filter(|f| m.faces[*f].iter().any(|p| bare.contains(&m.points[*p as usize])));
+    let worst = ends.map(|f| skew.values[f]).fold(0.0, f64::max);
+    assert!(worst < 4.0, "{worst}");
 }
 
 #[test]
