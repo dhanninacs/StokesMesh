@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 /// The two sides may differ in area by this share: a curved wall has slightly different facets on each.
 const AREA: f64 = 0.05;
 
-fn region(case: &Path, name: &str) -> Result<PathBuf> {
+pub fn region(case: &Path, name: &str) -> Result<PathBuf> {
     let good = name.starts_with(|c: char| c.is_ascii_alphabetic()) && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
     if !good || name == "polyMesh" || name == "geometry" {
         return Err(format!("{name:?} cannot be the name of a region"));

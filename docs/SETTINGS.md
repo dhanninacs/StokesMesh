@@ -132,6 +132,18 @@ All hexahedra, straight from the surface and without a `meshDict`. Two kinds of 
 `--first` is the height of the first cell at the walls and `--ratio` how the next ones grow, up to `--size`. `--along` is the
 longest cell along a carried body. Anything else is refused with the reason, and the swept or free types take it.
 
+## Several bodies at the same time
+
+```bash
+stokesmesh bodies . --body water cartesianMesh --body block tetMesh --cores 8 --mark 30 --improve 65 3.5
+stokesmesh couple . --regions water,block
+```
+
+Each body is meshed in a folder of its own from `system/<name>/meshDict` and `constant/geometry/body_<name>.stl`, as many at
+once as there are cores, and the cores left over are threads for each. The dictionary's `surfaceFile` is
+`constant/geometry/domain.stl`, or `domain.fms` with `--mark`, which marks edges sharper than that many degrees. Every
+program's output is in `log.<name>_<program>`. If one body fails the others are still made, and the reason is printed.
+
 ## Sharp edges
 
 ```bash

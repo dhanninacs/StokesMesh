@@ -17,6 +17,7 @@ mod remesh;
 mod share;
 mod surface;
 mod sweep;
+mod together;
 #[cfg(test)]
 mod tests;
 mod vec3;
@@ -56,7 +57,7 @@ Cells
 Swept meshes (cartesian2DMesh runs between the two)
   sweep-prepare   a.stl -o ribbon.stl --size h [--direction x,y,z | --thin]
   blocks       <case> --surface a.stl --size h [--first h1 [--ratio r]] [--along h2] [--walls a,b]
-               [--zones name=b.stl,...] [--most cells]      structured hexahedra, for a body square to three directions
+               [--symmetry c,d] [--zones name=b.stl,...] [--most cells]   structured hexahedra, for a body square to three directions
                                                 or one outline (four corners, round, or a ring) carried through
   sweep-finish    <case> --surface a.stl (--layers n | --size h) [--ratio r [--both-ends]] [--walls a,b]
 
@@ -71,6 +72,8 @@ The whole mesh
 Bodies meshed one at a time
   region-start <case> --name a            its system/a/meshDict becomes system/meshDict
   region-store <case> --name a            constant/polyMesh becomes constant/a/polyMesh
+  bodies       <case> --body a cartesianMesh --body b tetMesh ... [--cores n] [--mark 30] [--improve 65 3.5]
+                                                several of them at the same time, instead of start, mesher and store
   couple       <case> --regions a,b,c     join them across patches a_to_b and b_to_a, whose faces need not match
 
 Bodies meshed as one, then cut apart along the walls they share
@@ -115,13 +118,13 @@ struct Args {
 /// How many words follow each option.
 fn words_after(option: &str) -> Option<usize> {
     Some(match option {
-        "--box" | "--turn" => 2,
+        "--box" | "--turn" | "--body" | "--improve" => 2,
         "--hold-boundary" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" => 0,
         "-o" | "--worst" | "--json" | "--walls" | "--rows" | "--layers" | "--cell-zone" | "--patch" | "--scale"
         | "--about" | "--by" | "--mirror" | "--count" | "--tolerance" | "--thickness" | "--ratio" | "--along"
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
         | "--fluent" | "--cgns" | "--non-orthogonality" | "--skewness" | "--pyramid" | "--passes" | "--around"
-        | "--hold" | "--within" | "--wall" | "--regions" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--radius" | "--to" | "--first" | "--zones" | "--most" => 1,
+        | "--hold" | "--within" | "--wall" | "--regions" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--radius" | "--to" | "--first" | "--zones" | "--most" | "--symmetry" | "--cores" | "--mark" => 1,
         _ => return None,
     })
 }
@@ -149,6 +152,10 @@ impl Args {
     }
     fn get(&self, name: &str) -> Option<&str> {
         self.named.iter().find(|x| x.0 == name).and_then(|x| x.1.first()).map(String::as_str)
+    }
+    /// Both words of every use of an option that takes two.
+    fn pairs(&self, name: &str) -> Vec<(&str, &str)> {
+        self.named.iter().filter(|x| x.0 == name).map(|(_, v)| (v[0].as_str(), v[1].as_str())).collect()
     }
     fn need(&self, name: &str) -> Result<&str> {
         self.get(name).ok_or(format!("{name} is missing"))
@@ -221,6 +228,10 @@ fn structured(case: &Path, args: &Args) -> Result<()> {
     for p in mesh.patches.iter_mut().filter(|p| want.walls.contains(&p.name)) {
         p.kind = "wall".into();
     }
+    let mirrors = list("--symmetry");
+    for p in mesh.patches.iter_mut().filter(|p| mirrors.contains(&p.name)) {
+        p.kind = "symmetry".into();
+    }
     mesh.write(case)?;
     println!("{said}\n{} hexahedra", mesh.n_cells());
     for p in &mesh.patches {
@@ -270,6 +281,20 @@ fn run() -> Result<()> {
         "layers-start" => return couple::layers_start(&case, args.need("--name")?),
         "layers-finish" => return couple::layers_finish(&case, args.need("--name")?, limits(&args)?),
         "region-store" => return couple::store(&case, args.need("--name")?),
+        "bodies" => {
+            let improve = args.pairs("--improve").first().copied();
+            for w in args.get("--mark").into_iter().chain(improve.into_iter().flat_map(|x| [x.0, x.1])) {
+                number("--mark and --improve", w)?;
+            }
+            let plan = together::Plan {
+                bodies: args.pairs("--body"),
+                cores: args.count("--cores", 1)?,
+                mark: args.get("--mark"),
+                improve,
+            };
+            println!("{}", together::mesh(&case, &plan)?);
+            return Ok(());
+        }
         "couple" => {
             let names: Vec<&str> = args.need("--regions")?.split(',').collect();
             print!("{}", couple::couple(&case, &names)?);
