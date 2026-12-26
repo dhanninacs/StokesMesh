@@ -575,6 +575,38 @@ def bodies_meshed_apart_and_coupled(b):
 
 
 @feature
+def bodies_are_meshed_side_by_side(b):
+    """The same two at the same time, against one after the other."""
+    case = b.work / "together"
+    shutil.rmtree(case, ignore_errors=True)
+    plain = b.mesh("together_plain", "cartesianMesh", "core", "maxCellSize 0.2;")["case"]
+    shutil.copytree(plain / "system", case / "system")
+    (case / "constant/geometry").mkdir(parents=True)
+    head = run_parts.HEAD % "meshDict" + 'surfaceFile "constant/geometry/domain.fms";\n'
+    bodies = (("core", "cartesianMesh", "core", 0.06), ("hole", "tetMesh", "drilled", 0.12))
+    for name, _, part, size in bodies:
+        shutil.copy(b.parts / f"{part}.stl", case / f"constant/geometry/body_{name}.stl")
+        (case / "system" / name).mkdir()
+        (case / "system" / name / "meshDict").write_text(f"{head}maxCellSize {size};\n")
+    words = [w for name, mesher, _, _ in bodies for w in ("--body", name, mesher)]
+    took = {}
+    for cores in (1, 2):
+        start = time.perf_counter()
+        said = run_tool("bodies", case, *words, "--cores", cores, "--mark", 30, "--improve", 65, 3.5)
+        took[cores] = time.perf_counter() - start
+        assert f"2 bodies meshed, {cores} at a time" in said, said
+        assert "do not match" in run_tool("couple", case, "--regions", "core,hole")
+    print(f"    one after the other {took[1]:.1f} s, side by side {took[2]:.1f} s")
+    run_tool("quality", case, "--json", case / "quality.json")
+    close(json.loads((case / "quality.json").read_text())["volume"], 36.0, 1e-4)
+    assert not (case / "bodies").exists() and (case / "log.hole_tetMesh").is_file()
+    (case / "system/hole/meshDict").write_text(head)  # no size: tetMesh stops
+    done = subprocess.run(["stokesmesh", "bodies", case, *words, "--mark", "30"], capture_output=True, text=True)
+    assert done.returncode and "hole: tetMesh failed" in done.stderr, done.stderr[-300:]
+    assert "core: cartesianMesh" in done.stdout, "the other body is still made"
+
+
+@feature
 def plate_where_it_is_drawn(b):
     """A plate on no plane of the mesh: the cells it crosses are cut in two."""
     source = b.mesh("plain", "cartesianMesh", "core", "maxCellSize 0.1;", marked=True)["case"]
