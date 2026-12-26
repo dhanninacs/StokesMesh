@@ -228,6 +228,28 @@ impl<'a> Near<'a> {
         (folds, sum)
     }
 
+    /// Parts of faces that look away from their cell's middle, with the point at `q`: none in a cell that is seen
+    /// whole from there. A point that leaves the body through a flat wall makes some, though the faces as a whole
+    /// still look right and the volume is the same. `cost` has to have been asked for the same place before.
+    fn turned(&self, q: V3) -> usize {
+        let at = |p: u32| if p == self.point { q } else { self.work.points[p as usize] };
+        let mut n = 0;
+        for (cell, middle) in self.cells.iter().zip(&self.middle) {
+            for (f, out) in cell {
+                let face = &self.work.mesh.faces[self.faces[*f as usize].0 as usize];
+                let hub = mean(face.iter().map(|p| at(*p)));
+                let to = sub(hub, middle.0);
+                for i in 0..face.len() {
+                    let (a, b) = (at(face[i]), at(face[(i + 1) % face.len()]));
+                    let area = cross(sub(b, a), sub(hub, a));
+                    let seen = dot(area, to) * if *out { 1.0 } else { -1.0 };
+                    n += usize::from(seen < -1e-9 * norm(area) * norm(to));
+                }
+            }
+        }
+        n
+    }
+
     /// A better place for the point, looked for in steps that get smaller.
     fn settle(&mut self, hold: &Hold, pass: usize) -> Option<V3> {
         let start = self.work.points[self.point as usize];
@@ -235,6 +257,7 @@ impl<'a> Near<'a> {
         if cost.1 <= 0.0 && cost.0 == 0 {
             return None;
         }
+        let turned = self.turned(start);
         let reach = self
             .faces
             .iter()
@@ -256,7 +279,8 @@ impl<'a> Near<'a> {
                     q = nearest_of(triangles, q);
                 }
                 let c = self.cost(q, best.0);
-                if c.0 < best.0 .0 || (c.0 == best.0 .0 && c.1 < best.0 .1 * (1.0 - 1e-3)) {
+                let better = c.0 < best.0 .0 || (c.0 == best.0 .0 && c.1 < best.0 .1 * (1.0 - 1e-3));
+                if better && self.turned(q) <= turned {
                     best = (c, q);
                 }
             }

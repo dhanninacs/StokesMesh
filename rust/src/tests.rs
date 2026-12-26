@@ -944,3 +944,23 @@ fn a_surface_is_shown_as_the_outside_of_one_cell() {
     assert_eq!((m.n_cells(), m.n_internal(), m.faces.len()), (1, 0, s.triangles.len()));
     assert!((m.geometry().cell_volume[0] - 1.0).abs() < 1e-9);
 }
+
+#[test]
+fn repairs_keep_every_point_in_the_body() {
+    // A block whose inner points near one side were pushed about, right up to that side
+    let mut m = block(6);
+    for (i, p) in m.points.iter_mut().enumerate() {
+        if p.iter().all(|x| *x > 1e-9 && *x < 1.0 - 1e-9) {
+            let push = |k: usize| ((i * (7 + 6 * k)) % 11) as f64 / 11.0 - 0.5;
+            *p = [p[0] * 0.55, p[1] + 0.16 * push(1), p[2] + 0.16 * push(2)];
+        }
+    }
+    let limits = improve::Limits { non_orthogonality: 30.0, skewness: 0.6, pyramid: 0.02 };
+    let done = improve::improve(&m, limits, 20, |_| false);
+    assert!(done.bad_before > 50 && done.bad_after < done.bad_before / 2, "{} {}", done.bad_before, done.bad_after);
+    let g = done.mesh.geometry();
+    assert!((g.cell_volume.iter().sum::<f64>() - 1.0).abs() < 1e-12);
+    for p in &done.mesh.points {
+        assert!(p.iter().all(|x| (-1e-12..=1.0 + 1e-12).contains(x)), "outside at {p:?}");
+    }
+}
