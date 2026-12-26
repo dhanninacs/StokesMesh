@@ -54,7 +54,7 @@ void polyMeshGenAddressing::updateGeometry
         vectorField& fAreas = *faceAreasPtr_;
 
         # ifdef USE_OMP
-        # pragma omp parallel for schedule(static)
+        # pragma omp parallel for schedule(dynamic, 5000)
         # endif
         forAll(faces, faceI)
         {
@@ -135,7 +135,7 @@ void polyMeshGenAddressing::updateGeometry
         const cellListPMG& cells = mesh_.cells();
 
         # ifdef USE_OMP
-        # pragma omp parallel for schedule(static)
+        # pragma omp parallel for schedule(dynamic, 5000)
         # endif
         forAll(cells, cellI)
         {
@@ -151,8 +151,8 @@ void polyMeshGenAddressing::updateGeometry
 
             if( update )
             {
-                cellCtrs[cellI] = vector::zero;
-                cellVols[cellI] = 0.0;
+                vector centre(vector::zero);
+                scalar vol(0.0);
 
                 //- estimate position of cell centre
                 vector cEst(vector::zero);
@@ -160,12 +160,19 @@ void polyMeshGenAddressing::updateGeometry
                 forAll(c, fI)
                 {
                     const vector& fc = fCtrs[c[fI]];
-                    if( help::isnan(fc) || Foam::mag(fc) > GREAT )
+                    if( !(magSqr(fc) <= sqr(GREAT)) )
                         continue;
                     cEst += fc;
                     ++nFiniteFaces;
                 }
-                if( nFiniteFaces == 0 ) continue;
+
+                if( nFiniteFaces == 0 )
+                {
+                    cellCtrs[cellI] = centre;
+                    cellVols[cellI] = vol;
+                    continue;
+                }
+
                 cEst /= nFiniteFaces;
 
                 forAll(c, fI)
@@ -173,60 +180,27 @@ void polyMeshGenAddressing::updateGeometry
                     // Skip degenerate faces with non-finite or oversized geometry
                     const vector& fa = fAreas[c[fI]];
                     const vector& fc = fCtrs[c[fI]];
-                    if( Foam::mag(fa) > GREAT || help::isnan(fAreas[c[fI]]) ) continue;
-                    if( Foam::mag(fc) > GREAT || help::isnan(fCtrs[c[fI]]) ) continue;
+                    if( !(magSqr(fa) <= sqr(GREAT)) ) continue;
+                    if( !(magSqr(fc) <= sqr(GREAT)) ) continue;
 
-                    if( own[c[fI]] == cellI )
-                    {
-                        // Calculate 3*face-pyramid volume
-                        const scalar pyr3Vol =
-                            max
-                            (
-                                fAreas[c[fI]] &
-                                (
-                                    fCtrs[c[fI]] -
-                                    cEst
-                                ),
-                                VSMALL
-                            );
+                    // Calculate 3*face-pyramid volume
+                    scalar pyr3Vol = fa & (fc - cEst);
+                    if( own[c[fI]] != cellI )
+                        pyr3Vol = -pyr3Vol;
+                    pyr3Vol = max(pyr3Vol, VSMALL);
 
-                        // Calculate face-pyramid centre
-                        const vector pc =
-                            (3.0/4.0)*fCtrs[c[fI]] + (1.0/4.0)*cEst;
+                    // Calculate face-pyramid centre
+                    const vector pc = (3.0/4.0)*fc + (1.0/4.0)*cEst;
 
-                        // Accumulate volume-weighted face-pyramid centre
-                        cellCtrs[cellI] += pyr3Vol*pc;
+                    // Accumulate volume-weighted face-pyramid centre
+                    centre += pyr3Vol*pc;
 
-                        // Accumulate face-pyramid volume
-                        cellVols[cellI] += pyr3Vol;
-                    }
-                    else
-                    {
-                        // Calculate 3*face-pyramid volume
-                        const scalar pyr3Vol =
-                            max
-                            (
-                                fAreas[c[fI]] &
-                                (
-                                    cEst - fCtrs[c[fI]]
-                                ),
-                                VSMALL
-                            );
-
-                        // Calculate face-pyramid centre
-                        const vector pc =
-                            (3.0/4.0)*fCtrs[c[fI]] + (1.0/4.0)*cEst;
-
-                        // Accumulate volume-weighted face-pyramid centre
-                        cellCtrs[cellI] += pyr3Vol*pc;
-
-                        // Accumulate face-pyramid volume
-                        cellVols[cellI] += pyr3Vol;
-                    }
+                    // Accumulate face-pyramid volume
+                    vol += pyr3Vol;
                 }
 
-                const scalar cellVolGuard = Foam::max(cellVols[cellI], VSMALL);
-                cellCtrs[cellI] /= cellVolGuard;
+                const scalar cellVolGuard = Foam::max(vol, VSMALL);
+                cellCtrs[cellI] = centre / cellVolGuard;
                 cellVols[cellI] = cellVolGuard / 3.0;
             }
         }

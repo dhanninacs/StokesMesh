@@ -29,6 +29,15 @@ cargo test --release --manifest-path rust/Cargo.toml    # the stokesmesh tool
 `run_features.py` has one small case per feature and measures the result in the finished mesh: the height of the first
 layer, the cells across a gap, the volume of a swept body.
 
+## The point optimiser
+
+```bash
+wmake tests/volumeOptimizer && testVolumeOptimizer
+```
+
+It moves ten thousand points with the library's `volumeOptimizer` and with the same method written plainly. The points must
+end at the same place to the last bit, in less than two thirds of the time.
+
 ## The mesh check against checkMesh
 
 ```bash

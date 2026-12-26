@@ -51,20 +51,22 @@ partTetMeshSimplex::partTetMeshSimplex
     const VRWGraph& pt = tm.pointTets();
     
     tets_.setSize(pt.sizeOfRow(pI));
-    label counter(0);
 
-    Map<label> addr(2*pt.sizeOfRow(pI));
+    //- there are few points, so looking through them all is the fastest
+    DynList<label, 128> labels;
     forAllRow(pt, pI, tetI)
     {
         const partTet& tet = tets[pt(pI, tetI)];
+        FixedList<label, 4> addr;
         for(label i=0;i<4;++i)
         {
             const label tpI = tet[i];
-            if( !addr.found(tpI) )
+            addr[i] = labels.containsAtPosition(tpI);
+            if( addr[i] < 0 )
             {
-                addr.insert(tpI, counter);
+                addr[i] = labels.size();
+                labels.append(tpI);
                 pts_.append(points[tpI]);
-                ++counter;
             }
         }
         
@@ -80,10 +82,10 @@ partTetMeshSimplex::partTetMeshSimplex
                 tets_[tetI] =
                     partTet
                     (
-                        addr[tet.b()],
-                        addr[tet.d()],
-                        addr[tet.c()],
-                        addr[tet.a()]
+                        addr[1],
+                        addr[3],
+                        addr[2],
+                        addr[0]
                     );
             } break;
             case 1:
@@ -91,10 +93,10 @@ partTetMeshSimplex::partTetMeshSimplex
                 tets_[tetI] =
                     partTet
                     (
-                        addr[tet.a()],
-                        addr[tet.c()],
-                        addr[tet.d()],
-                        addr[tet.b()]
+                        addr[0],
+                        addr[2],
+                        addr[3],
+                        addr[1]
                     );
             } break;
             case 2:
@@ -102,10 +104,10 @@ partTetMeshSimplex::partTetMeshSimplex
                 tets_[tetI] =
                     partTet
                     (
-                        addr[tet.a()],
-                        addr[tet.d()],
-                        addr[tet.b()],
-                        addr[tet.c()]
+                        addr[0],
+                        addr[3],
+                        addr[1],
+                        addr[2]
                     );
             } break;
             case 3:
@@ -113,10 +115,10 @@ partTetMeshSimplex::partTetMeshSimplex
                 tets_[tetI] =
                     partTet
                     (
-                        addr[tet.a()],
-                        addr[tet.b()],
-                        addr[tet.c()],
-                        addr[tet.d()]
+                        addr[0],
+                        addr[1],
+                        addr[2],
+                        addr[3]
                     );
             } break;
             default:
