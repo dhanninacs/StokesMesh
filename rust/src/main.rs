@@ -19,6 +19,7 @@ mod lists;
 mod mesh;
 mod periodic;
 mod pinch;
+mod quads;
 mod quality;
 mod remesh;
 mod share;
@@ -149,7 +150,7 @@ struct Args {
 fn words_after(option: &str) -> Option<usize> {
     Some(match option {
         "--box" | "--turn" | "--body" | "--improve" | "--on" => 2,
-        "--hold-boundary" | "--times" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" | "--only-surface" | "--regions-apart" => 0,
+        "--hold-boundary" | "--times" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" | "--quads" | "--only-surface" | "--regions-apart" => 0,
         "-o" | "--worst" | "--json" | "--walls" | "--rows" | "--layers" | "--cell-zone" | "--patch" | "--scale"
         | "--about" | "--by" | "--mirror" | "--count" | "--tolerance" | "--thickness" | "--ratio" | "--along"
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
@@ -307,11 +308,16 @@ fn how_to_fill(body: &str, surface: &surface::Surface, shared: &[bool], args: &A
             kinds[i] = kind.into();
         }
     }
-    let count = args.count("--layers", 0)?;
+    // The edge of an even triangle of the usual area
+    let n = surface.triangles.len() as f64;
+    let mean = ((0..surface.triangles.len()).map(|t| norm(surface.area(t))).sum::<f64>() / n * 2.31).sqrt();
+    let quads = args.get("--with") == Some("hexahedra");
+    // Hexahedra as high as they are wide, when nothing is said of layers. Half a square's area is a triangle's
+    let count = args.count("--layers", if quads { 3 } else { 0 })?;
     let mut layers = None;
     if count > 0 {
-        let first = number("--first", args.need("--first")?)?;
-        let ratio = args.number("--ratio", 1.2)?;
+        let first = if quads && args.get("--first").is_none() { 0.93 * mean } else { number("--first", args.need("--first")?)? };
+        let ratio = args.number("--ratio", if quads && args.get("--layers").is_none() { 1.0 } else { 1.2 })?;
         let even = (0..count).map(|k| first * ratio.powi(k as i32)).sum();
         let total = args.number("--thickness", even)?;
         if !(first > 0.0 && ratio >= 1.0 && total >= first) || count > 200 {
@@ -326,14 +332,11 @@ fn how_to_fill(body: &str, surface: &surface::Surface, shared: &[bool], args: &A
     }
     let with = match args.get("--with").unwrap_or("tetrahedra") {
         "tetrahedra" => fill::With::Tetrahedra,
-        "hexcore" => fill::With::Hexcore,
+        "hexcore" | "hexahedra" => fill::With::Hexcore,
         "polyhedra" => fill::With::Polyhedra,
         "poly-hexcore" => fill::With::PolyHexcore,
-        other => return Err(format!("--with {other}: choose tetrahedra, hexcore, polyhedra or poly-hexcore")),
+        other => return Err(format!("--with {other}: choose tetrahedra, hexcore, polyhedra, poly-hexcore or hexahedra")),
     };
-    // The edge of an even triangle of the usual area
-    let n = surface.triangles.len() as f64;
-    let mean = ((0..surface.triangles.len()).map(|t| norm(surface.area(t))).sum::<f64>() / n * 2.31).sqrt();
     let core = fill::core::Wish {
         largest: args.number("--largest", 4.0 * mean)?,
         growth: args.number("--growth", 0.3)?,
@@ -341,7 +344,7 @@ fn how_to_fill(body: &str, surface: &surface::Surface, shared: &[bool], args: &A
     };
     let repair = if args.has("--as-made") { None } else { Some(limits(args)?) };
     let gmsh = args.get("--gmsh").unwrap_or("gmsh").into();
-    Ok(fill::Wish { with, layers, gmsh, kinds, shared: shared.to_vec(), core, repair })
+    Ok(fill::Wish { with, layers, quads, gmsh, kinds, shared: shared.to_vec(), core, repair })
 }
 
 /// A volume mesh from a surface mesh that is kept as it is.
@@ -376,6 +379,9 @@ fn fill_volume(case: &Path, args: &Args) -> Result<()> {
 /// Several bodies, each filled from the one surface mesh they share.
 fn fill_bodies(case: &Path, args: &Args) -> Result<()> {
     fill::par::use_threads(args.count("--cores", 0)?);
+    if args.get("--with") == Some("hexahedra") {
+        return Err("Hexahedra have squares on the walls, which a body behind them cannot share: choose another --with".into());
+    }
     let length = number("--length", args.need("--length")?)?;
     if length <= 0.0 {
         return Err("--length has to be above zero".into());
@@ -943,7 +949,14 @@ fn on_surface(command: &str, args: &Args) -> Result<()> {
                     .collect::<Result<_>>()?,
                 growth: args.number("--growth", 0.3)?,
             };
-            let (new, left) = skin::unfold(&remesh::remesh(&s, &wish));
+            if args.has("--quads") && (!wish.on.is_empty() || wish.turn > 0.0) {
+                return Err("Squares have one --length everywhere: leave --on and --bend out".into());
+            }
+            let even = if args.has("--quads") { quads::squares(&s, &wish) } else { remesh::remesh(&s, &wish) };
+            let (new, left) = skin::unfold(&even);
+            if args.has("--quads") {
+                println!("{}", quads::report(&new, wish.angle));
+            }
             if left > 0 {
                 println!("{left} pairs of triangles are folded onto each other");
             }

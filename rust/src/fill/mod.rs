@@ -34,6 +34,8 @@ pub enum With {
 pub struct Wish {
     pub with: With,
     pub layers: Option<layers::Wish>,
+    /// Pairs of triangles that make a square carry hexahedra where there are layers.
+    pub quads: bool,
     pub gmsh: String,
     /// The type each solid's patch gets.
     pub kinds: Vec<String>,
@@ -173,7 +175,7 @@ fn fill_from(case: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>, 
     };
     let front = Front { layers: grown.layers, rims: grown.rims, ..front };
     let (mut parts, mut cells) = match wish.with {
-        With::Tetrahedra | With::Hexcore => tetrahedra(&tets, &front, core.as_ref()),
+        With::Tetrahedra | With::Hexcore => tetrahedra(&tets, &front, core.as_ref(), wish.quads),
         With::Polyhedra | With::PolyHexcore => dual::polyhedra(&tets, &front, core.as_ref(), &mut points, 30.0, &wish.shared, cut),
     };
     if let Some(c) = core.filter(|_| wish.with == With::Hexcore) {
@@ -203,12 +205,74 @@ fn fill_from(case: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>, 
     Ok((mesh, said))
 }
 
-/// Prisms in the layers and tetrahedra in the rest, with their faces towards the cubes.
-fn tetrahedra(tets: &Tets, front: &Front, core: Option<&core::Core>) -> (Parts, usize) {
+/// A triangle's corners, or those of the square it makes with another. The two triangles meet at the second and fourth.
+fn outline(t: [u32; 3], other: Option<[u32; 3]>) -> Vec<u32> {
+    let Some(q) = other else { return t.to_vec() };
+    let k = (0..3).find(|k| !q.contains(&t[*k])).unwrap();
+    vec![t[k], t[(k + 1) % 3], q.into_iter().find(|c| !t.contains(c)).unwrap(), t[(k + 2) % 3]]
+}
+
+/// Whether the hexahedron over a square of the wall, level `k`, has its middle well inside all its faces.
+fn sound(front: &Front, l: &layers::Layers, own: &[u32], k: usize, count: usize) -> bool {
+    let at = |c: usize, k: usize| l.columns[own[c % 4] as usize][k];
+    let mut faces: Vec<Vec<u32>> = vec![(0..4).map(|c| at(c, k)).collect()];
+    faces.extend((0..4).map(|c| vec![at(c + 1, k), at(c, k), at(c, k + 1), at(c + 1, k + 1)]));
+    if k + 1 < count {
+        faces.push((0..4).rev().map(|c| at(c, k + 1)).collect());
+    } else {
+        faces.push([0, 3, 1].map(|c| at(c, k + 1)).to_vec());
+        faces.push([1, 3, 2].map(|c| at(c, k + 1)).to_vec());
+    }
+    let shape: Vec<(V3, V3)> = faces.iter().map(|f| face_geometry(&front.points, f)).collect();
+    // A thin cell's middle is close to its large faces: against its height, not its size
+    let high = (0..4).map(|c| dist(front.points[at(c, k) as usize], front.points[at(c, k + 1) as usize])).fold(f64::MAX, f64::min);
+    let size = (norm(shape[0].1) * high).cbrt();
+    high > 0.0 && dual::depth(&shape) * size > 0.25 * high && {
+        let turn = dot(unit(shape[0].1), unit(mul(shape[5].1, -1.0)));
+        turn > 0.7 && (k + 1 < count || dot(unit(shape[5].1), unit(shape[6].1)) > 0.9)
+    }
+}
+
+/// Prisms, or hexahedra, in the layers and tetrahedra in the rest, with their faces towards the cubes.
+fn tetrahedra(tets: &Tets, front: &Front, core: Option<&core::Core>, quads: bool) -> (Parts, usize) {
     let n = tets.corners.len();
     let count = front.layers.as_ref().map_or(0, |l| l.columns[0].len() - 1);
-    let cubes = n + front.layers.as_ref().map_or(0, |l| l.triangles.len() * count);
-    let prism = |j: usize, k: usize| (n + j * count + k) as u32;
+    // Two triangles that make a square have one stack of cells
+    let with = match &front.layers {
+        Some(l) if quads => {
+            let foot = |c: u32| l.columns[c as usize][0];
+            let wall = Surface {
+                points: front.points.clone(),
+                triangles: l.triangles.iter().map(|t| t.map(foot)).collect(),
+                solid: l.patch.clone(),
+                names: vec![],
+            };
+            let mut with = crate::quads::pairs(&wall, 20.0, 0.3);
+            let bad = par::map(with.len(), |j| {
+                let own = with[j].filter(|o| *o as usize > j).map(|o| outline(l.triangles[j], Some(l.triangles[o as usize])));
+                own.is_some_and(|own| !(0..count).all(|k| sound(front, l, &own, k, count)))
+            });
+            for j in (0..bad.len()).filter(|j| bad[*j]) {
+                let o = with[j].take().unwrap();
+                with[o as usize] = None;
+            }
+            with
+        }
+        _ => vec![None; front.layers.as_ref().map_or(0, |l| l.triangles.len())],
+    };
+    let mut stack: Vec<usize> = vec![];
+    let mut stacks = 0;
+    for (j, o) in with.iter().enumerate() {
+        stack.push(match o {
+            Some(o) if (*o as usize) < j => stack[*o as usize],
+            _ => {
+                stacks += 1;
+                stacks - 1
+            }
+        });
+    }
+    let cubes = n + stacks * count;
+    let prism = |j: usize, k: usize| (n + stack[j] * count + k) as u32;
     let mut parts = Parts::default();
     for part in par::ranges(n, 1024, |r| {
         let mut parts = Parts::default();
@@ -240,16 +304,17 @@ fn tetrahedra(tets: &Tets, front: &Front, core: Option<&core::Core>) -> (Parts, 
         [a[k], b[k], b[k + 1], a[k + 1]]
     };
     for (j, t) in l.triangles.iter().enumerate() {
-        for k in 0..count {
-            let at = |k: usize| t.map(|c| l.columns[c as usize][k]);
-            if k == 0 {
-                parts.face(&at(0), prism(j, 0), PATCH | l.patch[j]);
-            } else {
-                parts.face(&at(k), prism(j, k), prism(j, k - 1));
-            }
+        let own = with[j].map(|o| l.triangles[o as usize]);
+        let outline = outline(*t, own);
+        for k in 0..if with[j].is_some_and(|o| (o as usize) < j) { 0 } else { count } {
+            let at: Vec<u32> = outline.iter().map(|c| l.columns[*c as usize][k]).collect();
+            parts.face(&at, prism(j, k), if k == 0 { PATCH | l.patch[j] } else { prism(j, k - 1) });
         }
         for e in 0..3 {
             let (a, b) = (t[e], t[(e + 1) % 3]);
+            if own.is_some_and(|q| q.contains(&a) && q.contains(&b)) {
+                continue;
+            }
             if let Some((other, _)) = sides.remove(&(b, a)) {
                 for k in 0..count {
                     // Seen from outside the wall is at the bottom and runs the other way
@@ -268,5 +333,5 @@ fn tetrahedra(tets: &Tets, front: &Front, core: Option<&core::Core>) -> (Parts, 
             parts.face(&quad(b, a, k), prism(j as usize, k), PATCH | patch);
         }
     }
-    (parts, n + l.triangles.len() * count)
+    (parts, cubes)
 }
