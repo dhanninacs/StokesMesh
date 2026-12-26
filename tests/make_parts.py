@@ -303,6 +303,9 @@ def main(folder):
     ends = [np.array([t for t in f]) for f in tube.values()]
     low = min(float(np.min(np.array(f)[..., 2])) for f in ends)
     add("tube", {("tube_to_shell" if k == "wall" else k): f for k, f in tube.items()})
+    # A step of 0.004 over half the top, as a careless CAD model has
+    step = [(0, 0), (2, 0), (2, 1.004), (1, 1.004), (1, 1), (0, 1)]
+    add("sliver", *turned(*prism(step, [(0, 4, 5), (0, 1, 4), (1, 2, 4), (2, 3, 4)], 1.0)))
     add("shell_and_tube", *box((-1.0, -1.0, low), (1.0, 1.0, low + 3.0)))
     (folder / "parts.json").write_text(json.dumps(facts, indent=1))
     for name, f in facts.items():

@@ -26,6 +26,7 @@ Description
 \*---------------------------------------------------------------------------*/
 
 #include "volumeReport.H"
+#include "surfaceFitting.H"
 #include "flatCellRemover.H"
 #include "plainLayers.H"
 #include "diagnosticFile.H"
@@ -2657,7 +2658,8 @@ void cartesianMeshGenerator::mapMeshToSurface()
 
     //- pre-map mesh surface
     meshSurfaceMapper mapper(mse, *octreePtr_);
-    mapper.preMapVertices(0);
+    const surfaceFitting fitting(meshDict_, 0);
+    mapper.preMapVertices(fitting.passes, fitting.step, fitting.largestMove);
     surfaceProjectionLineage("afterPreMapVertices");
 
     //- map mesh surface on the geometry surface
@@ -2814,7 +2816,7 @@ void cartesianMeshGenerator::optimiseMeshSurface()
     // legacy behaviour until independently validated.
     optimizer.enableTransactionalFeatureOptimization();
 
-    optimizer.optimizeSurface();
+    optimizer.optimizeSurface(surfaceFitting(meshDict_, 0).smoothing);
 }
 
 void cartesianMeshGenerator::detectGapPoints

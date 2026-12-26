@@ -607,6 +607,96 @@ def bodies_are_meshed_side_by_side(b):
 
 
 @feature
+def fitted_in_smaller_steps(b):
+    """The way to the surface set by hand: the same surface is met, by other cells."""
+    gentle = "surfaceFitting { passes 5; step 0.3; largestMove 0.2; smoothing 15; }"
+    for mesher in ("cartesianMesh", "tetMesh", "pMesh"):
+        size = "maxCellSize 0.12;"
+        usual = b.mesh(f"fit_usual_{mesher}", mesher, "dented", size, marked=True, ok=False)
+        fitted = b.mesh(f"fit_gentle_{mesher}", mesher, "dented", f"{size} {gentle}", marked=True)
+        keys = ("non_ortho", "skew", "volume_error_pct")
+        print(f"    {mesher}: " + ", ".join(f"{k} {usual[k]} -> {fitted[k]}" for k in keys))
+        assert "Surface fitting: 5 passes, step 0.3, 15 rounds" in (fitted["case"] / "log.mesh").read_text()
+        assert abs(fitted["volume_error_pct"]) < abs(usual["volume_error_pct"]) + 0.2
+        assert (usual["non_ortho"], usual["skew"]) != (fitted["non_ortho"], fitted["skew"])
+    run_parts.CASES["fit_bad"] = ("cartesianMesh", "dented", True, f"{size} surfaceFitting {{ step 2; }}")
+    said = run_parts.run("fit_bad", b.parts, b.work, b.facts, 4, 600)
+    assert said["exit"] and "step is above 0" in said["error"], said
+
+
+@feature
+def cells_along_a_tilted_patch(b):
+    """A tilted part turned to the grid and its mesh turned back: cubes, where the grid cut it at a slant before."""
+    tilted = b.mesh("slant", "cartesianMesh", "ell", "maxCellSize 0.1;", marked=True)
+    case = b.work / "aligned"
+    shutil.rmtree(case, ignore_errors=True)
+    shutil.copytree(tilted["case"] / "system", case / "system")
+    (case / "constant/geometry").mkdir(parents=True)
+    surface = case / "constant/geometry/domain.stl"
+    shutil.copy(b.parts / "ell.stl", surface)
+    assert "Turned by" in run_tool("surface-align", surface, "-o", surface, "--patch", "bottom")
+    head = run_parts.HEAD % "meshDict" + 'surfaceFile "constant/geometry/domain.fms";\n'
+    (case / "system/meshDict").write_text(f"{head}maxCellSize 0.1;\n")
+    for program in (["surfaceFeatureEdges", "constant/geometry/domain.stl", "constant/geometry/domain.fms", "-angle", "30"], ["cartesianMesh"]):
+        done = subprocess.run(program, cwd=case, capture_output=True, text=True)
+        assert done.returncode == 0, done.stdout[-600:]
+    run_tool("align-back", case, "--surface", surface)
+    log = subprocess.run(["checkMesh"], cwd=case, capture_output=True, text=True).stdout
+    found = []
+    for text in ((tilted["case"] / "log.check").read_text(), log):
+        whole, hexes = (int(re.search(rf"\n\s+{k}:\s+(\d+)", text).group(1)) for k in ("cells", "hexahedra"))
+        found.append((whole - hexes, float(re.search(r"non-orthogonality Max: \S+ average: ([\d.]+)", text).group(1))))
+    print(f"    cells that are not hexahedra, average non-orthogonality: {found[0]} -> {found[1]}")
+    assert "Mesh OK" in log and found[1][0] < 0.1 * found[0][0] and found[1][1] < 0.5 * found[0][1]
+    close(cells(case)[1].sum(), 3.0, 1e-6)
+    points = np.array(read(case)[0])
+    for corner in b.facts["ell"]["corners"]:
+        assert np.min(np.linalg.norm(points - corner, axis=1)) < 1e-6, "not turned back to where it was"
+
+
+@feature
+def flat_bodies_joined(b):
+    """Two domains in 2D: one cell through each, coupled at the line they share."""
+    case = b.work / "flat"
+    shutil.rmtree(case, ignore_errors=True)
+    plain = b.mesh("flat_plain", "cartesianMesh", "core", "maxCellSize 0.2;")["case"]
+    shutil.copytree(plain / "system", case / "system")
+    (case / "constant/geometry").mkdir(parents=True)
+    head = run_parts.HEAD % "meshDict" + 'surfaceFile "constant/geometry/domain.fms";\n'
+    for name, part, size in (("core", "core", 0.05), ("hole", "drilled", 0.1)):
+        surface = case / f"constant/geometry/body_{name}.stl"
+        run_tool("sweep-prepare", b.parts / f"{part}.stl", "-o", surface, "--size", 0.1, "--direction", "0,0,1")
+        (case / "system" / name).mkdir()
+        (case / "system" / name / "meshDict").write_text(f"{head}maxCellSize {size};\n")
+    run_tool("bodies", case, "--body", "core", "cartesian2DMesh", "--body", "hole", "cartesian2DMesh", "--mark", 30, "--cores", 2)
+    said = run_tool("couple", case, "--regions", "core,hole")
+    assert "do not match" in said, said
+    log = subprocess.run(["checkMesh"], cwd=case, capture_output=True, text=True).stdout
+    assert "Mesh OK" in log and "Mesh has 2 geometric (non-empty/wedge) directions" in log, log[-1500:]
+    boundary = (case / "constant/core/polyMesh/boundary").read_text()
+    assert "mappedWall" in boundary and "empty" in boundary
+    centres, volumes = cells(case)
+    assert len(np.unique(np.round(centres[:, 2], 6))) == 1, "one cell through"
+    close(volumes.sum() / (centres[0, 2] * 2), 9.0, 1e-6)
+
+
+@feature
+def tiny_steps_pinched_out(b):
+    """A step of 0.004 on a part in cells of 0.1."""
+    surface = b.work / "pinched.stl"
+    said = run_tool("surface-pinch", b.parts / "sliver.stl", "-o", surface, "--size", 0.02)
+    assert said.startswith("2 short edges") or ", 0 left" in said, said
+    check = json.loads(run_tool("surface-check", surface))
+    assert check["closed"] and check["crossings"] == 0 and check["turned_edges"] == 0, check
+    close(check["volume"], b.facts["sliver"]["volume"], 0.004)
+    shutil.copy(surface, b.parts / "sliver_pinched.stl")
+    b.facts["sliver_pinched"] = {"volume": check["volume"], "corners": []}
+    before = b.mesh("sliver", "tetMesh", "sliver", "maxCellSize 0.1;", marked=True, ok=False)
+    after = b.mesh("sliver_pinched", "tetMesh", "sliver_pinched", "maxCellSize 0.1;", marked=True)
+    print(f"    non-orthogonality {before['non_ortho']} -> {after['non_ortho']}, faults before: {before['faults']}")
+
+
+@feature
 def plate_where_it_is_drawn(b):
     """A plate on no plane of the mesh: the cells it crosses are cut in two."""
     source = b.mesh("plain", "cartesianMesh", "core", "maxCellSize 0.1;", marked=True)["case"]

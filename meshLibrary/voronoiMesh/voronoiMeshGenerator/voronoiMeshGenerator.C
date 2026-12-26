@@ -26,6 +26,7 @@ Description
 \*---------------------------------------------------------------------------*/
 
 #include "volumeReport.H"
+#include "surfaceFitting.H"
 #include "flatCellRemover.H"
 #include "plainLayers.H"
 #include "voronoiMeshGenerator.H"
@@ -94,7 +95,8 @@ void voronoiMeshGenerator::mapMeshToSurface()
 
     //- map mesh surface on the geometry surface
     meshSurfaceMapper mapper(*msePtr, *octreePtr_);
-    mapper.preMapVertices();
+    const surfaceFitting fitting(meshDict_, 3);
+    mapper.preMapVertices(fitting.passes, fitting.step, fitting.largestMove);
     mapper.mapVerticesOntoSurface();
 
     # ifdef DEBUG
@@ -137,7 +139,7 @@ void voronoiMeshGenerator::optimiseMeshSurface()
 {
     meshSurfaceEngine mse(mesh_);
     meshSurfaceOptimizer surfOptimiser(mse, *octreePtr_);
-    surfOptimiser.optimizeSurface();
+    surfOptimiser.optimizeSurface(surfaceFitting(meshDict_, 3).smoothing);
     surfOptimiser.untangleSurface();
 
     # ifdef DEBUG

@@ -451,7 +451,7 @@ fn one_layer_becomes_a_body() {
     layer = edit::keep_cells(&layer, &keep, "topEmptyFaces").unwrap();
     let at = sweep::heights(5, 1.3, true);
     assert!((at[1] - (1.0 - at[4])).abs() < 1e-12 && (at[2] - at[1]) / at[1] > 1.29);
-    let m = sweep::finish(&layer, &s, &w, &at).unwrap();
+    let m = sweep::finish(&layer, &s, &w, &at, None).unwrap();
     sound(&m, 1.0);
     assert_eq!(m.n_cells(), 45);
     let sizes: std::collections::BTreeMap<_, _> = m.patches.iter().map(|p| (p.name.as_str(), p.size)).collect();
@@ -698,4 +698,60 @@ fn a_turned_box_is_filled_exactly_and_holds_a_zone() {
         assert!(dot(n, sub(g.face_centre[*f as usize], middle)) > 0.0);
     }
     assert!(blocks::build(&s, &vec![], &blocks::Want { most: 100, ..wanted(0.1, 0.0, &[]) }).unwrap_err().contains("over the limit"));
+}
+
+/// A 2 x 2 x 1 box with a step of `h` over half its top.
+fn stepped(h: f64) -> crate::surface::Surface {
+    let lines = [[0.0, 0.0], [2.0, 0.0], [2.0, 1.0 + h], [1.0, 1.0 + h], [1.0, 1.0], [0.0, 1.0]];
+    let (mut s, n) = (crate::surface::Surface { names: vec!["walls".into()], ..Default::default() }, lines.len() as u32);
+    for z in [0.0, 2.0] {
+        s.points.extend(lines.iter().map(|p| [p[0], p[1], z]));
+    }
+    let caps = [[0, 4, 5], [0, 1, 4], [1, 2, 4], [2, 3, 4]];
+    s.triangles.extend(caps.map(|t: [u32; 3]| [t[0], t[2], t[1]]));
+    s.triangles.extend(caps.map(|t| t.map(|i| i + n)));
+    for i in 0..n {
+        let j = (i + 1) % n;
+        s.triangles.extend([[i, j, j + n], [i, j + n, i + n]]);
+    }
+    s.solid = vec![0; s.triangles.len()];
+    s
+}
+
+#[test]
+fn a_tiny_step_is_pinched_out() {
+    let s = stepped(0.01);
+    assert!((s.volume() - 4.02).abs() < 1e-12);
+    let (new, said) = crate::pinch::pinch(&s, 0.05, 30.0);
+    assert_eq!(said.left, 0, "{said:?}");
+    let c = crate::surface::check(&new);
+    assert!(c.open_edges == 0 && c.crowded_edges == 0 && c.turned_edges == 0);
+    assert!((new.volume() - 4.0).abs() < 0.03, "{}", new.volume());
+    let shortest = new.edges().keys().map(|(a, b)| dist(new.points[*a as usize], new.points[*b as usize])).fold(f64::MAX, f64::min);
+    assert!(shortest > 0.05);
+    let (same, said) = crate::pinch::pinch(&stepped(0.2), 0.05, 30.0);
+    assert_eq!((said.edges, said.narrow, same.triangles.len()), (0, 0, s.triangles.len()), "a real step stays");
+}
+
+#[test]
+fn a_tilted_patch_is_turned_to_an_axis_and_back() {
+    let mut s = stepped(0.2);
+    for t in 0..s.triangles.len() {
+        let a = unit(s.area(t));
+        s.solid[t] = u32::from(a[1] < -0.9); // the bottom, 2 x 2
+    }
+    s.names = vec!["walls".into(), "bottom".into()];
+    for p in &mut s.points {
+        *p = turn(turn(*p, [0.0, 0.0, 1.0], 0.3), [1.0, 0.0, 0.0], 0.2);
+    }
+    let (new, frame) = crate::align::align(&s, "bottom").unwrap();
+    assert!((crate::align::angle(&frame) - 20.57).abs() < 0.1, "{}", crate::align::angle(&frame));
+    for t in 0..new.triangles.len() {
+        assert!(unit(new.area(t)).iter().all(|x| x.abs() < 1e-9 || (x.abs() - 1.0).abs() < 1e-9));
+    }
+    assert!((new.volume() - s.volume()).abs() < 1e-9);
+    let mut mesh = Mesh { points: new.points.clone(), ..block(1) };
+    crate::align::back(&mut mesh, &frame);
+    assert!(mesh.points.iter().zip(&s.points).all(|(a, b)| dist(*a, *b) < 1e-12));
+    assert!(crate::align::align(&s, "walls").unwrap_err().contains("not flat"));
 }

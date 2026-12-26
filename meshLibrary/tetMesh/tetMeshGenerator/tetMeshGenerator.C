@@ -26,6 +26,7 @@ Description
 \*---------------------------------------------------------------------------*/
 
 #include "volumeReport.H"
+#include "surfaceFitting.H"
 #include "flatCellRemover.H"
 #include "plainLayers.H"
 #include "tetMeshGenerator.H"
@@ -87,7 +88,11 @@ void tetMeshGenerator::mapMeshToSurface()
     meshSurfaceEngine* msePtr = new meshSurfaceEngine(mesh_);
 
     //- map mesh surface on the geometry surface
-    meshSurfaceMapper(*msePtr, *octreePtr_).mapVerticesOntoSurface();
+    const surfaceFitting fitting(meshDict_, 0);
+    meshSurfaceMapper mapper(*msePtr, *octreePtr_);
+    if( fitting.passes > 0 )
+        mapper.preMapVertices(fitting.passes, fitting.step, fitting.largestMove);
+    mapper.mapVerticesOntoSurface();
 
     //- untangle surface faces
     meshSurfaceOptimizer(*msePtr, *octreePtr_).untangleSurface();
@@ -113,7 +118,10 @@ void tetMeshGenerator::mapEdgesAndCorners()
 void tetMeshGenerator::optimiseMeshSurface()
 {
     meshSurfaceEngine mse(mesh_);
-    meshSurfaceOptimizer(mse, *octreePtr_).optimizeSurface();
+    meshSurfaceOptimizer(mse, *octreePtr_).optimizeSurface
+    (
+        surfaceFitting(meshDict_, 0).smoothing
+    );
 }
 
 void tetMeshGenerator::finishMapping()

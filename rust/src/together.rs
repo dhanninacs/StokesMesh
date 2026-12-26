@@ -14,7 +14,7 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 /// The programs a body may be meshed by.
-const MESHERS: [&str; 3] = ["cartesianMesh", "tetMesh", "pMesh"];
+const MESHERS: [&str; 4] = ["cartesianMesh", "tetMesh", "pMesh", "cartesian2DMesh"];
 
 pub struct Plan<'a> {
     /// Each region and its mesher.

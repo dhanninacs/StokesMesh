@@ -46,7 +46,11 @@ namespace Foam
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
-void meshSurfaceMapper2D::preMapVertices(const label nIterations)
+void meshSurfaceMapper2D::preMapVertices
+(
+    const label nIterations,
+    const scalar step
+)
 {
     Info << "Smoothing mesh surface before mapping. Iteration:" << flush;
 
@@ -205,7 +209,7 @@ void meshSurfaceMapper2D::preMapVertices(const label nIterations)
             );
 
             pMap.z() = p.z();
-            point newP = 0.5 * (pMap + p);
+            point newP = p + step * (pMap - p);
 
             surfaceModifier.moveBoundaryVertexNoUpdate(bp[e.start()], newP);
             newP.z() = points[e.end()].z();

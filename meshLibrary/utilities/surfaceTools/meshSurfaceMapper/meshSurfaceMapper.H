@@ -436,7 +436,12 @@ public:
 
         //- a combination of mapping and smoothing intended for better
         //- feature capturing
-        void preMapVertices(const label nIterations = 3);
+        void preMapVertices
+        (
+            const label nIterations = 3,
+            const scalar step = 0.5,
+            const scalar largestMove = VGREAT
+        );
 
         //- Constrained surface smoothing: redistributes single-patch
         //- boundary points using patch-aware Laplacian smoothing.
