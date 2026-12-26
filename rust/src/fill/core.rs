@@ -26,6 +26,9 @@ impl Hasher for Quick {
         self.0 = y ^ (y >> 29);
     }
 }
+/// Cubes are at least this long, in edges of the triangles nearest to them: finer ones would only add cells.
+const SHORTEST: f64 = 0.7;
+
 type Places<T> = HashMap<u64, T, BuildHasherDefault<Quick>>;
 
 #[derive(Clone, Copy)]
@@ -107,15 +110,30 @@ pub fn fill(front: &Surface, wish: &Wish, points: &mut Vec<V3>) -> Option<Core> 
         return None;
     }
     let place = |p: [f64; 3]| [0, 1, 2].map(|k| origin[k] + unit_size * p[k]);
+    // For cubes of 1, 2, 4 ... units the triangles short enough to have cubes of that size beside them. Without any
+    // of these in reach it is no use to go on halving, as along a far wall of large triangles.
+    let short: Vec<Surface> = (0..=most.trailing_zeros())
+        .map(|k| {
+            let chosen: Vec<usize> =
+                (0..length.len()).filter(|t| (1i64 << k) as f64 * unit_size >= SHORTEST * length[*t]).collect();
+            Surface {
+                points: front.points.clone(),
+                triangles: chosen.iter().map(|t| front.triangles[*t]).collect(),
+                solid: chosen.iter().map(|t| front.solid[*t]).collect(),
+                names: front.names.clone(),
+            }
+        })
+        .collect();
+    let short: Vec<Option<Tree>> = short.iter().map(|s| (!s.triangles.is_empty()).then(|| Tree::new(s))).collect();
 
     fn visit(
         at: P,
         c: i64,
         inside: bool,
-        of: &(Tree, &[f64], &Wish, f64, f64, &(dyn Fn(V3) -> V3 + Sync)),
+        of: &(Tree, &[f64], &Wish, f64, f64, &(dyn Fn(V3) -> V3 + Sync), &[Option<Tree>]),
         out: &mut Vec<(u64, u32)>,
     ) {
-        let (tree, length, wish, unit_size, largest, place) = of;
+        let (tree, length, wish, unit_size, largest, place, short) = of;
         let size = c as f64 * unit_size;
         let half = 0.8661 * size;
         let p = place(at.map(|x| x as f64 + 0.5 * c as f64));
@@ -131,20 +149,26 @@ pub fn fill(front: &Surface, wish: &Wish, points: &mut Vec<V3>) -> Option<Core> 
         if inside {
             let wanted = (l + wish.growth * d).min(*largest);
             // As far as the nearest of its corners, in rows of what lies between
-            // Cubes finer than the surface would only add cells
-            if size >= 0.7 * l && size <= 1.05 * wanted && d - half >= 0.8 * wish.rows * l.max(0.5 * size) {
+            if size >= SHORTEST * l && size <= 1.05 * wanted && d - half >= 0.8 * wish.rows * l.max(0.5 * size) {
                 out.push((pack(at), c as u32));
                 return;
             }
         }
         if c > 1 {
             let h = c / 2;
+            if (h as f64 * unit_size) < SHORTEST * l {
+                // What is nearest to a point of this cube is no further from its middle than this
+                let reach = 1.0001 * (d + 2.0 * half);
+                if short[h.trailing_zeros() as usize].as_ref().and_then(|s| s.nearest(p, reach)).is_none() {
+                    return;
+                }
+            }
             for i in 0..8i64 {
                 visit([at[0] + h * (i & 1), at[1] + h * (i >> 1 & 1), at[2] + h * (i >> 2)], h, inside, of, out);
             }
         }
     }
-    let of = (tree, &length[..], wish, unit_size, largest, &place as &(dyn Fn(V3) -> V3 + Sync));
+    let of = (tree, &length[..], wish, unit_size, largest, &place as &(dyn Fn(V3) -> V3 + Sync), &short[..]);
     let roots = (count[0] * count[1] * count[2]) as usize;
     let found = par::map_each(roots, |i| {
         let i = i as i64;

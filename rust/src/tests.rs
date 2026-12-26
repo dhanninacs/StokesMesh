@@ -874,6 +874,20 @@ fn what_is_filled_behind_the_surface_is_dropped() {
 }
 
 #[test]
+fn cubes_do_not_halve_for_nothing_along_a_wall_of_large_triangles() {
+    // A box five hundred times as large as the one in its middle. Halving down to the small one's size all along the
+    // large one's walls takes minutes.
+    let mut front = remesh::remesh(&skin(1), &wish(0.25));
+    let (n, small) = (front.points.len() as u32, front.clone());
+    front.points.extend(small.points.iter().map(|p| p.map(|x| 0.5 + (x - 0.5) / 500.0)));
+    front.triangles.extend(small.triangles.iter().map(|t| [t[0] + n, t[2] + n, t[1] + n]));
+    front.solid.extend(&small.solid);
+    let wish = fill::core::Wish { largest: 0.25, growth: 0.3, rows: 0.5 };
+    let core = fill::core::fill(&front, &wish, &mut front.points.clone()).unwrap();
+    assert!(core.cells > 1000, "{}", core.cells);
+}
+
+#[test]
 fn cubes_have_a_closed_outside() {
     let s = skin(1);
     for (length, largest) in [(0.12, 0.1), (0.05, 0.2), (0.04, 0.3)] {
