@@ -132,6 +132,14 @@ fn away(normals: &[V3]) -> V3 {
     best.1
 }
 
+/// What one round leaves to the next, which has to redo only what comes out differently.
+struct Kept {
+    steps: Vec<Vec<f64>>,
+    levels: Vec<Vec<V3>>,
+    /// How many levels of cells were all right.
+    sound: usize,
+}
+
 impl Zone<'_> {
     fn inward(&self, at: &[V3], t: usize) -> V3 {
         let [a, b, c] = self.triangles[t].map(|p| at[p as usize]);
@@ -149,13 +157,50 @@ impl Zone<'_> {
         q
     }
 
-    /// All levels for these heights, and the columns where a cell would be turned inside out.
-    fn grow(&self, wall: &[V3], steps: &[Vec<f64>]) -> (Vec<Vec<V3>>, BTreeSet<u32>) {
-        let mut levels = vec![wall.to_vec()];
+    /// The triangles round these columns, in order.
+    fn round(&self, columns: &[u32]) -> Vec<u32> {
+        let mut out: Vec<u32> = columns.iter().flat_map(|c| self.around[*c as usize].iter().copied()).collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// These columns and those up to `rings` triangles away, in order.
+    fn beside(&self, mut columns: Vec<u32>, rings: usize) -> Vec<u32> {
+        for _ in 0..rings {
+            columns.extend(self.round(&columns).iter().flat_map(|t| self.triangles[*t as usize]));
+            columns.sort_unstable();
+            columns.dedup();
+        }
+        columns
+    }
+
+    /// All levels for these heights, up to the first with cells that would be turned inside out, and the columns of those.
+    fn grow(&self, kept: &mut Kept, steps: Vec<Vec<f64>>) -> BTreeSet<u32> {
+        const PASSES: usize = 4;
+        // Columns that differ from the round before
+        let mut moved: Vec<u32> = vec![];
         for k in 0..steps[0].len() {
-            let at = levels.last().unwrap();
-            let normals: Vec<V3> = par::map(self.triangles.len(), |t| unit(self.inward(at, t)));
-            let way: Vec<(V3, f64, f64)> = par::map(at.len(), |c| {
+            let again = k + 1 < kept.levels.len();
+            let (todo, wide) = if again {
+                let mut first = self.beside(moved, 1);
+                first.extend((0..steps.len() as u32).filter(|c| steps[*c as usize][k] != kept.steps[*c as usize][k]));
+                // A pass of smoothing carries a difference one column on, and needs the columns next to it
+                let todo = self.beside(first, PASSES);
+                let wide = self.beside(todo.clone(), PASSES);
+                (todo, wide)
+            } else {
+                let all: Vec<u32> = (0..steps.len() as u32).collect();
+                (all.clone(), all)
+            };
+            let at = &kept.levels[k];
+            let mut normals = vec![[0.0; 3]; self.triangles.len()];
+            let near = self.round(&wide);
+            for (t, n) in near.iter().zip(par::map(near.len(), |i| unit(self.inward(at, near[i] as usize)))) {
+                normals[*t as usize] = n;
+            }
+            let way: Vec<(V3, f64, f64)> = par::map(wide.len(), |i| {
+                let c = wide[i] as usize;
                 let list: Vec<V3> = self.around[c].iter().map(|t| normals[*t as usize]).collect();
                 let mut d = away(&list);
                 for _ in 0..2 {
@@ -169,32 +214,51 @@ impl Zone<'_> {
                 let least = list.iter().map(|n| dot(*n, d)).fold(1.0, f64::min);
                 (d, 1.0 / least.max(0.5), least)
             });
-            let mut new: Vec<V3> = par::map(at.len(), |c| {
+            let mut new = kept.levels[if again { k + 1 } else { k }].clone();
+            let put = |new: &mut Vec<V3>, list: Vec<V3>| wide.iter().zip(list).for_each(|(c, p)| new[*c as usize] = p);
+            let list = par::map(wide.len(), |i| {
+                let c = wide[i] as usize;
                 if steps[c][k] <= 0.0 {
                     return at[c];
                 }
-                let p = add(at[c], mul(way[c].0, way[c].1 * steps[c][k]));
+                let p = add(at[c], mul(way[i].0, way[i].1 * steps[c][k]));
                 if self.slides[c].is_empty() { p } else { self.onto(p, c) }
             });
-            for _ in 0..4 {
-                new = par::map(at.len(), |c| {
+            put(&mut new, list);
+            for _ in 0..PASSES {
+                let list = par::map(wide.len(), |i| {
+                    let c = wide[i] as usize;
                     if self.near[c].is_empty() || steps[c][k] <= 0.0 {
                         return new[c];
                     }
                     let d = sub(mean(self.near[c].iter().map(|n| new[*n as usize])), new[c]);
-                    let d = sub(d, mul(way[c].0, dot(d, way[c].0)));
+                    let d = sub(d, mul(way[i].0, dot(d, way[i].0)));
                     // Slowly, and never so far that the columns lean over
                     let most = 0.15 * steps[c][k];
                     let p = add(new[c], mul(d, 0.4 * (most / (0.4 * norm(d)).max(1e-300)).min(1.0)));
                     let p = if self.slides[c].is_empty() { p } else { self.onto(p, c) };
                     // On a sharp edge a column leans far over already: it must not lie down on one side
                     let e = unit(sub(p, at[c]));
-                    let low = way[c].2.min(0.35);
+                    let low = way[i].2.min(0.35);
                     if self.around[c].iter().any(|t| dot(normals[*t as usize], e) < low) { new[c] } else { p }
                 });
+                put(&mut new, list);
             }
-            let bad: BTreeSet<u32> = par::map(self.triangles.len(), |t| {
-                let top = self.inward(&new, t);
+            if again {
+                let level = &mut kept.levels[k + 1];
+                moved = todo.iter().copied().filter(|c| new[*c as usize] != level[*c as usize]).collect();
+                for c in &moved {
+                    level[*c as usize] = new[*c as usize];
+                }
+            } else {
+                moved = vec![];
+                kept.levels.push(new);
+            }
+            let (at, new) = (&kept.levels[k], &kept.levels[k + 1]);
+            let look = if k < kept.sound { self.round(&todo) } else { (0..self.triangles.len() as u32).collect() };
+            let bad: BTreeSet<u32> = par::map(look.len(), |i| {
+                let t = look[i] as usize;
+                let top = self.inward(new, t);
                 let base = self.inward(at, t);
                 let ok = dot(unit(top), unit(base)) > 0.4
                     && norm(top) > 0.05 * norm(base)
@@ -208,12 +272,14 @@ impl Zone<'_> {
             .flatten()
             .flatten()
             .collect();
-            levels.push(new);
             if !bad.is_empty() {
-                return (levels, bad);
+                kept.levels.truncate(k + 2);
+                (kept.steps, kept.sound) = (steps, k);
+                return bad;
             }
         }
-        (levels, BTreeSet::new())
+        (kept.steps, kept.sound) = (steps, kept.levels.len() - 1);
+        BTreeSet::new()
     }
 }
 
@@ -413,18 +479,25 @@ pub fn grow(surface: &Surface, wish: &Wish) -> Result<Front> {
         }
     }
     even(&mut share);
+    let mut kept = Kept { steps: vec![], levels: vec![wall.clone()], sound: 0 };
+    let mut last: Vec<f64> = vec![];
     for round in 0.. {
-        let steps: Vec<Vec<f64>> = share.iter().map(|s| heights(wish.count, wish.first, wish.total * s)).collect();
-        let (levels, mut bad) = zone.grow(&wall, &steps);
+        let steps: Vec<Vec<f64>> = par::map(share.len(), |c| match last.get(c) {
+            Some(s) if *s == share[c] => kept.steps[c].clone(),
+            _ => heights(wish.count, wish.first, wish.total * share[c]),
+        });
+        last.clone_from(&share);
+        let mut bad = zone.grow(&mut kept, steps);
+        let levels = &kept.levels;
         let mut made = None;
         if bad.is_empty() && round < 60 {
-            bad = stubs(&zone, &levels, &share);
+            bad = stubs(&zone, levels, &share);
             for c in &bad {
                 share[*c as usize] = 0.0;
             }
         }
         if bad.is_empty() {
-            let front = close(surface, &zone, &levels, &feet, &rim, &on, &wish.held)?;
+            let front = close(surface, &zone, levels, &feet, &rim, &on, &wish.held)?;
             let whole = Surface {
                 points: front.points.clone(),
                 triangles: front.triangles.clone(),
@@ -611,4 +684,49 @@ fn close(
         }
     }
     Ok(Front { points, triangles, from, layers: Some(layers), rims })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn levels_that_were_kept_are_those_made_afresh() {
+        // A bumpy sheet whose columns get shorter here and there from round to round, as when cells are bad
+        let n = 40;
+        let at = |i: usize, j: usize| (i * (n + 1) + j) as u32;
+        let wall: Vec<V3> = (0..(n + 1) * (n + 1))
+            .map(|c| [(c / (n + 1)) as f64, (c % (n + 1)) as f64, ((c * 7919) % 13) as f64 * 0.04])
+            .collect();
+        let squares = (0..n * n).map(|s| (s / n, s % n));
+        let triangles: Vec<[u32; 3]> = squares
+            .flat_map(|(i, j)| [[at(i, j), at(i + 1, j + 1), at(i + 1, j)], [at(i, j), at(i, j + 1), at(i + 1, j + 1)]])
+            .collect();
+        let mut around = vec![vec![]; wall.len()];
+        let mut near = vec![vec![]; wall.len()];
+        for (i, t) in triangles.iter().enumerate() {
+            for k in 0..3 {
+                around[t[k] as usize].push(i as u32);
+                near[t[k] as usize].push(t[(k + 1) % 3]);
+            }
+        }
+        let zone = Zone { triangles, around, near, slides: vec![vec![]; wall.len()], openings: vec![] };
+        let fresh = || Kept { steps: vec![], levels: vec![wall.clone()], sound: 0 };
+        let mut kept = fresh();
+        let mut share = vec![1.0; wall.len()];
+        let (mut failed, mut passed) = (0, 0);
+        for round in 0..30 {
+            let steps: Vec<Vec<f64>> = share.iter().map(|s| heights(6, 0.1, 1.6 * s)).collect();
+            let mut other = fresh();
+            let bad = zone.grow(&mut kept, steps.clone());
+            assert_eq!(bad, zone.grow(&mut other, steps), "round {round}");
+            assert!(kept.levels == other.levels, "round {round}");
+            if bad.is_empty() { passed += 1 } else { failed += 1 }
+            for c in bad {
+                share[c as usize] *= 0.7;
+            }
+            share[(round * 271) % wall.len()] *= 0.5;
+        }
+        assert!(failed > 3 && passed > 3, "{failed} {passed}");
+    }
 }
