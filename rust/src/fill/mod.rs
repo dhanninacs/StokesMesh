@@ -1,0 +1,206 @@
+//! A volume mesh built up from a surface mesh that stays as it is: layers, then what fills the rest.
+
+pub mod assemble;
+pub mod core;
+pub mod dual;
+pub mod gmsh;
+pub mod layers;
+pub mod par;
+pub mod tets;
+
+use crate::mesh::*;
+use crate::surface::*;
+use assemble::{Parts, PATCH};
+use layers::{From, Front};
+use std::path::Path;
+use std::time::Instant;
+use tets::{Tets, FACE};
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum With {
+    Tetrahedra,
+    /// Cubes inside, tetrahedra between them and the surface.
+    Hexcore,
+    Polyhedra,
+    /// Cubes inside, polyhedra between them and the surface.
+    PolyHexcore,
+}
+
+pub struct Wish {
+    pub with: With,
+    pub layers: Option<layers::Wish>,
+    pub gmsh: String,
+    pub walls: Vec<bool>,
+    pub core: core::Wish,
+}
+
+/// The front's pieces as shells, and the volumes they enclose.
+fn volumes(front: &Front) -> Result<(Vec<gmsh::Shell>, Vec<gmsh::Volume>)> {
+    let whole = Surface {
+        points: front.points.clone(),
+        triangles: front.triangles.clone(),
+        solid: vec![0; front.triangles.len()],
+        names: vec![String::new()],
+    };
+    let (count, piece) = whole.pieces();
+    let mut shells: Vec<Surface> = (0..count).map(|_| Surface { points: whole.points.clone(), ..Default::default() }).collect();
+    for (t, p) in piece.iter().enumerate() {
+        shells[*p as usize].triangles.push(whole.triangles[t]);
+        shells[*p as usize].solid.push(0);
+    }
+    let size: Vec<f64> = shells.iter().map(Surface::volume).collect();
+    let mut out: Vec<gmsh::Volume> = vec![];
+    for (i, v) in size.iter().enumerate() {
+        if *v > 0.0 {
+            out.push(gmsh::Volume { outer: i, holes: vec![] });
+        }
+    }
+    for (i, v) in size.iter().enumerate() {
+        if *v <= 0.0 {
+            let p = whole.points[shells[i].triangles[0][0] as usize];
+            // The smallest outer shell round it
+            let round = out
+                .iter_mut()
+                .filter(|o| Tree::new(&shells[o.outer]).winding(p) > 0.5)
+                .min_by(|a, b| size[a.outer].total_cmp(&size[b.outer]))
+                .ok_or(format!("Part of the surface faces the wrong way at ({:.6} {:.6} {:.6})", p[0], p[1], p[2]))?;
+            round.holes.push(i);
+        }
+    }
+    if out.is_empty() {
+        return Err("The surface encloses nothing. Try surface-orient".into());
+    }
+    Ok((shells.into_iter().map(|s| gmsh::Shell { triangles: s.triangles }).collect(), out))
+}
+
+pub fn fill(case: &Path, surface: &Surface, wish: &Wish) -> Result<(Mesh, String)> {
+    let start = Instant::now();
+    let mut said = String::new();
+    let mut lap = start;
+    let mut time = |said: &mut String, what: &str| {
+        *said += &format!("  {what:<28} {:.2} s\n", lap.elapsed().as_secs_f64());
+        lap = Instant::now();
+    };
+    let front = match &wish.layers {
+        Some(l) => layers::grow(surface, l)?,
+        None => layers::none(surface),
+    };
+    time(&mut said, "layers");
+    let mut front = front;
+    let mut core = None;
+    if matches!(wish.with, With::Hexcore | With::PolyHexcore) {
+        let inside = Surface {
+            points: front.points.clone(),
+            triangles: front.triangles.clone(),
+            solid: vec![0; front.triangles.len()],
+            names: vec![String::new()],
+        };
+        core = core::fill(&inside, &wish.core, &mut front.points);
+        if let Some(c) = &core {
+            front.triangles.extend(&c.triangles);
+            front.from.extend(c.polygon.iter().map(|q| From::Core(*q)));
+        }
+        time(&mut said, "cubes");
+    }
+    let (shells, volumes) = volumes(&front)?;
+    let mut points = front.points.clone();
+    let made = gmsh::fill(&case.join("constant/fill"), &wish.gmsh, &mut points, &shells, &volumes, None)?;
+    time(&mut said, "filling");
+    let tets = Tets::new(&points, made, &front.triangles)?;
+    let (mut parts, mut cells) = match wish.with {
+        With::Tetrahedra | With::Hexcore => tetrahedra(&tets, &front, core.as_ref()),
+        With::Polyhedra | With::PolyHexcore => dual::polyhedra(&tets, &front, core.as_ref(), &mut points, 30.0),
+    };
+    if let Some(c) = core.filter(|_| wish.with == With::Hexcore) {
+        let mut inner = c.inner;
+        for s in &mut inner.sides {
+            *s = (s.0 + cells as u32, s.1 + cells as u32);
+        }
+        parts.append(inner);
+        cells += c.cells;
+    }
+    let patches = surface
+        .names
+        .iter()
+        .enumerate()
+        .map(|(i, n)| Patch {
+            name: n.clone(),
+            kind: if wish.walls[i] { "wall" } else { "patch" }.into(),
+            extra: vec![],
+            start: 0,
+            size: 0,
+        })
+        .collect();
+    let mesh = parts.finish(points, cells, patches);
+    time(&mut said, "putting together");
+    said += &format!("  {:<28} {:.2} s\n", "in all", start.elapsed().as_secs_f64());
+    Ok((mesh, said))
+}
+
+/// Prisms in the layers and tetrahedra in the rest, with their faces towards the cubes.
+fn tetrahedra(tets: &Tets, front: &Front, core: Option<&core::Core>) -> (Parts, usize) {
+    let n = tets.corners.len();
+    let count = front.layers.as_ref().map_or(0, |l| l.columns[0].len() - 1);
+    let cubes = n + front.layers.as_ref().map_or(0, |l| l.triangles.len() * count);
+    let prism = |j: usize, k: usize| (n + j * count + k) as u32;
+    let mut parts = Parts::default();
+    for part in par::ranges(n, 1024, |r| {
+        let mut parts = Parts::default();
+        for i in r {
+            for k in 0..4 {
+                let f = FACE[k].map(|c| tets.corners[i][c]);
+                let o = tets.near[i][k];
+                if o & PATCH != 0 {
+                    let into = match front.from[(o & !PATCH) as usize] {
+                        From::Patch(p) => PATCH | p,
+                        From::Layer(j) => prism(j as usize, count - 1),
+                        From::Core(q) => cubes as u32 + core.unwrap().cell[q as usize],
+                    };
+                    parts.face(&f, i as u32, into);
+                } else if o > i as u32 {
+                    parts.face(&f, i as u32, o);
+                }
+            }
+        }
+        parts
+    }) {
+        parts.append(part);
+    }
+    let Some(l) = &front.layers else { return (parts, n) };
+    // Sides between prisms, or on the opening the layers slide along
+    let mut sides: std::collections::HashMap<(u32, u32), (u32, bool)> = Default::default();
+    let quad = |a: u32, b: u32, k: usize| {
+        let (a, b) = (&l.columns[a as usize], &l.columns[b as usize]);
+        [a[k], b[k], b[k + 1], a[k + 1]]
+    };
+    for (j, t) in l.triangles.iter().enumerate() {
+        for k in 0..count {
+            let at = |k: usize| t.map(|c| l.columns[c as usize][k]);
+            if k == 0 {
+                parts.face(&at(0), prism(j, 0), PATCH | l.patch[j]);
+            } else {
+                parts.face(&at(k), prism(j, k), prism(j, k - 1));
+            }
+        }
+        for e in 0..3 {
+            let (a, b) = (t[e], t[(e + 1) % 3]);
+            if let Some((other, _)) = sides.remove(&(b, a)) {
+                for k in 0..count {
+                    // Seen from outside the wall is at the bottom and runs the other way
+                    let q = quad(b, a, k);
+                    parts.face(&q, prism(j, k), prism(other as usize, k));
+                }
+            } else {
+                sides.insert((a, b), (j as u32, true));
+            }
+        }
+    }
+    for ((a, b), (j, _)) in sides {
+        let p = [a, b].map(|c| *l.columns[c as usize].last().unwrap());
+        let patch = front.rim(p[0], p[1]);
+        for k in 0..count {
+            parts.face(&quad(b, a, k), prism(j as usize, k), PATCH | patch);
+        }
+    }
+    (parts, n + l.triangles.len() * count)
+}

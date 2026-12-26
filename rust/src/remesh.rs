@@ -184,16 +184,23 @@ pub struct Wish {
     pub turn: f64,
     pub shortest: f64,
     pub passes: usize,
+    /// Another length on these solids, by number, growing by `growth` times the distance away from them.
+    pub on: Vec<(u32, f64)>,
+    pub growth: f64,
 }
 
-pub fn remesh(surface: &Surface, wish: &Wish) -> Surface {
-    let tree = Tree::new(surface);
-    let (mut w, bend) = Work::with_bends(surface, wish.angle);
-    // Kept edges as they were, to slide along
-    let lines: Vec<[V3; 2]> = w.kept.iter().map(|(a, b)| [*a, *b].map(|p| surface.points[p as usize])).collect();
+/// What a surface that is being changed has to follow: the one it was made from, its kept edges and the lengths wanted.
+pub struct Guide<'a> {
+    tree: &'a Tree<'a>,
+    to_line: Box<dyn Fn(V3) -> V3 + 'a>,
+    length_at: Box<dyn Fn(V3) -> f64 + Sync + 'a>,
+}
+
+/// The nearest place on a set of lines, from places not much further away than `reach`.
+fn along<'a>(lines: Vec<[V3; 2]>, reach: f64) -> Box<dyn Fn(V3) -> V3 + 'a> {
     let mut line_box: HashMap<[i64; 3], Vec<usize>> = HashMap::new();
-    let cell = 2.0 * wish.length;
-    let at = |p: V3| p.map(|x| (x / cell).floor() as i64);
+    let cell = 2.0 * reach;
+    let at = move |p: V3| p.map(|x| (x / cell).floor() as i64);
     for (i, [a, b]) in lines.iter().enumerate() {
         let steps = (dist(*a, *b) / (0.5 * cell)).ceil().max(1.0) as usize;
         for k in 0..=steps {
@@ -203,7 +210,7 @@ pub fn remesh(surface: &Surface, wish: &Wish) -> Surface {
             }
         }
     }
-    let to_line = |p: V3| -> V3 {
+    Box::new(move |p: V3| -> V3 {
         let c = at(p);
         let mut best = (f64::MAX, p);
         for x in -1..=1 {
@@ -222,7 +229,28 @@ pub fn remesh(surface: &Surface, wish: &Wish) -> Surface {
             }
         }
         best.1
-    };
+    })
+}
+
+pub fn remesh(surface: &Surface, wish: &Wish) -> Surface {
+    let tree = Tree::new(surface);
+    let (mut w, bend) = Work::with_bends(surface, wish.angle);
+    // Kept edges as they were, to slide along
+    let lines: Vec<[V3; 2]> = w.kept.iter().map(|(a, b)| [*a, *b].map(|p| surface.points[p as usize])).collect();
+    let apart: Vec<(Surface, f64)> = wish
+        .on
+        .iter()
+        .map(|(s, length)| {
+            let mut part = surface.clone();
+            part.triangles = (0..surface.triangles.len())
+                .filter(|t| surface.solid[*t] == *s)
+                .map(|t| surface.triangles[t])
+                .collect();
+            part.solid = vec![0; part.triangles.len()];
+            (part, *length)
+        })
+        .collect();
+    let near: Vec<(Tree, f64)> = apart.iter().map(|(s, l)| (Tree::new(s), *l)).collect();
     // Length wanted at a place, from how the surface bends there, growing slowly away from tight bends
     let bends: Vec<(V3, f64)> = if wish.turn > 0.0 {
         surface
@@ -244,6 +272,15 @@ pub fn remesh(surface: &Surface, wish: &Wish) -> Surface {
     let length_at = |p: V3| -> f64 {
         let c = bin(p);
         let mut l = wish.length;
+        for (tree, on) in &near {
+            if *on < l {
+                let reach = (l - on) / wish.growth.max(1e-3);
+                l = tree.nearest(p, reach).map_or(l, |x| l.min(on + wish.growth * x.2));
+            } else if tree.nearest(p, 1e-6 * on).is_some() {
+                // Longer than elsewhere, but only on the solid itself
+                l = *on;
+            }
+        }
         for x in -1..=1 {
             for y in -1..=1 {
                 for z in -1..=1 {
@@ -255,13 +292,28 @@ pub fn remesh(surface: &Surface, wish: &Wish) -> Surface {
         }
         l
     };
-
+    let longest = wish.on.iter().map(|x| x.1).fold(wish.length, f64::max);
+    let guide = Guide { tree: &tree, to_line: along(lines, longest), length_at: Box::new(length_at) };
     for _ in 0..wish.passes {
+        guide.pass(&mut w, &BTreeSet::new());
+    }
+    w.surface(surface)
+}
+
+impl<'a> Guide<'a> {
+    pub fn new(tree: &'a Tree<'a>, lines: Vec<[V3; 2]>, reach: f64, length_at: impl Fn(V3) -> f64 + Sync + 'a) -> Guide<'a> {
+        Guide { tree, to_line: along(lines, reach), length_at: Box::new(length_at) }
+    }
+
+    /// Split, remove, swap and smooth once. The edges in `still` stay as they are; their points are to be held.
+    pub fn pass(&self, w: &mut Work, still: &BTreeSet<(u32, u32)>) {
+        let (tree, to_line, length_at) = (self.tree, &self.to_line, &self.length_at);
         // Split long edges, the longest first
         loop {
             let mut long: Vec<(f64, (u32, u32))> = w
                 .edges()
                 .into_iter()
+                .filter(|e| !still.contains(e))
                 .filter_map(|(a, b)| {
                     let (p, q) = (w.points[a as usize], w.points[b as usize]);
                     let r = dist(p, q) / length_at(mul(add(p, q), 0.5));
@@ -293,7 +345,7 @@ pub fn remesh(surface: &Surface, wish: &Wish) -> Surface {
             let (stay, go) = if w.hold[a as usize] >= w.hold[b as usize] { (a, b) } else { (b, a) };
             let (hs, hg) = (w.hold[stay as usize], w.hold[go as usize]);
             let on = w.kept.contains(&pair(a, b));
-            if hg == Hold::Corner || (hg == Hold::Edge && !on) {
+            if hg == Hold::Corner || (hg == Hold::Edge && !on) || still.contains(&(a, b)) {
                 continue;
             }
             // The two may only share the points across the edge, or the surface would fold onto itself
@@ -393,6 +445,4 @@ pub fn remesh(surface: &Surface, wish: &Wish) -> Surface {
             }
         }
     }
-
-    w.surface(surface)
 }

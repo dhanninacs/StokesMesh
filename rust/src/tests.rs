@@ -389,7 +389,7 @@ fn a_sheet_gets_a_thickness() {
 #[test]
 fn triangles_are_made_even() {
     let s = skin(1);
-    let wish = remesh::Wish { length: 0.12, angle: 30.0, turn: 0.0, shortest: 0.01, passes: 6 };
+    let wish = remesh::Wish { length: 0.12, angle: 30.0, turn: 0.0, shortest: 0.01, passes: 6, on: vec![], growth: 0.3 };
     let r = remesh::remesh(&s, &wish);
     closed(&r);
     assert!((r.volume() - 1.0).abs() < 1e-9, "volume {}", r.volume());

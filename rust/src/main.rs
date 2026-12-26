@@ -8,6 +8,7 @@ mod couple;
 mod cut;
 mod edit;
 mod export;
+mod fill;
 mod fit;
 mod hdf5;
 mod improve;
@@ -124,13 +125,14 @@ struct Args {
 /// How many words follow each option.
 fn words_after(option: &str) -> Option<usize> {
     Some(match option {
-        "--box" | "--turn" | "--body" | "--improve" => 2,
+        "--box" | "--turn" | "--body" | "--improve" | "--on" => 2,
         "--hold-boundary" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" => 0,
         "-o" | "--worst" | "--json" | "--walls" | "--rows" | "--layers" | "--cell-zone" | "--patch" | "--scale"
         | "--about" | "--by" | "--mirror" | "--count" | "--tolerance" | "--thickness" | "--ratio" | "--along"
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
         | "--fluent" | "--cgns" | "--non-orthogonality" | "--skewness" | "--pyramid" | "--passes" | "--around"
-        | "--hold" | "--within" | "--wall" | "--regions" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--radius" | "--to" | "--first" | "--zones" | "--most" | "--symmetry" | "--cores" | "--mark" | "--flat" => 1,
+        | "--hold" | "--within" | "--wall" | "--regions" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--radius" | "--to" | "--first" | "--zones" | "--most" | "--symmetry" | "--cores" | "--mark" | "--flat"
+        | "--with" | "--gmsh" | "--growth" | "--largest" => 1,
         _ => return None,
     })
 }
@@ -265,6 +267,56 @@ fn tolerance(args: &Args, mesh: &Mesh) -> Result<f64> {
     args.number("--tolerance", (0.1 * shortest).clamp(1e-9 * dist(low, high), 1e-2 * dist(low, high)))
 }
 
+/// A volume mesh from a surface mesh that is kept as it is.
+fn fill_volume(case: &Path, args: &Args) -> Result<()> {
+    let surface = surface::Surface::read(Path::new(args.need("--surface")?))?;
+    fill::par::use_threads(args.count("--cores", 0)?);
+    let mut walls = vec![false; surface.names.len()];
+    for name in args.get("--walls").into_iter().flat_map(|w| w.split(',')) {
+        let i = surface.names.iter().position(|n| n == name).ok_or(format!("There is no solid {name}"))?;
+        walls[i] = true;
+    }
+    let count = args.count("--layers", 0)?;
+    let layers = if count > 0 {
+        let first = number("--first", args.need("--first")?)?;
+        let ratio = args.number("--ratio", 1.2)?;
+        let even = (0..count).map(|k| first * ratio.powi(k as i32)).sum();
+        let total = args.number("--thickness", even)?;
+        if !(first > 0.0 && ratio >= 1.0 && total >= first) || count > 200 {
+            return Err("Layers need --first above zero, --ratio of at least 1 and --thickness not below --first".into());
+        }
+        if !walls.contains(&true) {
+            return Err("--layers needs --walls: the solids they grow from".into());
+        }
+        Some(fill::layers::Wish { walls: walls.clone(), count, first, total })
+    } else {
+        None
+    };
+    let with = match args.get("--with").unwrap_or("tetrahedra") {
+        "tetrahedra" => fill::With::Tetrahedra,
+        "hexcore" => fill::With::Hexcore,
+        "polyhedra" => fill::With::Polyhedra,
+        "poly-hexcore" => fill::With::PolyHexcore,
+        other => return Err(format!("--with {other}: choose tetrahedra, hexcore, polyhedra or poly-hexcore")),
+    };
+    let mean = {
+        let n = surface.triangles.len() as f64;
+        (surface.triangles.iter().enumerate().map(|(t, _)| norm(surface.area(t))).sum::<f64>() / n * 2.31).sqrt()
+    };
+    let core = fill::core::Wish {
+        largest: args.number("--largest", 4.0 * mean)?,
+        growth: args.number("--growth", 0.3)?,
+        rows: args.number("--rows", 2.0)?,
+    };
+    let wish = fill::Wish { with, layers, gmsh: args.get("--gmsh").unwrap_or("gmsh").into(), walls, core };
+    let (mesh, said) = fill::fill(case, &surface, &wish)?;
+    print!("{said}");
+    let to = args.get("-o").map_or(case.to_path_buf(), PathBuf::from);
+    mesh.write(&to)?;
+    println!("{} cells, {} faces, {} points written to {}", mesh.n_cells(), mesh.faces.len(), mesh.points.len(), to.display());
+    Ok(())
+}
+
 fn run() -> Result<()> {
     let mut words: Vec<String> = std::env::args().skip(1).collect();
     if words == ["--version"] {
@@ -283,6 +335,7 @@ fn run() -> Result<()> {
     let case = PathBuf::from(args.plain(0, "The case folder")?);
     match command.as_str() {
         "blocks" => return structured(&case, &args),
+        "fill" => return fill_volume(&case, &args),
         "region-start" => return couple::start(&case, args.need("--name")?),
         "layers-start" => return couple::layers_start(&case, args.need("--name")?),
         "layers-finish" => return couple::layers_finish(&case, args.need("--name")?, limits(&args)?),
@@ -773,6 +826,15 @@ fn on_surface(command: &str, args: &Args) -> Result<()> {
                 turn: args.number("--bend", 0.0)?,
                 shortest: args.number("--shortest", 0.1 * length)?,
                 passes: args.count("--passes", 6)?,
+                on: args
+                    .pairs("--on")
+                    .into_iter()
+                    .map(|(name, l)| {
+                        let s = s.names.iter().position(|n| n == name).ok_or(format!("There is no solid {name}"))?;
+                        Ok((s as u32, number("--on", l)?))
+                    })
+                    .collect::<Result<_>>()?,
+                growth: args.number("--growth", 0.3)?,
             };
             return write(&remesh::remesh(&s, &wish));
         }
