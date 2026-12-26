@@ -9,6 +9,10 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// HXT's mesh depends on how many threads share the work, so that is the same on every computer. More than these gain
+/// little.
+const THREADS: usize = 2;
+
 pub struct Shell {
     /// Pointing out of the volume to be filled.
     pub triangles: Vec<[u32; 3]>,
@@ -87,14 +91,17 @@ pub fn fill(
         let list: Vec<String> = std::iter::once(&v.outer).chain(&v.holes).map(|s| (s + 1).to_string()).collect();
         script += &format!("Volume({}) = {{{}}};\n", i + 1, list.join(", "));
     }
-    script += "Mesh.MshFileVersion = 2.2;\nMesh.Binary = 1;\nMesh.SaveAll = 1;\nMesh.Algorithm3D = 10;\nMesh.Renumber = 0;\n";
-    script += sizes.unwrap_or("");
-    std::fs::write(folder.join("fill.geo"), script).map_err(fail)?;
+    // Gmsh takes a fifth of the time to write this version that it takes for 2.2
+    script += "Mesh.MshFileVersion = 4.1;\nMesh.Binary = 1;\nMesh.SaveAll = 1;\nMesh.Algorithm3D = 10;\nMesh.Renumber = 0;\n";
     // Few triangles do not keep several threads busy
-    let threads = par::threads().min(1 + count / 20_000);
+    script += &format!("Mesh.MaxNumThreads3D = {};\n", THREADS.min(1 + count / 20_000));
+    script += sizes.unwrap_or("");
+    // Last, as a Gmsh too old to know it goes no further in here
+    script += "Mesh.Reproducible = 1;\n";
+    std::fs::write(folder.join("fill.geo"), script).map_err(fail)?;
     let program = find(program);
     let log = Command::new(&program)
-        .args(["fill.geo", "-3", "-nt", &threads.to_string(), "-o", "filled.msh", "-v", "4"])
+        .args(["fill.geo", "-3", "-nt", &par::threads().to_string(), "-o", "filled.msh", "-v", "4"])
         .current_dir(folder)
         // Threads that wait would otherwise keep the cores from those that work
         .env("OMP_WAIT_POLICY", "passive")
@@ -103,7 +110,7 @@ pub fn fill(
     let text = String::from_utf8_lossy(&log.stdout).into_owned() + &String::from_utf8_lossy(&log.stderr);
     std::fs::write(folder.join("log.gmsh"), &text).map_err(fail)?;
     let said = || {
-        let lines: Vec<&str> = text.lines().filter(|l| l.contains("Error")).take(3).collect();
+        let lines: Vec<&str> = text.lines().filter(|l| l.contains("Error") && !l.contains("Reproducible")).take(3).collect();
         if lines.is_empty() { "see its log".to_string() } else { lines.join("; ") }
     };
     let bytes = std::fs::read(folder.join("filled.msh")).map_err(|_| format!("Gmsh made no mesh: {}", said()))?;
@@ -118,41 +125,42 @@ pub fn fill(
     Ok(tetrahedra)
 }
 
-fn read(bytes: &[u8], points: &mut Vec<V3>, sent: &[V3], used: &[u32]) -> Option<Vec<[u32; 4]>> {
+/// The tetrahedra in a binary file of version 4.1.
+pub fn read(bytes: &[u8], points: &mut Vec<V3>, sent: &[V3], used: &[u32]) -> Option<Vec<[u32; 4]>> {
     let find = |from: usize, what: &[u8]| -> Option<usize> {
         bytes[from..].windows(what.len()).position(|w| w == what).map(|i| from + i + what.len())
     };
-    let line = |from: usize| -> Option<(usize, usize)> {
-        let end = from + bytes[from..].iter().position(|b| *b == b'\n')?;
-        Some((std::str::from_utf8(&bytes[from..end]).ok()?.trim().parse().ok()?, end + 1))
-    };
     let int = |at: usize| Some(i32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
+    let long = |at: usize| Some(u64::from_le_bytes(bytes.get(at..at + 8)?.try_into().ok()?) as usize);
     // A point is known again by its exact coordinates, whatever number it was given
     let bits = |p: V3| p.map(f64::to_bits);
     let known: HashMap<[u64; 3], u32> = used.iter().map(|p| (bits(sent[*p as usize]), *p)).collect();
-    let (count, mut at) = line(find(0, b"$Nodes\n")?)?;
-    let mut number = vec![];
-    for _ in 0..count {
-        let id = int(at)? as usize;
-        let mut p = [0.0; 3];
-        for (k, x) in p.iter_mut().enumerate() {
-            *x = f64::from_le_bytes(bytes.get(at + 4 + 8 * k..at + 12 + 8 * k)?.try_into().ok()?);
+    // Version 4.1 has blocks, one for each surface or volume, after four numbers of which the first counts them
+    let mut at = find(0, b"$Nodes\n")?;
+    let blocks = long(at)?;
+    let mut number = vec![u32::MAX; long(at + 24)?.checked_add(1).filter(|n| *n <= bytes.len())?];
+    at += 32;
+    for _ in 0..blocks {
+        let (parameters, count) = (int(at + 8)?, long(at + 12)?);
+        at += 20;
+        let size = count.checked_mul(32).filter(|_| parameters == 0)?;
+        let (ids, places) = bytes.get(at..at.checked_add(size)?)?.split_at(8 * count);
+        for (id, place) in ids.chunks_exact(8).zip(places.chunks_exact(24)) {
+            let p = [0, 8, 16].map(|k| f64::from_le_bytes(place[k..k + 8].try_into().unwrap()));
+            *number.get_mut(u64::from_le_bytes(id.try_into().unwrap()) as usize)? = known.get(&bits(p)).copied().unwrap_or_else(|| {
+                points.push(p);
+                points.len() as u32 - 1
+            });
         }
-        at += 28;
-        if number.len() <= id {
-            number.resize(id + 1, u32::MAX);
-        }
-        number[id] = known.get(&bits(p)).copied().unwrap_or_else(|| {
-            points.push(p);
-            points.len() as u32 - 1
-        });
+        at += size;
     }
-    let (count, mut at) = line(find(at, b"$Elements\n")?)?;
+    at = find(at, b"$Elements\n")?;
+    let blocks = long(at)?;
+    at += 32;
     let mut tetrahedra = vec![];
-    let mut seen = 0;
-    while seen < count {
-        let (kind, many, tags) = (int(at)?, int(at + 4)? as usize, int(at + 8)? as usize);
-        at += 12;
+    for _ in 0..blocks {
+        let (kind, count) = (int(at + 8)?, long(at + 12)?);
+        at += 20;
         let nodes = match kind {
             1 => 2,
             2 => 3,
@@ -160,17 +168,21 @@ fn read(bytes: &[u8], points: &mut Vec<V3>, sent: &[V3], used: &[u32]) -> Option
             15 => 1,
             _ => return None,
         };
-        for _ in 0..many {
-            if kind == 4 {
-                let mut t = [0u32; 4];
-                for (k, p) in t.iter_mut().enumerate() {
-                    *p = *number.get(int(at + 4 * (1 + tags + k))? as usize)?;
-                }
-                tetrahedra.push(t);
+        let size = count.checked_mul(8 * (1 + nodes))?;
+        let block = bytes.get(at..at.checked_add(size)?)?;
+        at += size;
+        if kind == 4 {
+            let made = par::map(count, |i| {
+                [8, 16, 24, 32].map(|k| {
+                    let id = u64::from_le_bytes(block[40 * i + k..40 * i + k + 8].try_into().unwrap());
+                    number.get(id as usize).copied().unwrap_or(u32::MAX)
+                })
+            });
+            if made.iter().flatten().any(|p| *p == u32::MAX) {
+                return None;
             }
-            at += 4 * (1 + tags + nodes);
+            tetrahedra.extend(made);
         }
-        seen += many;
     }
     Some(tetrahedra)
 }

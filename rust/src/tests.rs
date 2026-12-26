@@ -944,6 +944,88 @@ fn cubes_have_a_closed_outside() {
 }
 
 #[test]
+fn work_shared_out_gives_what_one_core_gives() {
+    let mut x = 1u64;
+    let list: Vec<(u64, u32)> = (0..100_000u32)
+        .map(|i| {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (x >> 50, i)
+        })
+        .collect();
+    let mut sorted = list.clone();
+    sorted.sort_unstable();
+    let front = remesh::remesh(&skin(1), &wish(0.03));
+    assert!(front.triangles.len() > 8192, "{}", front.triangles.len());
+    let cubes = || {
+        let mut points = front.points.clone();
+        let core = fill::core::fill(&front, &fill::core::Wish { largest: 0.2, growth: 0.3, rows: 1.0 }, &mut points).unwrap();
+        (points, core.triangles, core.inner.sides, core.inner.flat, core.edges)
+    };
+    let mut seen = vec![];
+    for cores in [1, 3] {
+        fill::par::use_threads(cores);
+        let mut a = list.clone();
+        fill::par::sort(&mut a);
+        assert!(a == sorted);
+        let m = fill::only_surface(&front, &vec!["wall".to_string(); front.names.len()]);
+        let g = m.geometry();
+        seen.push((cubes(), m.points, m.faces.points, g.cell_centre, g.cell_volume));
+    }
+    fill::par::use_threads(0);
+    assert!(seen[0] == seen[1]);
+}
+
+#[test]
+fn a_large_tree_finds_what_a_search_of_all_finds() {
+    let s = remesh::remesh(&skin(1), &wish(0.03));
+    let tree = Tree::new(&s);
+    for i in 0..60 {
+        let p = [i % 5, i / 5 % 4, i / 20].map(|x| 0.31 * x as f64 - 0.13);
+        let to = |t: usize| dist(p, improve::nearest_on(&s.corners(t), p));
+        let (t, d) = (0..s.triangles.len()).map(|t| (t as u32, to(t))).min_by(|a, b| a.1.total_cmp(&b.1).then(a.0.cmp(&b.0))).unwrap();
+        // The same whether or not it is known before about how far away it is
+        for within in [f64::MAX, 1.000001 * d] {
+            let near = tree.nearest(p, within).unwrap();
+            assert_eq!((near.0, near.2), (t, d));
+        }
+        assert!(tree.any_within(p, 1.001 * d) && !tree.any_within(p, 0.999 * d) && tree.nearest(p, 0.999 * d).is_none());
+        let inside = p.iter().all(|x| *x > 0.0 && *x < 1.0);
+        assert_eq!(tree.winding(p) > 0.5, inside);
+    }
+}
+
+#[test]
+fn tetrahedra_are_read_from_gmsh() {
+    // A triangle and the two tetrahedra on both sides of it, the last point being new
+    let places: [V3; 5] = [[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.1, 0.2, -1.0]];
+    let mut b = b"$MeshFormat\n4.1 1 8\n\x01\0\0\0\n$EndMeshFormat\n$Nodes\n".to_vec();
+    let long = |b: &mut Vec<u8>, list: &[u64]| list.iter().for_each(|x| b.extend(x.to_le_bytes()));
+    let ints = |b: &mut Vec<u8>, list: [i32; 3]| list.iter().for_each(|x| b.extend(x.to_le_bytes()));
+    long(&mut b, &[2, 5, 3, 9]);
+    for (dim, ids, from) in [(2, &[9u64, 4, 5, 3][..], 0), (3, &[7][..], 4)] {
+        ints(&mut b, [dim, 1, 0]);
+        long(&mut b, &[ids.len() as u64]);
+        long(&mut b, ids);
+        places[from..from + ids.len()].iter().flatten().for_each(|x| b.extend(x.to_le_bytes()));
+    }
+    b.extend(b"\n$EndNodes\n$Elements\n");
+    long(&mut b, &[2, 3, 1, 3]);
+    ints(&mut b, [2, 1, 2]);
+    long(&mut b, &[1, 1, 9, 4, 5]);
+    ints(&mut b, [3, 1, 4]);
+    long(&mut b, &[2, 2, 9, 4, 5, 3, 3, 9, 5, 4, 7]);
+    b.extend(b"\n$EndElements\n");
+    let mut points = places[..4].to_vec();
+    let sent = points.clone();
+    assert_eq!(fill::gmsh::read(&b, &mut points, &sent, &[0, 1, 2, 3]).unwrap(), [[0, 1, 2, 3], [0, 2, 1, 4]]);
+    assert_eq!(points, places);
+    // Cut off anywhere it is refused, not read in part
+    for n in 0..b.len() - 14 {
+        assert!(fill::gmsh::read(&b[..n], &mut sent.clone(), &sent, &[0, 1, 2, 3]).is_none(), "{n}");
+    }
+}
+
+#[test]
 fn layers_have_the_heights_asked_for() {
     let h = layers::heights(5, 0.01, 0.1);
     assert!((h[0] - 0.01).abs() < 1e-12 && (h.iter().sum::<f64>() - 0.1).abs() < 1e-9);
