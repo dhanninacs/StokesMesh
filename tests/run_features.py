@@ -637,7 +637,7 @@ def cells_along_a_tilted_patch(b):
     assert "Turned by" in run_tool("surface-align", surface, "-o", surface, "--patch", "bottom")
     head = run_parts.HEAD % "meshDict" + 'surfaceFile "constant/geometry/domain.fms";\n'
     (case / "system/meshDict").write_text(f"{head}maxCellSize 0.1;\n")
-    for program in (["surfaceFeatureEdges", str(surface), str(surface.with_suffix(".fms"))], ["cartesianMesh"]):
+    for program in (["surfaceFeatureEdges", "constant/geometry/domain.stl", "constant/geometry/domain.fms", "-angle", "30"], ["cartesianMesh"]):
         done = subprocess.run(program, cwd=case, capture_output=True, text=True)
         assert done.returncode == 0, done.stdout[-600:]
     run_tool("align-back", case, "--surface", surface)
