@@ -986,6 +986,31 @@ def bodies_filled_together(b):
 
 
 @feature
+def steered_by_what_it_says(b):
+    """From a mesh that fails to one that passes, reading nothing but the program's own JSON."""
+    known = {c["name"]: {o["name"] for o in c.get("options", [])} for c in json.loads(run_tool("commands", "--json"))["commands"]}
+    assert {"--layers", "--growth", "--rows"} <= known["fill"] and "morph" in known
+    failed = 0
+    for part, length in (("elbow", 0.055), ("orifice", 0.1), ("drilled", 0.25), ("flange", 0.12)):
+        walls = ",".join(n for n in run_parts.solids(b.parts / f"{part}.stl") if n not in ("inlet", "outlet"))
+        words = ("--with", "poly-hexcore", "--walls", walls, "--as-made")
+        case = filled(b, f"steer_{part}", part, length, *words, ok=False)["case"]
+        said = json.loads(run_tool("advise", case, "--json"))
+        failed += not said["sound"]
+        for problem in said["problems"]:
+            assert problem["count"] > 0 and len(problem["at"]) == 3 and problem["near"] and problem["try"]
+        for _ in range(3):
+            if said["sound"]:
+                break
+            command = next(t for p in said["problems"] if p["fails_check"] for t in p["try"] if t.startswith("improve"))
+            run_tool(command.split()[0], case)
+            said = json.loads(run_tool("advise", case, "--json"))
+        print(f"  {part}: {said['cells']} cells, sound {said['sound']}, {len(said['problems'])} left to better")
+        assert said["sound"] and run_parts.check(case)["ok"], (part, said["problems"][:1])
+    assert failed, "none of them had anything to mend"
+
+
+@feature
 def filling_says_what_is_wrong(b):
     """A surface with a triangle missing is refused before anything is filled."""
     source = (b.parts / "ell.stl").read_text()
