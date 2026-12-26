@@ -33,7 +33,8 @@ pub struct Wish {
     pub with: With,
     pub layers: Option<layers::Wish>,
     pub gmsh: String,
-    pub walls: Vec<bool>,
+    /// The type each solid's patch gets.
+    pub kinds: Vec<String>,
     pub core: core::Wish,
     /// Move points where cells are worse than this.
     pub repair: Option<Limits>,
@@ -76,6 +77,20 @@ fn volumes(front: &Front) -> Result<(Vec<gmsh::Shell>, Vec<gmsh::Volume>)> {
         return Err("The surface encloses nothing. Try surface-orient".into());
     }
     Ok((shells.into_iter().map(|s| gmsh::Shell { triangles: s.triangles }).collect(), out))
+}
+
+/// The surface mesh by itself, as the outside of a single cell: a mesh that every viewer of OpenFOAM's can show.
+pub fn only_surface(surface: &Surface, kinds: &[String]) -> Mesh {
+    let mut parts = Parts::default();
+    for (t, s) in surface.triangles.iter().zip(&surface.solid) {
+        parts.face(t, 0, PATCH | s);
+    }
+    parts.finish(surface.points.clone(), 1, patches(surface, kinds))
+}
+
+fn patches(surface: &Surface, kinds: &[String]) -> Vec<Patch> {
+    let named = surface.names.iter().zip(kinds);
+    named.map(|(n, k)| Patch { name: n.clone(), kind: k.clone(), extra: vec![], start: 0, size: 0 }).collect()
 }
 
 pub fn fill(case: &Path, surface: &Surface, wish: &Wish) -> Result<(Mesh, String)> {
@@ -158,19 +173,7 @@ pub fn fill(case: &Path, surface: &Surface, wish: &Wish) -> Result<(Mesh, String
         parts.append(inner);
         cells += c.cells;
     }
-    let patches = surface
-        .names
-        .iter()
-        .enumerate()
-        .map(|(i, n)| Patch {
-            name: n.clone(),
-            kind: if wish.walls[i] { "wall" } else { "patch" }.into(),
-            extra: vec![],
-            start: 0,
-            size: 0,
-        })
-        .collect();
-    let mesh = parts.finish(points, cells, patches);
+    let mesh = parts.finish(points, cells, patches(surface, &wish.kinds));
     time(&mut said, "putting together");
     let mesh = match wish.repair {
         Some(limits) => {

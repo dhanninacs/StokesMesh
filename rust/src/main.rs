@@ -60,6 +60,8 @@ Cells
 
 From a surface mesh that stays as it is (Gmsh fills the space; it has to be on the PATH)
   fill        <case> --surface a.stl [--with tetrahedra | hexcore | polyhedra | poly-hexcore] [--walls a,b]
+              [--symmetry c,d] [--only-surface]   the second writes the surface mesh alone, to look at
+              [--bare e,f] [--cover name]   walls without layers; the name for openings that surface-wrap covered
               [--layers n --first h1 [--ratio 1.2 | --thickness t]]   layers on the walls; they run out where they do not fit
               [--largest h] [--growth 0.3] [--rows 2]   cubes: the largest, how fast they grow, cells between them and the walls
               [--cores n] [--gmsh program] [--as-made]   all cores unless told; --as-made leaves out the repairs
@@ -135,13 +137,13 @@ struct Args {
 fn words_after(option: &str) -> Option<usize> {
     Some(match option {
         "--box" | "--turn" | "--body" | "--improve" | "--on" => 2,
-        "--hold-boundary" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" => 0,
+        "--hold-boundary" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" | "--only-surface" => 0,
         "-o" | "--worst" | "--json" | "--walls" | "--rows" | "--layers" | "--cell-zone" | "--patch" | "--scale"
         | "--about" | "--by" | "--mirror" | "--count" | "--tolerance" | "--thickness" | "--ratio" | "--along"
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
         | "--fluent" | "--cgns" | "--non-orthogonality" | "--skewness" | "--pyramid" | "--passes" | "--around"
         | "--hold" | "--within" | "--wall" | "--regions" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--radius" | "--to" | "--first" | "--zones" | "--most" | "--symmetry" | "--cores" | "--mark" | "--flat"
-        | "--with" | "--gmsh" | "--growth" | "--largest" => 1,
+        | "--with" | "--bare" | "--cover" | "--gmsh" | "--growth" | "--largest" => 1,
         _ => return None,
     })
 }
@@ -278,12 +280,34 @@ fn tolerance(args: &Args, mesh: &Mesh) -> Result<f64> {
 
 /// A volume mesh from a surface mesh that is kept as it is.
 fn fill_volume(case: &Path, args: &Args) -> Result<()> {
-    let surface = surface::Surface::read(Path::new(args.need("--surface")?))?;
+    let mut surface = surface::Surface::read(Path::new(args.need("--surface")?))?;
     fill::par::use_threads(args.count("--cores", 0)?);
     let mut walls = vec![false; surface.names.len()];
-    for name in args.get("--walls").into_iter().flat_map(|w| w.split(',')) {
+    let mut kinds = vec!["patch".to_string(); surface.names.len()];
+    for (option, kind) in [("--walls", "wall"), ("--symmetry", "symmetry")] {
+        for name in args.get(option).into_iter().flat_map(|w| w.split(',')) {
+            let i = surface.names.iter().position(|n| n == name).ok_or(format!("There is no solid {name}"))?;
+            walls[i] = kind == "wall";
+            kinds[i] = kind.to_string();
+        }
+    }
+    for name in args.get("--bare").into_iter().flat_map(|w| w.split(',')) {
         let i = surface.names.iter().position(|n| n == name).ok_or(format!("There is no solid {name}"))?;
-        walls[i] = true;
+        walls[i] = false;
+        kinds[i] = "wall".into();
+    }
+    if let (Some(name), Some(i)) = (args.get("--cover"), surface.names.iter().position(|n| n == "cover")) {
+        if surface.names.iter().any(|n| n == name) {
+            return Err(format!("There is a solid {name} already"));
+        }
+        surface.names[i] = name.into();
+        kinds[i] = "wall".into();
+    }
+    let to = args.get("-o").map_or(case.to_path_buf(), PathBuf::from);
+    if args.has("--only-surface") {
+        fill::only_surface(&surface, &kinds).write(&to)?;
+        println!("The surface mesh alone, {} triangles, written to {}", surface.triangles.len(), to.display());
+        return Ok(());
     }
     let count = args.count("--layers", 0)?;
     let layers = if count > 0 {
@@ -317,10 +341,9 @@ fn fill_volume(case: &Path, args: &Args) -> Result<()> {
         growth: args.number("--growth", 0.3)?,
         rows: args.number("--rows", 2.0)?,
     };
-    let wish = fill::Wish { with, layers, gmsh: args.get("--gmsh").unwrap_or("gmsh").into(), walls, core, repair: (!args.has("--as-made")).then(|| limits(args)).transpose()? };
+    let wish = fill::Wish { with, layers, gmsh: args.get("--gmsh").unwrap_or("gmsh").into(), kinds, core, repair: (!args.has("--as-made")).then(|| limits(args)).transpose()? };
     let (mesh, said) = fill::fill(case, &surface, &wish)?;
     print!("{said}");
-    let to = args.get("-o").map_or(case.to_path_buf(), PathBuf::from);
     mesh.write(&to)?;
     println!("{} cells, {} faces, {} points written to {}", mesh.n_cells(), mesh.faces.len(), mesh.points.len(), to.display());
     Ok(())

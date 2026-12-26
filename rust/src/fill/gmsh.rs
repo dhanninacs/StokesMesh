@@ -6,7 +6,7 @@ use crate::mesh::Result;
 use crate::vec3::*;
 use std::collections::HashMap;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub struct Shell {
@@ -18,6 +18,19 @@ pub struct Shell {
 pub struct Volume {
     pub outer: usize,
     pub holes: Vec<usize>,
+}
+
+/// Gmsh on the PATH, else the one in a folder `gmsh` beside this program's own or further up, where FoamWin has it.
+fn find(program: &str) -> PathBuf {
+    let plain = PathBuf::from(program);
+    let file = format!("{program}{}", std::env::consts::EXE_SUFFIX);
+    let on_path = std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|folder| folder.join(&file).is_file()));
+    if program != "gmsh" || on_path {
+        return plain;
+    }
+    let own = std::env::current_exe().unwrap_or_default();
+    own.ancestors().skip(1).take(8).map(|a| a.join("gmsh").join(&file)).find(|p| p.is_file()).unwrap_or(plain)
 }
 
 /// The tetrahedra, their new points added to `points`. The shells' triangles are kept as they are.
@@ -79,13 +92,14 @@ pub fn fill(
     std::fs::write(folder.join("fill.geo"), script).map_err(fail)?;
     // Few triangles do not keep several threads busy
     let threads = par::threads().min(1 + count / 20_000);
-    let log = Command::new(program)
+    let program = find(program);
+    let log = Command::new(&program)
         .args(["fill.geo", "-3", "-nt", &threads.to_string(), "-o", "filled.msh", "-v", "4"])
         .current_dir(folder)
         // Threads that wait would otherwise keep the cores from those that work
         .env("OMP_WAIT_POLICY", "passive")
         .output()
-        .map_err(|e| format!("Cannot start {program}: {e}. Filling a volume needs Gmsh 4.12 or later on the PATH"))?;
+        .map_err(|e| format!("Cannot start {}: {e}. Filling a volume needs Gmsh 4.12 or later on the PATH", program.display()))?;
     let text = String::from_utf8_lossy(&log.stdout).into_owned() + &String::from_utf8_lossy(&log.stderr);
     std::fs::write(folder.join("log.gmsh"), &text).map_err(fail)?;
     let said = || {

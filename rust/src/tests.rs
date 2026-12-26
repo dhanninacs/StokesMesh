@@ -935,3 +935,12 @@ fn folded_triangles_are_mended() {
         closed(&new);
     }
 }
+
+#[test]
+fn a_surface_is_shown_as_the_outside_of_one_cell() {
+    let s = remesh::remesh(&skin(1), &wish(0.3));
+    let kinds: Vec<String> = s.names.iter().map(|_| "wall".into()).collect();
+    let m = fill::only_surface(&s, &kinds);
+    assert_eq!((m.n_cells(), m.n_internal(), m.faces.len()), (1, 0, s.triangles.len()));
+    assert!((m.geometry().cell_volume[0] - 1.0).abs() < 1e-9);
+}

@@ -10,8 +10,9 @@ stokesmesh fill . --surface surface.stl --with poly-hexcore --walls wall,blade -
 checkMesh
 ```
 
-It needs [Gmsh](https://gmsh.info) 4.12 or later on the PATH (`apt install gmsh`; FoamWin brings its own), which runs as a
-program of its own. Solids of the STL become patches. Those in `--walls` are of type `wall`.
+It needs [Gmsh](https://gmsh.info) 4.12 or later on the PATH (`apt install gmsh`), or in a folder `gmsh` further up from
+`stokesmesh` itself, where FoamWin has it. It runs as a program of its own. Solids of the STL become patches. Those in `--walls` are of type `wall`, those
+in `--symmetry` of type `symmetry`. `--only-surface` writes the surface mesh as a mesh of one cell, to look at in ParaView.
 
 | `--with` | Cells |
 |---|---|
@@ -27,6 +28,12 @@ program of its own. Solids of the STL become patches. Those in `--walls` are of 
 - **The surface.** Tetrahedra and `hexcore` have your triangles on the outside, one for one. Polygons have their corners on
   the curve through them.
 - **Repairs.** Points are moved where cells are over the limits of `checkMesh`. `--as-made` leaves that out.
+
+## Which one
+
+Polyhedra, unless something speaks against them. In a slow flow through a pipe they gave the friction to 0.1 % at 7,500 and at
+41,000 cells. Tetrahedra gave 9 to 11 % too much at every size, and those of Gmsh's usual method 4.5 %: OpenFOAM's gradients
+are not exact on cells whose neighbours lie off to one side, and finer cells do not help.
 
 ## How fast
 
