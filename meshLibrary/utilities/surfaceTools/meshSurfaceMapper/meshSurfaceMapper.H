@@ -55,6 +55,7 @@ namespace Foam
 class meshOctree;
 class polyMeshGen;
 class meshSurfaceEngine;
+class meshSurfaceEngineModifier;
 class meshSurfacePartitioner;
 class triSurfacePartitioner;
 class sourceFeatureGraph;
@@ -259,6 +260,16 @@ class meshSurfaceMapper
 
         //- Disallow default bitwise assignment
         void operator=(const meshSurfaceMapper&);
+
+        //- Move a boundary point and the top of the layer cells on it, unless
+        //- that spoils a face
+        bool moveColumn
+        (
+            meshSurfaceEngineModifier& modifier,
+            const label bpI,
+            const label topI,
+            const point& candidate
+        ) const;
 
 public:
 

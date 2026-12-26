@@ -1012,6 +1012,14 @@ def thin_solids_stay(b):
 
 
 @feature
+def layers_stay_upright_at_rims(b):
+    """Points that go back to a sharp rim take their layers along, or the thin cells there turn over."""
+    entries = "nLayers 8; thicknessRatio 1.2; maxFirstLayerThickness 0.004;"
+    body = 'maxCellSize 0.1; boundaryLayers { patchBoundaryLayers { "thin.*" { %s } } }' % entries
+    b.mesh("block_layers", "tetMesh", "block_in_box", body, True)
+
+
+@feature
 def smoothed_mesh_returns_to_corners(b):
     """The last smoothing of pMesh pulls points off the corners, by 0.4 cells here. One thread, so that it repeats."""
     r = run_parts.run("ell_poly", b.parts, b.work, b.facts, 1, 600)

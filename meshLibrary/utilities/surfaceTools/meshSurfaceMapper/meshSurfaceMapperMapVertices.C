@@ -1529,6 +1529,42 @@ void meshSurfaceMapper::mapVerticesOntoSurfacePatches
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
+bool meshSurfaceMapper::moveColumn
+(
+    meshSurfaceEngineModifier& modifier,
+    const label bpI,
+    const label topI,
+    const point& candidate
+) const
+{
+    const pointFieldPMG& points = surfaceEngine_.points();
+    const point p = points[surfaceEngine_.boundaryPoints()[bpI]];
+    const point top = points[topI];
+
+    //- the normals point out of the mesh
+    vector up = -surfaceEngine_.pointNormals()[bpI];
+    up *= mag(top - p) / (mag(up) + VSMALL);
+
+    //- where the top may go: along with the wall point, nowhere, or towards
+    //- straight above it
+    const point along = top + candidate - p;
+    const point above = candidate + up;
+    const point tops[5] =
+        {along, top, 0.5 * (along + above), above, candidate + 0.5 * up};
+
+    for(label i=0;i<5;++i)
+    {
+        if( modifier.candidateKeepsFacesGood(bpI, candidate, topI, tops[i]) )
+        {
+            modifier.moveInnerVertex(topI, tops[i]);
+            modifier.moveBoundaryVertexNoUpdate(bpI, candidate);
+            return true;
+        }
+    }
+
+    return false;
+}
+
 label meshSurfaceMapper::approachSurface
 (
     const scalar tolerance,
@@ -1590,11 +1626,22 @@ label meshSurfaceMapper::approachSurface
 
         ++nAway;
 
+        const label topI = keepFaces ? modifier.topOfLayer(bpI) : -1;
+
         for(scalar share=1.0;share>0.05;share*=0.5)
         {
             bool touchesBad;
             scalar ratio;
             const point candidate = p + share * (target - p);
+            if( topI >= 0 )
+            {
+                if( moveColumn(modifier, bpI, topI, candidate) )
+                {
+                    moved.append(bpI);
+                    break;
+                }
+                continue;
+            }
             if
             (
                 modifier.candidatePreservesPositiveCellVolumes
