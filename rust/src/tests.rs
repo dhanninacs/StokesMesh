@@ -755,3 +755,26 @@ fn a_tilted_patch_is_turned_to_an_axis_and_back() {
     assert!(mesh.points.iter().zip(&s.points).all(|(a, b)| dist(*a, *b) < 1e-12));
     assert!(crate::align::align(&s, "walls").unwrap_err().contains("not flat"));
 }
+
+#[test]
+fn binary_faces_written_one_by_one_are_read() {
+    let case = std::env::temp_dir().join(format!("stokesmesh-apart-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&case);
+    let mesh = block(3);
+    mesh.write(&case).unwrap();
+    let mut bytes = b"FoamFile\n{\n    format      binary;\n    class       faceList;\n    object      faces;\n}\n\n".to_vec();
+    bytes.extend(format!("{}\n(\n", mesh.faces.len()).bytes());
+    for f in 0..mesh.faces.len() {
+        let face = &mesh.faces[f];
+        bytes.extend(format!("\n{}\n(", face.len()).bytes());
+        // Point numbers whose bytes are brackets and digits must not end the list
+        face.iter().for_each(|p| bytes.extend((*p).to_le_bytes()));
+        bytes.extend(b")\n");
+    }
+    bytes.extend(b")\n");
+    std::fs::write(case.join("constant/polyMesh/faces"), bytes).unwrap();
+    let read = Mesh::read(&case).unwrap();
+    assert_eq!(read.faces.len(), mesh.faces.len());
+    assert!((0..mesh.faces.len()).all(|f| read.faces[f] == mesh.faces[f]));
+    std::fs::remove_dir_all(&case).unwrap();
+}

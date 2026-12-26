@@ -312,6 +312,8 @@ struct Text {
     name: String,
     bytes: Vec<u8>,
     binary: bool,
+    /// Binary faces one by one, each a list of its own, as cfMesh's programs write them.
+    apart: bool,
     label: usize,
     scalar: usize,
 }
@@ -338,6 +340,7 @@ impl Text {
         Ok(Text {
             name: name.into(),
             binary,
+            apart: head.split(';').any(|e| e.split_whitespace().collect::<Vec<_>>() == ["class", "faceList"]),
             label: bits("label=").unwrap_or(32) / 8,
             scalar: bits("scalar=").unwrap_or(64) / 8,
             bytes: bytes[close + 1..].to_vec(),
@@ -399,6 +402,15 @@ impl Text {
     fn faces(&self) -> Result<Faces> {
         let (n, at) = self.list_at(0)?;
         let mut out = Faces::new();
+        if self.binary && self.apart {
+            let mut i = at;
+            for _ in 0..n {
+                let (k, from) = self.list_at(i)?;
+                out.push(&self.raw_labels(from, k)?);
+                i = from + k * self.label + 1;
+            }
+            return Ok(out);
+        }
         if self.binary {
             // Compact: a list of offsets, then one of points
             let offsets = self.raw_labels(at, n)?;
