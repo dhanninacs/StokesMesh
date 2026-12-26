@@ -156,6 +156,49 @@ def drilled():
     return block, {"low_z": core["low_z"], "high_z": core["high_z"], "core_to_hole": sides}, corners
 
 
+def through(lines, height, names):
+    """A body between closed lines in the plane (counter-clockwise, holes clockwise), carried up. The first line's
+    points are joined to the second's one by one, or to its middle when there is none."""
+    faces = {"low": [], "high": []}
+    for line, name in zip(lines, names):
+        for a, b in zip(line, line[1:] + line[:1]):
+            faces.setdefault(name if isinstance(name, str) else name(a, b), []).extend(
+                [((*a, 0.0), (*b, 0.0), (*b, height)), ((*a, 0.0), (*b, height), (*a, height))]
+            )
+    out = lines[0]
+    n = len(out)
+    hole = lines[1][:1] + lines[1][:0:-1] if len(lines) > 1 else [tuple(np.mean(out, axis=0))] * n
+    for i in range(n):
+        j = (i + 1) % n
+        for a, b, c in ((hole[i], out[i], out[j]), (hole[i], out[j], hole[j])):
+            if b != c and a != c:
+                faces["high"].append(((*a, height), (*b, height), (*c, height)))
+                faces["low"].append(((*a, 0.0), (*c, 0.0), (*b, 0.0)))
+    return faces
+
+
+def rounds():
+    """Three bodies with a round side: an oval rod, a pipe wall with its bore off the middle, a quarter of a ring."""
+    turn = [math.tau * k / 96 for k in range(96)]
+    oval = [(1.0 * math.cos(a), 0.7 * math.sin(a)) for a in turn]
+    yield "oval", through([oval], 2.0, ["wall"])
+    rim = [(math.cos(a), math.sin(a)) for a in turn]
+    bore = [(0.15 + 0.4 * math.cos(a), 0.4 * math.sin(a)) for a in turn]
+    yield "bored", through([rim, bore[:1] + bore[:0:-1]], 2.0, ["outside", "bore"])
+    arc = [math.pi / 2 * k / 32 for k in range(33)]
+    bend = [(math.cos(a), math.sin(a)) for a in arc] + [(0.5 * math.cos(a), 0.5 * math.sin(a)) for a in arc[::-1]]
+    ends = lambda a, b: "inlet" if a[1] == b[1] == 0 else "outlet" if abs(a[0]) + abs(b[0]) < 1e-9 else "wall"  # noqa: E731
+    faces = through([bend], 0.5, [ends])
+    # The two ends are fanned from the arcs, not from the middle, which lies outside
+    faces["low"], faces["high"] = [], []
+    for i in range(32):
+        a, b, c, d = bend[i], bend[i + 1], bend[64 - i], bend[65 - i]
+        for p, q, r in ((a, b, c), (a, c, d)):
+            faces["high"].append(((*p, 0.5), (*q, 0.5), (*r, 0.5)))
+            faces["low"].append(((*p, 0.0), (*r, 0.0), (*q, 0.0)))
+    yield "elbow", faces
+
+
 def dented():
     """A block whose top, patch cast, is flat but for ten single points that stand out: their triangles meet
     at over 30 degrees, as corners do, though none is one."""
@@ -248,6 +291,8 @@ def main(folder):
     add("pipe_halves", {k: [rotate(t) for t in v] for k, v in halves.items()})
     add("checker", checker())
     add("dented", *dented())
+    for name, faces in rounds():
+        add(name, {k: [rotate(t) for t in v] for k, v in faces.items()})
     add("gyroid", {"walls": list(gyroid())})
     block, core, corners = drilled()
     add("drilled", block, corners)

@@ -4,7 +4,7 @@ use crate::build::*;
 use crate::mesh::*;
 use crate::vec3::*;
 use crate::surface::{self, Surface, Tree};
-use crate::{convert, couple, cut, edit, export, fit, improve, quality, periodic, remesh, share, sweep, wrap};
+use crate::{blocks, convert, couple, cut, edit, export, fit, improve, quality, periodic, remesh, share, sweep, wrap};
 
 /// A unit box of n x n x n cells with patches x0, x1 and sides.
 pub fn block(n: usize) -> Mesh {
@@ -654,4 +654,48 @@ fn bodies_share_the_faces_between_them() {
     assert_eq!(whole.n_cells(), water.n_cells() + metal.n_cells());
     assert!(!whole.patches.iter().any(|p| p.name.contains("_to_") && p.size > 0), "the wall lies inside the whole mesh");
     let _ = std::fs::remove_dir_all(&case);
+}
+
+fn wanted(size: f64, first: f64, walls: &[&str]) -> blocks::Want {
+    let walls = walls.iter().map(|w| w.to_string()).collect();
+    blocks::Want { size, first, ratio: 1.2, along: 0.0, walls, most: 1_000_000 }
+}
+
+#[test]
+fn cells_grow_from_the_walls_and_fill_the_length() {
+    let want = wanted(0.1, 0.01, &[]);
+    for (length, low, high) in [(1.0, true, true), (1.0, true, false), (0.05, true, true), (0.012, true, true), (0.35, false, false)] {
+        let at = blocks::spacing(length, low, high, &want);
+        assert!(at.windows(2).all(|w| w[1] > w[0]) && at[0] == 0.0 && at[at.len() - 1] == length, "{at:?}");
+        let h: Vec<f64> = at.windows(2).map(|w| w[1] - w[0]).collect();
+        if length > 0.04 {
+            assert!(!low || (h[0] - 0.01).abs() < 1e-12, "{h:?}");
+            assert!(!high || (h[h.len() - 1] - 0.01).abs() < 1e-12, "{h:?}");
+        }
+        assert!(h.iter().all(|x| *x < 0.1001), "{h:?}");
+        assert!(h.windows(2).all(|w| w[0] / w[1] < 1.7 && w[1] / w[0] < 1.7), "{h:?}");
+    }
+}
+
+#[test]
+fn a_turned_box_is_filled_exactly_and_holds_a_zone() {
+    let tilt = |p: V3| turn(p, [1.0, 2.0, 0.5], 0.7);
+    let mut s = skin(2);
+    let mut inside = skin(1);
+    inside.points.iter_mut().for_each(|p| *p = tilt([0.25 + 0.5 * p[0], 0.5 * p[1], p[2]]));
+    s.points.iter_mut().for_each(|p| *p = tilt(*p));
+    let (m, said) = blocks::build(&s, &vec![("core".into(), inside)], &wanted(0.125, 0.0, &[])).unwrap();
+    sound(&m, 1.0);
+    assert_eq!(m.n_cells(), 512, "{said}");
+    assert_eq!(m.cell_zones["core"].len(), 4 * 4 * 8);
+    // Three of its sides lie inside the box, and point out of the zone
+    let g = m.geometry();
+    let faces = &m.face_zones["core"];
+    assert_eq!(faces.len(), 3 * 4 * 8);
+    let middle = tilt([0.5, 0.25, 0.5]);
+    for (f, turned) in faces {
+        let n = mul(g.face_area[*f as usize], if *turned { -1.0 } else { 1.0 });
+        assert!(dot(n, sub(g.face_centre[*f as usize], middle)) > 0.0);
+    }
+    assert!(blocks::build(&s, &vec![], &blocks::Want { most: 100, ..wanted(0.1, 0.0, &[]) }).unwrap_err().contains("over the limit"));
 }

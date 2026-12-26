@@ -116,6 +116,22 @@ stokesmesh sweep-finish . --surface constant/part.stl --layers 40 --ratio 1.1 --
 
 `--thin` sweeps the short way, for a few layers through a plate. Layers on the sides go into `meshDict` as usual.
 
+## Structured blocks
+
+```bash
+stokesmesh blocks . --surface constant/part.stl --size 0.002 --first 0.0001 --ratio 1.2 --walls walls,plate
+```
+
+All hexahedra, straight from the surface and without a `meshDict`. Two kinds of body are taken:
+
+- **every face square to three directions**, turned or not: ducts, enclosures, heat sinks. The shape is met exactly. A block
+  inside becomes a zone of regular cells with `--zones filter=constant/filter.stl`, as many as wanted;
+- **one outline carried all the way through**: with four corners, straight or bent; round or oval, which gets a square core in a
+  ring; or a ring between two outlines, whose hole may be off the middle.
+
+`--first` is the height of the first cell at the walls and `--ratio` how the next ones grow, up to `--size`. `--along` is the
+longest cell along a carried body. Anything else is refused with the reason, and the swept or free types take it.
+
 ## Sharp edges
 
 ```bash
