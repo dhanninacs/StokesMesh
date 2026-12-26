@@ -218,6 +218,7 @@ impl Work {
     }
 }
 
+#[derive(Clone)]
 pub struct Wish {
     /// Length wanted for the edges.
     pub length: f64,

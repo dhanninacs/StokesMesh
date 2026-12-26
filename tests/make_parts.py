@@ -316,6 +316,45 @@ def volume(faces):
     return float(np.einsum("ij,ij->i", t[:, 0], np.cross(t[:, 1], t[:, 2])).sum() / 6)
 
 
+def touching():
+    """A chip on part of a channel's top, and a heater wholly inside it: three bodies of boxes, whose own triangles
+    differ where they touch. Their walls are named <body>_to_<other>."""
+    grid = ([0, 1, 2, 2.4, 3, 4], [0, 0.4, 1.1, 1.5], [0, 0.4, 0.7, 1, 1.3])
+
+    def body(i, j, k):
+        if k == 3:
+            return "chip" if (i, j) == (1, 1) else None
+        return "heater" if (i, j, k) == (3, 1, 1) else "air"
+
+    def at(c):
+        return body(*c) if all(0 <= x < len(g) - 1 for x, g in zip(c, grid)) else None
+
+    out = {}
+    for c in np.ndindex(*(len(g) - 1 for g in grid)):
+        for axis in range(3 if at(c) else 0):
+            for side in (0, 1):
+                beside = list(c)
+                beside[axis] += 2 * side - 1
+                other = at(beside)
+                if other == at(c):
+                    continue
+                u, v = (axis + 1) % 3, (axis + 2) % 3
+                corner = []
+                for a, b in ((0, 0), (1, 0), (1, 1), (0, 1)):
+                    q = [0.0] * 3
+                    for d, s in ((axis, side), (u, a), (v, b)):
+                        q[d] = float(grid[d][c[d] + s])
+                    corner.append(tuple(q))
+                if not side:
+                    corner.reverse()
+                if other and at(c) > other:
+                    corner = corner[1:] + corner[:1]
+                name = f"{at(c)}_to_{other}" if other else "xyz"[axis] + ("max" if side else "min")
+                p, q, r, s = corner
+                out.setdefault(at(c), {}).setdefault(name, []).extend([(p, q, r), (p, r, s)])
+    return out
+
+
 def main(folder):
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
@@ -368,6 +407,8 @@ def main(folder):
     step = [(0, 0), (2, 0), (2, 1.004), (1, 1.004), (1, 1), (0, 1)]
     add("sliver", *turned(*prism(step, [(0, 4, 5), (0, 1, 4), (1, 2, 4), (2, 3, 4)], 1.0)))
     add("shell_and_tube", *box((-1.0, -1.0, low), (1.0, 1.0, low + 3.0)))
+    for name, faces in touching().items():
+        add(name, faces)
     (folder / "parts.json").write_text(json.dumps(facts, indent=1))
     for name, f in facts.items():
         print(name, "volume %.6f" % f["volume"], len(f["corners"]), "corners")
