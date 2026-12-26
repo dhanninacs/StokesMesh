@@ -126,12 +126,15 @@ through the body between `empty` sides. Several bodies between the same two plan
 stokesmesh blocks . --surface constant/part.stl --size 0.002 --first 0.0001 --ratio 1.2 --walls walls,plate
 ```
 
-All hexahedra, straight from the surface and without a `meshDict`. Two kinds of body are taken:
+All hexahedra, straight from the surface and without a `meshDict`. Three kinds of body are taken:
 
 - **every face square to three directions**, turned or not: ducts, enclosures, heat sinks. The shape is met exactly. A block
   inside becomes a zone of regular cells with `--zones filter=constant/filter.stl`, as many as wanted;
 - **one outline carried all the way through**: with four corners, straight or bent; round or oval, which gets a square core in a
-  ring; or a ring between two outlines, whose hole may be off the middle.
+  ring; or a ring between two outlines, whose hole may be off the middle;
+- **outlines one inside another along an axis**: stepped shafts, orifice plates, flanges, a pipe or duct that opens into a
+  wider one. The smallest is round or has four corners. A stack of round plates is one such body, with each plate a zone;
+  the plates then have the same faces where they touch.
 
 `--first` is the height of the first cell at the walls and `--ratio` how the next ones grow, up to `--size`. `--along` is the
 longest cell along a carried body. Anything else is refused with the reason, and the swept or free types take it.

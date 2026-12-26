@@ -1,12 +1,14 @@
 //! Structured hexahedra without cutting a body up by hand.
 //!
-//! Two kinds of body are taken, and which one it is, is found from the surface:
+//! Three kinds of body are taken, and which one it is, is found from the surface:
 //!
 //! - every face square to three directions, as in ducts, enclosures and heat sinks. The planes of the faces cut space
 //!   into blocks, and those inside the body are filled with graded cells. The body's shape is met exactly;
 //! - one outline carried all the way through (see `sweep`), where the outline is a shape with four corners, whose
 //!   opposite sides are joined (Gordon and Hall, International Journal for Numerical Methods in Engineering 7, 1973), a
-//!   round one, which gets a square core with a ring round it, or the ring between two outlines.
+//!   round one, which gets a square core with a ring round it, or the ring between two outlines;
+//! - several outlines along one axis, each inside the next, as in stepped shafts, flanges and orifices: the rings between
+//!   them are filled wherever the body has them.
 //!
 //! Cells grow away from walls by a ratio until they have the size asked for.
 
@@ -44,10 +46,10 @@ pub fn build(s: &Surface, zones: &Zones, want: &Want) -> Result<(Mesh, String)> 
     if let Some(axes) = square(&all) {
         return from_planes(s, zones, want, axes);
     }
-    if !zones.is_empty() {
-        return Err("Zones need every face of all the bodies square to the same three directions".into());
-    }
-    let w = sweep::find(s, None, false).map_err(|_| NOT_TAKEN.to_string())?;
+    let w = match sweep::find(s, None, false) {
+        Ok(w) if zones.is_empty() => w,
+        _ => return stepped(s, zones, want),
+    };
     let outline = Outline::of(s, &w, want)?;
     let (plane, kind) = outline.fill(want)?;
     let wall_at = |h: f64| {
@@ -59,12 +61,12 @@ pub fn build(s: &Surface, zones: &Zones, want: &Want) -> Result<(Mesh, String)> 
     if plane.quads.len().saturating_mul(at.len() - 1) > want.most {
         return Err(too_many(plane.quads.len() * (at.len() - 1), want));
     }
-    let mesh = carried(&plane, s, &w, &at)?;
+    let mesh = carried(&plane, s, &w, &at, &|_, _| true)?;
     Ok((mesh, format!("{kind}, carried along {:.6} in {} layers", w.to - w.from, at.len() - 1)))
 }
 
 const NOT_TAKEN: &str = "This body is no single block: its faces are not all square to three directions, and it has no \
-                         outline that runs through it unchanged. Cut it into such pieces, or use another type of mesh";
+                         outline that runs through it unchanged, or several inside one another. Cut it into such pieces, or use another type of mesh";
 
 fn too_many(n: usize, want: &Want) -> String {
     format!("This would be {n} cells, over the limit of {}. Use a larger size", want.most)
@@ -500,8 +502,8 @@ impl Outline {
     fn fill(&self, want: &Want) -> Result<(Plane, String)> {
         match &self.lines[..] {
             [one] if one.corners.len() == 4 => Ok((mapped(one, want), "A four-sided outline, mapped".into())),
-            [one] if one.corners.is_empty() => Ok((round(one, want), "A round outline, a square core in a ring".into())),
-            [out, hole] => Ok((ring(out, hole, want)?, "The ring between two outlines".into())),
+            [one] if one.corners.is_empty() => Ok((round(one, one.length(), want), "A round outline, a square core in a ring".into())),
+            [out, hole] => Ok((ring(out, hole, out.length(), want)?, "The ring between two outlines".into())),
             [one] => Err(format!(
                 "The outline has {} corners. One block takes an outline with four or none, or a ring; the swept type \
                  takes any",
@@ -563,10 +565,11 @@ fn mapped(line: &Line, want: &Want) -> Plane {
     plane
 }
 
-fn round(line: &Line, want: &Want) -> Plane {
+/// `length` is that of the line the cells round it are counted on: its own, or a longer one further out.
+fn round(line: &Line, length: f64, want: &Want) -> Plane {
     let quarter = std::f64::consts::FRAC_PI_2;
     let c = line.middle();
-    let n = ((line.length() / 4.0 / want.size - 1e-6).ceil() as usize).max(2);
+    let n = ((length / 4.0 / want.size - 1e-6).ceil() as usize).max(2);
     // Each quarter by itself, so that the core's corners lie on the diagonals of an oval too
     let from: Vec<f64> = (0..4).map(|k| line.towards(c, -1.5 * quarter + k as f64 * quarter)).collect();
     let rim: Vec<P2> = (0..4 * n)
@@ -632,7 +635,7 @@ fn fan(plane: &mut Plane, foot: Vec<u32>, rim: &[P2], at: &[f64]) {
     }
 }
 
-fn ring(out: &Line, hole: &Line, want: &Want) -> Result<Plane> {
+fn ring(out: &Line, hole: &Line, length: f64, want: &Want) -> Result<Plane> {
     let c = hole.middle();
     let angle = |p: P2| (p[1] - c[1]).atan2(p[0] - c[0]);
     // Places on both lines that belong together: corners, or the four quarters
@@ -667,7 +670,7 @@ fn ring(out: &Line, hole: &Line, want: &Want) -> Result<Plane> {
             if ends.len() == 1 { all } else { d }
         };
         let (o, h) = (round(a.0, b.0, out.length()), round(a.1, b.1, hole.length()));
-        let n = ((o.max(h) / want.size - 1e-6).ceil() as usize).max(if ends.len() < 3 { 3 } else { 1 });
+        let n = ((o.max(h) * (length / out.length()).max(1.0) / want.size - 1e-6).ceil() as usize).max(if ends.len() < 3 { 3 } else { 1 });
         for k in 0..n {
             let t = k as f64 / n as f64;
             rim.push(out.point(a.0 + o * t));
@@ -682,18 +685,39 @@ fn ring(out: &Line, hole: &Line, want: &Want) -> Result<Plane> {
     Ok(plane)
 }
 
-/// The cells of the plane carried through the body.
-fn carried(plane: &Plane, s: &Surface, w: &sweep::Sweep, at: &[f64]) -> Result<Mesh> {
+/// The cells of the plane carried through the body: of every layer those that `has` says it has.
+fn carried(plane: &Plane, s: &Surface, w: &sweep::Sweep, at: &[f64], has: &dyn Fn(usize, usize) -> bool) -> Result<Mesh> {
     let (axis, angle) = sweep::upright(w.direction);
-    let (np, nq, layers) = (plane.points.len() as u32, plane.quads.len() as u32, at.len() as u32 - 1);
-    let mut mesh = Mesh { faces: Faces::new(), ..Default::default() };
-    for h in at {
-        mesh.points.extend(plane.points.iter().map(|p| turn([p[0], p[1], w.from + h], axis, -angle)));
+    let (np, nq, layers) = (plane.points.len(), plane.quads.len(), at.len() - 1);
+    let none = u32::MAX;
+    let mut cell = vec![none; nq * layers];
+    let mut point = vec![none; np * at.len()];
+    let mut cells = 0;
+    for l in 0..layers {
+        for (q, c) in plane.quads.iter().enumerate() {
+            if has(l, q) {
+                cell[q + nq * l] = cells;
+                cells += 1;
+                for p in c {
+                    point[*p as usize + np * l] = 0;
+                    point[*p as usize + np * (l + 1)] = 0;
+                }
+            }
+        }
     }
-    let mut beside: HashMap<(u32, u32), u32> = HashMap::new();
+    let mut mesh = Mesh { faces: Faces::new(), ..Default::default() };
+    for (l, h) in at.iter().enumerate() {
+        for (k, p) in plane.points.iter().enumerate() {
+            if point[k + np * l] != none {
+                point[k + np * l] = mesh.points.len() as u32;
+                mesh.points.push(turn([p[0], p[1], w.from + h], axis, -angle));
+            }
+        }
+    }
+    let mut beside: HashMap<(u32, u32), usize> = HashMap::new();
     for (q, c) in plane.quads.iter().enumerate() {
         for k in 0..4 {
-            beside.insert((c[k], c[(k + 1) % 4]), q as u32);
+            beside.insert((c[k], c[(k + 1) % 4]), q);
         }
     }
     let mut outer: Vec<(u32, [u32; 4], V3)> = vec![];
@@ -703,25 +727,27 @@ fn carried(plane: &Plane, s: &Surface, w: &sweep::Sweep, at: &[f64]) -> Result<M
     };
     for l in 0..layers {
         for (q, c) in plane.quads.iter().enumerate() {
-            let me = q as u32 + nq * l;
-            let low = c.map(|p| p + np * l);
-            let high = c.map(|p| p + np * (l + 1));
+            let me = cell[q + nq * l];
+            if me == none {
+                continue;
+            }
+            let low = c.map(|p| point[p as usize + np * l]);
+            let high = c.map(|p| point[p as usize + np * (l + 1)]);
             let mut next: Vec<(u32, [u32; 4])> = vec![];
             for k in 0..4 {
                 let m = (k + 1) % 4;
                 let f = [low[k], low[m], high[m], high[k]];
-                match beside.get(&(c[m], c[k])) {
-                    Some(o) if *o > q as u32 => next.push((o + nq * l, f)),
-                    Some(_) => {}
-                    None => keep(&mesh, me, f),
+                match beside.get(&(c[m], c[k])).map_or(none, |o| cell[o + nq * l]) {
+                    o if o == none => keep(&mesh, me, f),
+                    o if o > me => next.push((o, f)),
+                    _ => {}
                 }
             }
-            if l + 1 < layers {
-                next.push((me + nq, high));
-            } else {
-                keep(&mesh, me, high);
+            match if l + 1 < layers { cell[q + nq * (l + 1)] } else { none } {
+                o if o == none => keep(&mesh, me, high),
+                o => next.push((o, high)),
             }
-            if l == 0 {
+            if l == 0 || cell[q + nq * (l - 1)] == none {
                 keep(&mesh, me, [low[3], low[2], low[1], low[0]]);
             }
             next.sort_unstable_by_key(|x| x.0);
@@ -739,4 +765,328 @@ fn carried(plane: &Plane, s: &Surface, w: &sweep::Sweep, at: &[f64]) -> Result<M
         return Err("The outline is too bent for one block: some cells would be turned inside out. Use the swept type".into());
     }
     Ok(mesh)
+}
+
+// ------------------------------------------------------------------------------------------------ outlines in a row
+
+/// Heights at which the body changes along a direction, when all its faces are square to it or along it.
+fn levels(s: &Surface, normals: &[V3], d: V3) -> Option<Vec<f64>> {
+    let (low, high) = bounds(s.points.iter().copied());
+    let near = 1e-6 * dist(low, high);
+    let mut found: Vec<f64> = vec![];
+    for (t, n) in s.triangles.iter().zip(normals) {
+        let c = dot(*n, d).abs();
+        if c > 1.0 - 1e-4 {
+            let h = dot(s.points[t[0] as usize], d);
+            if !found.iter().any(|x| (x - h).abs() < near) {
+                found.push(h);
+            }
+        } else if c > 1e-3 {
+            return None;
+        }
+    }
+    found.sort_by(f64::total_cmp);
+    Some(found)
+}
+
+/// The lines in which a plane across the direction cuts the sides, the longest way round first.
+fn section(s: &Surface, normals: &[V3], d: V3, h: f64, want: &Want) -> Result<Vec<Line>> {
+    let (axis, angle) = sweep::upright(d);
+    let (low, high) = bounds(s.points.iter().copied());
+    let near = 1e-7 * dist(low, high);
+    let key = |p: P2| p.map(|x| (x / near / 8.0).round() as i64);
+    let mut pieces: Vec<(P2, P2, bool)> = vec![];
+    for (i, t) in s.triangles.iter().enumerate() {
+        let c = t.map(|p| s.points[p as usize]);
+        let up = c.map(|p| dot(p, d) - h);
+        if normals[i] == [0.0; 3] || up.iter().all(|x| *x > 0.0) || up.iter().all(|x| *x <= 0.0) {
+            continue;
+        }
+        // Where the triangle's edges pass the plane: on the way down first, so the body is on the left
+        let (mut from, mut to) = (None, None);
+        for k in 0..3 {
+            let m = (k + 1) % 3;
+            if (up[k] > 0.0) != (up[m] > 0.0) {
+                let p = turn(add(c[k], mul(sub(c[m], c[k]), up[k] / (up[k] - up[m]))), axis, angle);
+                *(if up[k] > 0.0 { &mut from } else { &mut to }) = Some([p[0], p[1]]);
+            }
+        }
+        if let (Some(a), Some(b)) = (to, from) {
+            if away(a, b) > near {
+                pieces.push((a, b, want.walls.contains(&s.names[s.solid[i] as usize])));
+            }
+        }
+    }
+    // Ends meet to rounding only, so a place is looked for in the cells round its own as well
+    let mut starts: HashMap<[i64; 2], Vec<usize>> = HashMap::new();
+    for (i, p) in pieces.iter().enumerate() {
+        starts.entry(key(p.0)).or_default().push(i);
+    }
+    let mut used = vec![false; pieces.len()];
+    let mut lines = vec![];
+    for first in 0..pieces.len() {
+        if used[first] {
+            continue;
+        }
+        let (mut at, mut points, mut wall) = (first, vec![], vec![]);
+        loop {
+            used[at] = true;
+            points.push(pieces[at].0);
+            wall.push(pieces[at].2);
+            let end = pieces[at].1;
+            if away(end, pieces[first].0) < 4.0 * near {
+                break;
+            }
+            let k = key(end);
+            let round = (-1..=1).flat_map(|x| (-1..=1).map(move |y| [k[0] + x, k[1] + y]));
+            let next = round.filter_map(|k| starts.get(&k)).flatten().copied();
+            match next.filter(|i| !used[*i] && away(pieces[*i].0, end) < 4.0 * near).min() {
+                Some(i) => at = i,
+                None => return Err("A section through this body is not closed".into()),
+            }
+        }
+        let mut line = Line::new(points, wall);
+        if line.area() < 0.0 {
+            line.points.reverse();
+            line.wall.reverse();
+            line.wall.rotate_left(1);
+            line = Line::new(line.points, line.wall);
+        }
+        lines.push(line);
+    }
+    lines.sort_by(|a, b| b.area().total_cmp(&a.area()));
+    Ok(lines)
+}
+
+/// Whether two sections show the same side of the body, however each is divided into points.
+fn alike(a: &Line, b: &Line) -> bool {
+    let width = a.area().sqrt();
+    (a.area() - b.area()).abs() < 2e-3 * a.area() && away(a.middle(), b.middle()) < 2e-3 * width && a.corners.len() == b.corners.len()
+}
+
+fn encloses(line: &Line, p: P2) -> bool {
+    let n = line.points.len();
+    let mut inside = false;
+    for i in 0..n {
+        let (a, b) = (line.points[i], line.points[(i + 1) % n]);
+        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
+            inside = !inside;
+        }
+    }
+    inside
+}
+
+/// A ring from the points `foot` of the plane out to the next line, as many cells round it as before. The next line's
+/// corners, if it has any, get a point each.
+fn outwards(plane: &mut Plane, foot: Vec<u32>, inner: &Line, line: &Line, want: &Want) -> Result<Vec<u32>> {
+    let c = inner.middle();
+    let n = foot.len();
+    let mut at: Vec<f64> = foot
+        .iter()
+        .map(|p| {
+            let p = plane.points[*p as usize];
+            line.towards(c, (p[1] - c[1]).atan2(p[0] - c[0]))
+        })
+        .collect();
+    if !line.corners.is_empty() {
+        let ahead = |a: f64, b: f64| (b - a).rem_euclid(line.length());
+        let near = |a: f64, b: f64| ahead(a, b).min(ahead(b, a));
+        let mut held: Vec<(usize, f64)> = vec![];
+        for k in &line.corners {
+            let to = line.at[*k];
+            let i = (0..n).min_by(|a, b| near(at[*a], to).total_cmp(&near(at[*b], to))).unwrap();
+            held.push((i, to));
+        }
+        held.sort_by_key(|x| x.0);
+        if held.windows(2).any(|w| w[0].0 == w[1].0) {
+            return Err("Two corners of one outline are closer together than the cells inside it. Use a smaller size".into());
+        }
+        let before = at.clone();
+        for (k, (i, from)) in held.iter().enumerate() {
+            let (j, to) = held[(k + 1) % held.len()];
+            let steps = if held.len() == 1 { n } else { (j + n - i) % n };
+            let whole = if held.len() == 1 { line.length() } else { ahead(*from, to) };
+            // As far apart between two corners as they were before
+            let was: Vec<f64> = (0..=steps).map(|m| if m == 0 { 0.0 } else { ahead(before[*i], before[(i + m) % n]) }).collect();
+            let end = if held.len() == 1 { line.length() } else { was[steps] };
+            for (m, x) in was.iter().enumerate().take(steps) {
+                at[(i + m) % n] = from + whole * x / end;
+            }
+        }
+    }
+    let rim: Vec<P2> = at.iter().map(|x| line.point(*x)).collect();
+    let width = foot.iter().zip(&rim).map(|(p, q)| away(plane.points[*p as usize], *q)).sum::<f64>() / n as f64;
+    let at = spacing(width, inner.any_wall(), line.any_wall(), want);
+    fan(plane, foot, &rim, &at);
+    let last = plane.points.len() as u32;
+    Ok((last - n as u32..last).collect())
+}
+
+fn stepped(s: &Surface, zones: &Zones, want: &Want) -> Result<(Mesh, String)> {
+    let square_to = |s: &Surface| -> Vec<V3> { (0..s.triangles.len()).map(|t| unit(s.area(t))).collect() };
+    let normals = square_to(s);
+    let of_zones: Vec<Vec<V3>> = zones.iter().map(|z| square_to(&z.1)).collect();
+    // The direction with the most area square to it, of those that all faces agree with
+    let mut ways: Vec<(f64, V3)> = vec![];
+    for (t, n) in normals.iter().enumerate() {
+        match ways.iter().position(|w| dot(w.1, *n).abs() > 1.0 - 1e-4) {
+            Some(i) => ways[i].0 += norm(s.area(t)),
+            None if ways.len() < 500 => ways.push((norm(s.area(t)), *n)),
+            None => {}
+        }
+    }
+    ways.sort_by(|a, b| b.0.total_cmp(&a.0));
+    // The body's levels and those of its zones between them
+    let all_levels = |d: V3| -> Option<Vec<f64>> {
+        let mut all = levels(s, &normals, d)?;
+        let (from, to) = (*all.first()?, *all.last()?);
+        let near = 1e-6 * (to - from);
+        for (z, n) in zones.iter().zip(&of_zones) {
+            for h in levels(&z.1, n, d)? {
+                if h > from && h < to && all.iter().all(|x| (x - h).abs() > near) {
+                    all.push(h);
+                }
+            }
+        }
+        all.sort_by(f64::total_cmp);
+        Some(all)
+    };
+    let found = ways.iter().find_map(|(_, d)| all_levels(*d).map(|l| (*d, l)));
+    let (d, levels) = found.ok_or(NOT_TAKEN)?;
+    if levels.len() < 2 || (levels.len() < 3 && zones.is_empty()) {
+        return Err(NOT_TAKEN.into());
+    }
+    // Every slab's lines, each known by its number among the different ones
+    let mut lines: Vec<Line> = vec![];
+    let mut slabs: Vec<Vec<usize>> = vec![];
+    let mut known = |line: Line| match lines.iter().position(|o| alike(o, &line)) {
+        Some(i) => {
+            let wall = line.any_wall();
+            lines[i].wall.iter_mut().for_each(|w| *w |= wall);
+            i
+        }
+        None => {
+            lines.push(line);
+            lines.len() - 1
+        }
+    };
+    for l in levels.windows(2) {
+        let h = 0.5 * (l[0] + l[1]);
+        let own: Vec<usize> = section(s, &normals, d, h, want)?.into_iter().map(&mut known).collect();
+        let bare = Want { walls: vec![], ..*want };
+        for (z, n) in zones.iter().zip(&of_zones) {
+            section(&z.1, n, d, h, &bare)?.into_iter().for_each(|line| {
+                known(line);
+            });
+        }
+        if own.is_empty() || own.len() > 2 {
+            return Err(format!("{} separate outlines side by side are no row of blocks. Use another type of mesh", own.len()));
+        }
+        slabs.push(own);
+    }
+    let mut order: Vec<usize> = (0..lines.len()).collect();
+    order.sort_by(|a, b| lines[*a].area().total_cmp(&lines[*b].area()));
+    for w in order.windows(2) {
+        if !lines[w[0]].points.iter().all(|p| encloses(&lines[w[1]], *p)) {
+            return Err("The outlines along this body are not one inside the other, so it is no row of blocks. Use another \
+                        type of mesh"
+                .into());
+        }
+    }
+    let rank: Vec<usize> = (0..lines.len()).map(|i| order.iter().position(|o| *o == i).unwrap()).collect();
+    let line = |k: usize| &lines[order[k]];
+    // From which ring to which each slab is filled; ring 0 is what the smallest line encloses
+    let filled: Vec<(usize, usize)> =
+        slabs.iter().map(|own| (own.get(1).map_or(0, |i| rank[*i] + 1), rank[own[0]])).collect();
+    let longest = line(lines.len() - 1).length();
+    let solid = filled.iter().any(|f| f.0 == 0);
+    let (mut plane, mut rim, mut ring_of) = if solid {
+        let one = line(0);
+        let (plane, rim) = match one.corners.len() {
+            0 => {
+                let plane = round(one, longest, want);
+                let n = 4 * ((longest / 4.0 / want.size - 1e-6).ceil() as usize).max(2) as u32;
+                let last = plane.points.len() as u32;
+                (plane, (last - n..last).collect::<Vec<u32>>())
+            }
+            4 => {
+                let fine = Want { size: want.size * (one.length() / longest).min(1.0), walls: vec![], ..*want };
+                let plane = mapped(one, &fine);
+                let mut next: HashMap<u32, u32> = HashMap::new();
+                let edges: Vec<(u32, u32)> =
+                    plane.quads.iter().flat_map(|q| (0..4).map(|k| (q[k], q[(k + 1) % 4])).collect::<Vec<_>>()).collect();
+                let all: std::collections::HashSet<(u32, u32)> = edges.iter().copied().collect();
+                next.extend(edges.iter().copied().filter(|(a, b)| !all.contains(&(*b, *a))));
+                let mut rim = vec![0u32];
+                while next[rim.last().unwrap()] != 0 {
+                    rim.push(next[rim.last().unwrap()]);
+                }
+                (plane, rim)
+            }
+            n => return Err(format!("The smallest outline has {n} corners; it needs four or none")),
+        };
+        let count = plane.quads.len();
+        (plane, rim, vec![0usize; count])
+    } else {
+        let plane = ring(line(1), line(0), longest, want)?;
+        // The first row of cells ends where it comes back to the first point
+        let around = plane.quads.iter().position(|q| q[3] == 0).map_or(1, |k| k + 1) as u32;
+        let last = plane.points.len() as u32;
+        let count = plane.quads.len();
+        (plane, (last - around..last).collect(), vec![1usize; count])
+    };
+    for k in if solid { 1 } else { 2 }..lines.len() {
+        rim = outwards(&mut plane, rim, line(k - 1), line(k), want)?;
+        ring_of.resize(plane.quads.len(), k);
+    }
+    // Along the body: every slab its own, smaller cells at the levels that have a wall
+    let wall_at = |h: f64| {
+        let reach = 1e-6 * (levels[levels.len() - 1] - levels[0]);
+        (0..s.triangles.len())
+            .any(|t| dot(normals[t], d).abs() > 0.5 && (dot(s.corners(t)[0], d) - h).abs() < reach && is_wall(s, t, want))
+    };
+    let along = Want { size: if want.along > 0.0 { want.along } else { want.size }, walls: vec![], ..*want };
+    let (mut at, mut slab_of) = (vec![0.0], vec![]);
+    for (i, l) in levels.windows(2).enumerate() {
+        for h in &spacing(l[1] - l[0], wall_at(l[0]), wall_at(l[1]), &along)[1..] {
+            at.push(l[0] - levels[0] + h);
+            slab_of.push(i);
+        }
+    }
+    if plane.quads.len().saturating_mul(at.len() - 1) > want.most {
+        return Err(too_many(plane.quads.len() * (at.len() - 1), want));
+    }
+    let w = sweep::Sweep { direction: d, from: levels[0], to: levels[levels.len() - 1] };
+    let has = |l: usize, q: usize| {
+        let (from, to) = filled[slab_of[l]];
+        (from..=to).contains(&ring_of[q])
+    };
+    let mut mesh = carried(&plane, s, &w, &at, &has)?;
+    set_apart(&mut mesh, zones)?;
+    Ok((mesh, format!("{} outlines inside one another along {} lengths, in {} layers", lines.len(), slabs.len(), at.len() - 1)))
+}
+
+/// The cells inside each zone's surface as a cell zone, and the faces round them as a face zone that points out of it.
+fn set_apart(mesh: &mut Mesh, zones: &Zones) -> Result<()> {
+    if zones.is_empty() {
+        return Ok(());
+    }
+    let insides: Vec<Tree> = zones.iter().map(|z| Tree::new(&z.1)).collect();
+    let centres = mesh.geometry().cell_centre;
+    let zone_of: Vec<Option<usize>> =
+        centres.iter().map(|c| insides.iter().rposition(|t| t.winding(*c).abs() > 0.5)).collect();
+    for (z, (name, _)) in zones.iter().enumerate() {
+        let list: Vec<u32> = (0..zone_of.len() as u32).filter(|c| zone_of[*c as usize] == Some(z)).collect();
+        if list.is_empty() {
+            return Err(format!("The zone {name} does not lie inside the body"));
+        }
+        let faces = (0..mesh.neighbour.len()).filter_map(|f| {
+            let (a, b) = (zone_of[mesh.owner[f] as usize], zone_of[mesh.neighbour[f] as usize]);
+            (a != b && (a == Some(z) || b == Some(z))).then_some((f as u32, b == Some(z)))
+        });
+        let faces = faces.collect();
+        mesh.cell_zones.insert(name.clone(), list);
+        mesh.face_zones.insert(name.clone(), faces);
+    }
+    Ok(())
 }

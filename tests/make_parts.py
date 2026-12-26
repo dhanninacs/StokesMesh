@@ -199,6 +199,65 @@ def rounds():
     yield "elbow", faces
 
 
+def row(lines, slabs):
+    """A body of slabs one on another. `lines` are closed lines inside one another, all of as many points, the
+    smallest first; a slab is (length, the first ring it fills, the last), ring 0 being what the smallest encloses."""
+    n = len(lines[0])
+    faces, h = {"walls": [], "steps": [], "inlet": [], "outlet": []}, 0.0
+
+    def across(ring, z, up):
+        out = []
+        for i in range(n):
+            j = (i + 1) % n
+            a, b = lines[ring][i], lines[ring][j]
+            if ring:
+                c, d = lines[ring - 1][i], lines[ring - 1][j]
+                out += [(c, a, b), (c, b, d)]
+            else:
+                out.append((tuple(np.mean(lines[0], axis=0)), a, b))
+        return [tuple((*p, z) for p in (t if up else t[::-1])) for t in out]
+
+    before = set()
+    for k, (length, first, last) in enumerate(slabs):
+        now = set(range(first, last + 1))
+        for ring in now - before:
+            faces["steps" if k else "inlet"] += across(ring, h, False)
+        for ring in before - now:
+            faces["steps"] += across(ring, h, True)
+        top = h + length
+        for i in range(n):
+            j = (i + 1) % n
+            a, b = lines[last][i], lines[last][j]
+            faces["walls"] += [((*a, h), (*b, h), (*b, top)), ((*a, h), (*b, top), (*a, top))]
+            if first:
+                a, b = lines[first - 1][j], lines[first - 1][i]
+                faces["walls"] += [((*a, h), (*b, h), (*b, top)), ((*a, h), (*b, top), (*a, top))]
+        h, before = top, now
+    for ring in before:
+        faces["outlet"] += across(ring, h, True)
+    return {name: f for name, f in faces.items() if f}
+
+
+def rows():
+    """Bodies whose outline changes in steps along them."""
+    turn = [math.tau * k / 96 for k in range(96)]
+    circle = lambda r: [(r * math.cos(a), r * math.sin(a)) for a in turn]  # noqa: E731
+
+    def square(half):
+        side = lambda a: max(abs(math.cos(a)), abs(math.sin(a)))  # noqa: E731
+        return [(half * math.cos(a) / side(a), half * math.sin(a) / side(a)) for a in turn]
+
+    yield "shaft", row([circle(0.3), circle(0.5), circle(0.8)], [(1.0, 0, 0), (0.6, 0, 2), (0.8, 0, 1)])
+    yield "orifice", row([circle(0.25), circle(0.5)], [(1.0, 0, 1), (0.1, 0, 0), (2.0, 0, 1)])
+    yield "flange", row([circle(0.4), circle(0.5), square(0.9)], [(1.0, 1, 1), (0.2, 1, 2)])
+    # Three round plates of different width on one another, and the first two by themselves
+    plates = [circle(0.4), circle(0.6), circle(0.9)]
+    yield "plates", row(plates, [(0.1, 0, 2), (0.05, 0, 0), (0.2, 0, 1)])
+    yield "plate_low", row(plates, [(0.1, 0, 2)])
+    yield "plate_mid", {k: [tuple((x, y, z + 0.1) for x, y, z in t) for t in v] for k, v in row(plates, [(0.05, 0, 0)]).items()}
+    yield "widening", row([square(0.3), square(0.6)], [(1.0, 0, 0), (1.5, 0, 1)])
+
+
 def dented():
     """A block whose top, patch cast, is flat but for ten single points that stand out: their triangles meet
     at over 30 degrees, as corners do, though none is one."""
@@ -292,6 +351,8 @@ def main(folder):
     add("checker", checker())
     add("dented", *dented())
     for name, faces in rounds():
+        add(name, {k: [rotate(t) for t in v] for k, v in faces.items()})
+    for name, faces in rows():
         add(name, {k: [rotate(t) for t in v] for k, v in faces.items()})
     add("gyroid", {"walls": list(gyroid())})
     block, core, corners = drilled()
