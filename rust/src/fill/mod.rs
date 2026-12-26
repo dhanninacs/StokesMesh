@@ -55,23 +55,23 @@ fn volumes(front: &Front) -> Result<(Vec<gmsh::Shell>, Vec<gmsh::Volume>)> {
         shells[*p as usize].solid.push(0);
     }
     let size: Vec<f64> = shells.iter().map(Surface::volume).collect();
-    let mut out: Vec<gmsh::Volume> = vec![];
-    for (i, v) in size.iter().enumerate() {
-        if *v > 0.0 {
-            out.push(gmsh::Volume { outer: i, holes: vec![] });
+    let (outer, holes): (Vec<usize>, Vec<usize>) = (0..size.len()).partition(|i| size[*i] > 0.0);
+    let at = |hole: usize| whole.points[shells[hole].triangles[0][0] as usize];
+    // The smallest outer shell round each hole
+    let mut round: Vec<Option<usize>> = vec![None; holes.len()];
+    for i in outer.iter().filter(|_| !holes.is_empty()) {
+        let tree = Tree::new(&shells[*i]);
+        for (hole, best) in holes.iter().zip(&mut round) {
+            if best.is_none_or(|b| size[*i] < size[b]) && tree.winding(at(*hole)) > 0.5 {
+                *best = Some(*i);
+            }
         }
     }
-    for (i, v) in size.iter().enumerate() {
-        if *v <= 0.0 {
-            let p = whole.points[shells[i].triangles[0][0] as usize];
-            // The smallest outer shell round it
-            let round = out
-                .iter_mut()
-                .filter(|o| Tree::new(&shells[o.outer]).winding(p) > 0.5)
-                .min_by(|a, b| size[a.outer].total_cmp(&size[b.outer]))
-                .ok_or(format!("Part of the surface faces the wrong way at ({:.6} {:.6} {:.6})", p[0], p[1], p[2]))?;
-            round.holes.push(i);
-        }
+    let mut out: Vec<gmsh::Volume> = outer.iter().map(|i| gmsh::Volume { outer: *i, holes: vec![] }).collect();
+    for (hole, best) in holes.iter().zip(round) {
+        let p = at(*hole);
+        let best = best.ok_or(format!("Part of the surface faces the wrong way at ({:.6} {:.6} {:.6})", p[0], p[1], p[2]))?;
+        out.iter_mut().find(|o| o.outer == best).unwrap().holes.push(*hole);
     }
     if out.is_empty() {
         return Err("The surface encloses nothing. Try surface-orient".into());
@@ -95,12 +95,10 @@ fn patches(surface: &Surface, kinds: &[String]) -> Vec<Patch> {
 
 pub fn fill(case: &Path, surface: &Surface, wish: &Wish) -> Result<(Mesh, String)> {
     let start = Instant::now();
-    let edges = surface.edges();
-    let open = edges.values().filter(|e| e.len() == 1).count();
+    let open = surface.sides().chunk_by(same_edge).filter(|e| e.len() == 1).count();
     if open > 0 {
         return Err(format!("The surface mesh is not closed: {open} open edges. See surface-check and surface-wrap"));
     }
-    drop(edges);
     for (what, list) in [("pass through", crossing(surface)), ("lie folded onto", folds(surface))] {
         if let Some((t, _)) = list.first() {
             let p = mean(surface.corners(*t as usize));
@@ -221,35 +219,56 @@ fn tetrahedra(tets: &Tets, front: &Front, core: Option<&core::Core>) -> (Parts, 
         parts.append(part);
     }
     let Some(l) = &front.layers else { return (parts, n) };
-    // Sides between prisms, or on the opening the layers slide along
-    let mut sides: std::collections::HashMap<(u32, u32), (u32, bool)> = Default::default();
+    // The prisms next to each other, and sides on the opening the layers slide along
     let quad = |a: u32, b: u32, k: usize| {
         let (a, b) = (&l.columns[a as usize], &l.columns[b as usize]);
         [a[k], b[k], b[k + 1], a[k + 1]]
     };
+    let mut sides: Vec<Side> = vec![];
     for (j, t) in l.triangles.iter().enumerate() {
-        for k in 0..count {
-            let at = |k: usize| t.map(|c| l.columns[c as usize][k]);
-            if k == 0 {
-                parts.face(&at(0), prism(j, 0), PATCH | l.patch[j]);
-            } else {
-                parts.face(&at(k), prism(j, k), prism(j, k - 1));
-            }
-        }
         for e in 0..3 {
             let (a, b) = (t[e], t[(e + 1) % 3]);
-            if let Some((other, _)) = sides.remove(&(b, a)) {
-                for k in 0..count {
-                    // Seen from outside the wall is at the bottom and runs the other way
-                    let q = quad(b, a, k);
-                    parts.face(&q, prism(j, k), prism(other as usize, k));
-                }
-            } else {
-                sides.insert((a, b), (j as u32, true));
-            }
+            sides.push((a.min(b), a.max(b), j as u32, a < b));
         }
     }
-    for ((a, b), (j, _)) in sides {
+    par::sort(&mut sides);
+    // For each side the triangle before it that has it as well
+    let mut other = vec![[u32::MAX; 3]; l.triangles.len()];
+    let mut rims: Vec<(u32, u32, u32)> = vec![];
+    for list in sides.chunk_by(same_edge) {
+        let mut open: Vec<&Side> = vec![];
+        for s in list {
+            if let Some(i) = open.iter().position(|o| o.3 != s.3) {
+                let t = l.triangles[s.2 as usize];
+                let (a, b) = if s.3 { (s.0, s.1) } else { (s.1, s.0) };
+                let e = (0..3).find(|e| (t[*e], t[(e + 1) % 3]) == (a, b)).unwrap();
+                other[s.2 as usize][e] = open.remove(i).2;
+            } else {
+                open.push(s);
+            }
+        }
+        rims.extend(open.iter().map(|s| if s.3 { (s.2, s.0, s.1) } else { (s.2, s.1, s.0) }));
+    }
+    for part in par::ranges(l.triangles.len(), 256, |r| {
+        let mut parts = Parts::default();
+        for j in r {
+            let t = l.triangles[j];
+            for k in 0..count {
+                let into = if k == 0 { PATCH | l.patch[j] } else { prism(j, k - 1) };
+                parts.face(&t.map(|c| l.columns[c as usize][k]), prism(j, k), into);
+            }
+            for e in (0..3).filter(|e| other[j][*e] != u32::MAX) {
+                for k in 0..count {
+                    // Seen from outside the wall is at the bottom and runs the other way
+                    parts.face(&quad(t[(e + 1) % 3], t[e], k), prism(j, k), prism(other[j][e] as usize, k));
+                }
+            }
+        }
+        parts
+    }) {
+        parts.append(part);
+    }
+    for (j, a, b) in rims {
         let p = [a, b].map(|c| *l.columns[c as usize].last().unwrap());
         let Some(patch) = front.rim(p[0], p[1]) else { continue };
         for k in 0..count {

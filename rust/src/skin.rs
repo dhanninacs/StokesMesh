@@ -10,10 +10,10 @@ const FOLD: f64 = -0.995;
 
 pub fn folds(surface: &Surface) -> Vec<(u32, u32)> {
     surface
-        .edges()
-        .values()
+        .sides()
+        .chunk_by(same_edge)
         .filter_map(|l| match l[..] {
-            [(s, _), (t, _)] => {
+            [(_, _, s, _), (_, _, t, _)] => {
                 let n = [s, t].map(|t| unit(surface.area(t as usize)));
                 (dot(n[0], n[1]) < FOLD).then_some((s, t))
             }
