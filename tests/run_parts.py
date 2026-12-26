@@ -49,15 +49,10 @@ def points_of(case):
     return np.array(found, float)
 
 
-def run(name, parts, work, facts, threads, timeout):
-    mesher, part, marked, body = CASES[name]
-    case = work / name
-    shutil.rmtree(case, ignore_errors=True)
-    (case / "system").mkdir(parents=True)
-    (case / "constant").mkdir()
-    shutil.copy(parts / f"{part}.stl", case / "part.stl")
-    surface = "part.stl"
-    env = dict(os.environ, OMP_NUM_THREADS=str(threads))
+def prepare(case):
+    """An empty case with what checkMesh and the meshers read."""
+    (case / "system").mkdir(parents=True, exist_ok=True)
+    (case / "constant").mkdir(exist_ok=True)
     (case / "system/controlDict").write_text(
         HEAD % "controlDict" + "application x; startFrom latestTime; startTime 0; stopAt endTime; "
         "endTime 1; deltaT 1; writeControl timeStep; writeInterval 1; writeFormat ascii; "
@@ -68,6 +63,42 @@ def run(name, parts, work, facts, threads, timeout):
         "interpolationSchemes{} snGradSchemes{}\n"
     )
     (case / "system/fvSolution").write_text(HEAD % "fvSolution")
+
+
+def check(case):
+    """What checkMesh says about a mesh."""
+    with open(case / "log.check", "w") as out:
+        subprocess.run(["checkMesh"], cwd=case, stdout=out, stderr=subprocess.STDOUT)
+    log = (case / "log.check").read_text(errors="replace")
+
+    def number(pattern):
+        hit = re.search(pattern, log)
+        return float(hit.group(1)) if hit else None
+
+    return {
+        "cells": int(number(r"\n\s+cells:\s+(\d+)") or 0),
+        "ok": "Mesh OK" in log,
+        "failed": int(number(r"Failed (\d+) mesh checks") or 0),
+        "faults": [s.strip()[:110] for s in re.findall(r"\*\*\*(.*)", log)][:4],
+        "non_ortho": number(r"non-orthogonality Max: ([\d.]+)"),
+        "skew": number(r"Max skewness = ([\d.]+)"),
+        "volume": number(r"Total volume = ([\d.eE+-]+\d)"),
+    }
+
+
+def solids(path):
+    """The names in an STL file."""
+    return list(dict.fromkeys(re.findall(r"^solid (\S+)", path.read_text(), re.M)))
+
+
+def run(name, parts, work, facts, threads, timeout):
+    mesher, part, marked, body = CASES[name]
+    case = work / name
+    shutil.rmtree(case, ignore_errors=True)
+    prepare(case)
+    shutil.copy(parts / f"{part}.stl", case / "part.stl")
+    surface = "part.stl"
+    env = dict(os.environ, OMP_NUM_THREADS=str(threads))
 
     def call(args, log):
         with open(case / log, "w") as out:
@@ -94,20 +125,9 @@ def run(name, parts, work, facts, threads, timeout):
         fatal = re.search(r"FOAM FATAL.*?\n(.*?\n.*?)\n", tail, re.S)
         result["error"] = " ".join((fatal.group(1) if fatal else tail[-200:]).split())[:200]
         return result
-    call(["checkMesh"], "log.check")
-    log = (case / "log.check").read_text(errors="replace")
-
-    def number(pattern):
-        hit = re.search(pattern, log)
-        return float(hit.group(1)) if hit else None
-
-    result["cells"] = int(number(r"\n\s+cells:\s+(\d+)") or 0)
-    result["ok"] = "Mesh OK" in log
-    result["failed"] = int(number(r"Failed (\d+) mesh checks") or 0)
-    result["faults"] = [s.strip()[:110] for s in re.findall(r"\*\*\*(.*)", log)][:4]
-    result["non_ortho"] = number(r"non-orthogonality Max: ([\d.]+)")
-    result["skew"] = number(r"Max skewness = ([\d.]+)")
-    volume = number(r"Total volume = ([\d.eE+-]+\d)")
+    found = check(case)
+    volume = found.pop("volume")
+    result.update(found)
     exact = facts[part]["volume"]
     result["volume_error_pct"] = round(100 * (volume / exact - 1), 3) if volume else None
     corners = np.array(facts[part]["corners"])

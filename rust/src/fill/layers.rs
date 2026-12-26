@@ -1,0 +1,524 @@
+//! Boundary layers grown inwards from a surface mesh, level by level. Each level follows the normals of the one before
+//! (after Garimella and Shephard, International Journal for Numerical Methods in Engineering 49, 2000), its points
+//! spread out along the front where a corner crowds them, and where there is no room all levels get thinner. Openings
+//! are not grown from: the layers slide along them, and the opening's own triangles make way. Where layers do not fit at
+//! all, as in the tip of a wedge, they run out to nothing.
+
+use super::par;
+use crate::mesh::Result;
+use crate::remesh::{Guide, Hold, Work};
+use crate::surface::*;
+use crate::vec3::*;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+pub struct Wish {
+    /// For each solid whether layers grow from it.
+    pub walls: Vec<bool>,
+    pub count: usize,
+    pub first: f64,
+    pub total: f64,
+}
+
+pub struct Layers {
+    /// Triangles of the walls, by the numbers of their columns.
+    pub triangles: Vec<[u32; 3]>,
+    pub patch: Vec<u32>,
+    /// The points of each column, from the wall to the front.
+    pub columns: Vec<Vec<u32>>,
+    /// Per column the share of the thickness asked for.
+    pub share: Vec<f64>,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum From {
+    /// The top of the layers over this wall triangle.
+    Layer(u32),
+    Patch(u32),
+    /// A polygon on the outside of the cubes.
+    Core(u32),
+}
+
+/// The surface the rest of the volume is filled from, pointing out of it.
+pub struct Front {
+    pub points: Vec<V3>,
+    pub triangles: Vec<[u32; 3]>,
+    pub from: Vec<From>,
+    pub layers: Option<Layers>,
+    /// The opening on the other side of each edge between two of them, or between one and the layers.
+    pub rims: HashMap<(u32, u32), u32>,
+}
+
+impl Front {
+    pub fn empty() -> Front {
+        Front { points: vec![], triangles: vec![], from: vec![], layers: None, rims: HashMap::new() }
+    }
+    /// The opening the layers end on along this edge of the front. None where they have run out before.
+    pub fn rim(&self, a: u32, b: u32) -> Option<u32> {
+        self.rims.get(&(a.min(b), a.max(b))).copied()
+    }
+}
+
+/// `count` heights from `first` that grow evenly and add up to `total`; all alike when `total` leaves no room to grow.
+pub fn heights(count: usize, first: f64, total: f64) -> Vec<f64> {
+    let sum = |r: f64| (0..count).fold((0.0, first), |(s, h), _| (s + h, h * r)).0;
+    if total <= 0.0 {
+        return vec![0.0; count];
+    }
+    if total <= sum(1.0) * (1.0 + 1e-9) {
+        return vec![total / count as f64; count];
+    }
+    let (mut low, mut high) = (1.0, 2.0);
+    while sum(high) < total {
+        high *= 2.0;
+    }
+    for _ in 0..60 {
+        let r = 0.5 * (low + high);
+        if sum(r) < total {
+            low = r;
+        } else {
+            high = r;
+        }
+    }
+    (0..count).map(|k| first * low.powi(k as i32)).collect()
+}
+
+struct Zone<'a> {
+    triangles: Vec<[u32; 3]>,
+    /// Triangles round each column.
+    around: Vec<Vec<u32>>,
+    /// Columns next to each, for smoothing: all, the two along a sharp edge or a rim, or none.
+    near: Vec<Vec<u32>>,
+    /// Openings each column slides along.
+    slides: Vec<Vec<usize>>,
+    openings: Vec<Tree<'a>>,
+}
+
+/// The direction that looks away from all of these normals as well as possible.
+fn away(normals: &[V3]) -> V3 {
+    let mut d = unit(normals.iter().fold([0.0; 3], |s, n| add(s, *n)));
+    let mut best = (f64::MIN, d);
+    for i in 0..30 {
+        let worst = normals.iter().copied().min_by(|a, b| dot(*a, d).total_cmp(&dot(*b, d))).unwrap();
+        let least = dot(worst, d);
+        if least > best.0 {
+            best = (least, d);
+        }
+        d = unit(add(d, mul(worst, 0.5 / (1.0 + i as f64))));
+    }
+    best.1
+}
+
+impl Zone<'_> {
+    fn inward(&self, at: &[V3], t: usize) -> V3 {
+        let [a, b, c] = self.triangles[t].map(|p| at[p as usize]);
+        cross(sub(c, a), sub(b, a))
+    }
+
+    /// Onto the openings a column slides along.
+    fn onto(&self, p: V3, c: usize) -> V3 {
+        let mut q = p;
+        for _ in 0..if self.slides[c].len() > 1 { 12 } else { 1 } {
+            for o in &self.slides[c] {
+                q = self.openings[*o].nearest(q, f64::MAX).map_or(q, |x| x.1);
+            }
+        }
+        q
+    }
+
+    /// All levels for these heights, and the columns where a cell would be turned inside out.
+    fn grow(&self, wall: &[V3], steps: &[Vec<f64>]) -> (Vec<Vec<V3>>, BTreeSet<u32>) {
+        let mut levels = vec![wall.to_vec()];
+        for k in 0..steps[0].len() {
+            let at = levels.last().unwrap();
+            let normals: Vec<V3> = par::map(self.triangles.len(), |t| unit(self.inward(at, t)));
+            let way: Vec<(V3, f64)> = par::map(at.len(), |c| {
+                let list: Vec<V3> = self.around[c].iter().map(|t| normals[*t as usize]).collect();
+                let mut d = away(&list);
+                for _ in 0..2 {
+                    for o in &self.slides[c] {
+                        if let Some((t, ..)) = self.openings[*o].nearest(at[c], f64::MAX) {
+                            let m = unit(self.openings[*o].surface.area(t as usize));
+                            d = unit(sub(d, mul(m, dot(d, m))));
+                        }
+                    }
+                }
+                let least = list.iter().map(|n| dot(*n, d)).fold(1.0, f64::min);
+                (d, 1.0 / least.max(0.5))
+            });
+            let mut new: Vec<V3> = par::map(at.len(), |c| {
+                if steps[c][k] <= 0.0 {
+                    return at[c];
+                }
+                let p = add(at[c], mul(way[c].0, way[c].1 * steps[c][k]));
+                if self.slides[c].is_empty() { p } else { self.onto(p, c) }
+            });
+            for _ in 0..4 {
+                new = par::map(at.len(), |c| {
+                    if self.near[c].is_empty() || steps[c][k] <= 0.0 {
+                        return new[c];
+                    }
+                    let d = sub(mean(self.near[c].iter().map(|n| new[*n as usize])), new[c]);
+                    let d = sub(d, mul(way[c].0, dot(d, way[c].0)));
+                    // Slowly, and never so far that the columns lean over
+                    let most = 0.15 * steps[c][k];
+                    let p = add(new[c], mul(d, 0.4 * (most / (0.4 * norm(d)).max(1e-300)).min(1.0)));
+                    if self.slides[c].is_empty() { p } else { self.onto(p, c) }
+                });
+            }
+            let bad: BTreeSet<u32> = par::map(self.triangles.len(), |t| {
+                let top = self.inward(&new, t);
+                let base = self.inward(at, t);
+                let ok = dot(unit(top), unit(base)) > 0.4
+                    && norm(top) > 0.05 * norm(base)
+                    && self.triangles[t].iter().filter(|c| steps[**c as usize][k] > 0.0).all(|c| {
+                        let e = unit(sub(new[*c as usize], at[*c as usize]));
+                        dot(e, unit(top)) > 0.2 && dot(e, unit(base)) > 0.2
+                    });
+                (!ok).then_some(self.triangles[t])
+            })
+            .into_iter()
+            .flatten()
+            .flatten()
+            .collect();
+            levels.push(new);
+            if !bad.is_empty() {
+                return (levels, bad);
+            }
+        }
+        (levels, BTreeSet::new())
+    }
+}
+
+/// Without layers the surface is the front itself.
+pub fn none(surface: &Surface) -> Front {
+    Front {
+        points: surface.points.clone(),
+        triangles: surface.triangles.clone(),
+        from: surface.solid.iter().map(|s| From::Patch(*s)).collect(),
+        layers: None,
+        rims: HashMap::new(),
+    }
+}
+
+pub fn grow(surface: &Surface, wish: &Wish) -> Result<Front> {
+    let edges = surface.edges();
+    if let Some(((a, _), l)) = edges.iter().find(|(_, l)| l.len() != 2) {
+        let p = surface.points[*a as usize];
+        let what = if l.len() < 2 { "is not closed" } else { "touches itself along an edge" };
+        return Err(format!("The surface {what} at ({:.6} {:.6} {:.6}); layers cannot grow there", p[0], p[1], p[2]));
+    }
+    let on = |t: usize| wish.walls[surface.solid[t] as usize];
+    let list: Vec<usize> = (0..surface.triangles.len()).filter(|t| on(*t)).collect();
+    if list.is_empty() {
+        return Ok(none(surface));
+    }
+    // Openings, each a surface to slide along
+    let solids: BTreeSet<u32> = surface.solid.iter().copied().filter(|s| !wish.walls[*s as usize]).collect();
+    let apart: Vec<Surface> = solids
+        .iter()
+        .map(|s| {
+            let mine = |t: &usize| surface.solid[*t] == *s;
+            let triangles: Vec<[u32; 3]> =
+                (0..surface.triangles.len()).filter(mine).map(|t| surface.triangles[t]).collect();
+            Surface {
+                points: surface.points.clone(),
+                solid: vec![0; triangles.len()],
+                triangles,
+                names: vec![surface.names[*s as usize].clone()],
+            }
+        })
+        .collect();
+    let which: HashMap<u32, usize> = solids.iter().enumerate().map(|(i, s)| (*s, i)).collect();
+
+    let mut column = vec![u32::MAX; surface.points.len()];
+    let mut feet: Vec<u32> = vec![];
+    let triangles: Vec<[u32; 3]> = list
+        .iter()
+        .map(|t| {
+            surface.triangles[*t].map(|p| {
+                if column[p as usize] == u32::MAX {
+                    column[p as usize] = feet.len() as u32;
+                    feet.push(p);
+                }
+                column[p as usize]
+            })
+        })
+        .collect();
+    let mut around = vec![vec![]; feet.len()];
+    for (i, t) in triangles.iter().enumerate() {
+        for c in t {
+            around[*c as usize].push(i as u32);
+        }
+    }
+    let mut slides: Vec<Vec<usize>> = vec![vec![]; feet.len()];
+    for t in (0..surface.triangles.len()).filter(|t| !on(*t)) {
+        for p in surface.triangles[t] {
+            let c = column[p as usize];
+            let o = which[&surface.solid[t]];
+            if c != u32::MAX && !slides[c as usize].contains(&o) {
+                slides[c as usize].push(o);
+            }
+        }
+    }
+    // What each column may even itself out with
+    let mut lines: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+    let mut rim: BTreeSet<(u32, u32)> = BTreeSet::new();
+    let mut all: Vec<Vec<u32>> = vec![vec![]; feet.len()];
+    for ((a, b), l) in &edges {
+        let (s, t) = (l[0].0 as usize, l[1].0 as usize);
+        if !on(s) && !on(t) {
+            continue;
+        }
+        let (ca, cb) = (column[*a as usize], column[*b as usize]);
+        all[ca as usize].push(cb);
+        all[cb as usize].push(ca);
+        let sharp = on(s) != on(t) || dot(unit(surface.area(s)), unit(surface.area(t))) < 0.866;
+        if on(s) != on(t) {
+            rim.insert((*a, *b));
+        }
+        if sharp {
+            lines.entry(ca).or_default().push(cb);
+            lines.entry(cb).or_default().push(ca);
+        }
+    }
+    let near: Vec<Vec<u32>> = all
+        .into_iter()
+        .enumerate()
+        .map(|(c, all)| {
+            let at = |c: u32| surface.points[feet[c as usize] as usize];
+            match lines.get(&(c as u32)).map(Vec::as_slice) {
+                None => all,
+                Some([a, b]) if slides[c].len() < 2 => {
+                    let p = at(c as u32);
+                    let straight = dot(unit(sub(at(*a), p)), unit(sub(at(*b), p))) < -0.7;
+                    if straight { vec![*a, *b] } else { vec![] }
+                }
+                _ => vec![],
+            }
+        })
+        .collect();
+    let zone = Zone { triangles, around, near, slides, openings: apart.iter().map(Tree::new).collect() };
+    let wall: Vec<V3> = feet.iter().map(|p| surface.points[*p as usize]).collect();
+
+    // Room up to what lies opposite: two layers and something between them
+    let tree = Tree::new(surface);
+    let mut share: Vec<f64> = par::map(feet.len(), |c| {
+        let normals: Vec<V3> = zone.around[c].iter().map(|t| unit(zone.inward(&wall, *t as usize))).collect();
+        let d = away(&normals);
+        let least = normals.iter().map(|n| dot(*n, d)).fold(1.0, f64::min).max(0.5);
+        let reach = 4.0 * wish.total / least;
+        let start = add(wall[c], mul(d, 1e-3 * wish.total));
+        match tree.first_between(start, add(wall[c], mul(d, reach))) {
+            Some((s, t)) if dot(unit(surface.area(t as usize)), d) > 0.3 => {
+                // Something as wide as half a cell has to fit between, or that is no better than having no layers
+                let gap = s * reach;
+                let own = &zone.around[c];
+                let length = mean(own.iter().flat_map(|t| {
+                    let q = zone.triangles[*t as usize].map(|c| wall[c as usize]);
+                    [[dist(q[0], q[1]), 0.0, 0.0], [dist(q[1], q[2]), 0.0, 0.0], [dist(q[2], q[0]), 0.0, 0.0]]
+                }))[0];
+                let room = if on(t as usize) { (0.5 * (gap - 0.5 * length)).min(0.35 * gap) } else { gap - 0.5 * length };
+                let share = room.max(0.0) * least / wish.total;
+                if share < 0.05 { 0.0 } else { share.min(1.0) }
+            }
+            _ => 1.0,
+        }
+    });
+    // Neighbours differ little, so that no cell's top is much steeper than its foot
+    let even = |share: &mut Vec<f64>| {
+        for _ in 0..40 {
+            let old = share.clone();
+            let mut changed = false;
+            for t in &zone.triangles {
+                for k in 0..3 {
+                    let (a, b) = (t[k] as usize, t[(k + 1) % 3] as usize);
+                    for (a, b) in [(a, b), (b, a)] {
+                        let most = old[b] + 0.4 * dist(wall[a], wall[b]) / wish.total;
+                        if share[a] > most * (1.0 + 1e-9) {
+                            share[a] = most;
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+    };
+    even(&mut share);
+    for round in 0.. {
+        let steps: Vec<Vec<f64>> = share.iter().map(|s| heights(wish.count, wish.first, wish.total * s)).collect();
+        let (levels, mut bad) = zone.grow(&wall, &steps);
+        let mut made = None;
+        if bad.is_empty() {
+            let front = close(surface, &zone, &levels, &feet, &rim, &on)?;
+            let whole = Surface {
+                points: front.points.clone(),
+                triangles: front.triangles.clone(),
+                solid: vec![0; front.triangles.len()],
+                names: vec![String::new()],
+            };
+            for (a, b) in crossing(&whole) {
+                for t in [a, b] {
+                    if let From::Layer(j) = front.from[t as usize] {
+                        bad.extend(zone.triangles[j as usize]);
+                    }
+                }
+            }
+            made = Some(front);
+        }
+        if bad.is_empty() {
+            let mut front = made.unwrap();
+            let layers = front.layers.as_mut().unwrap();
+            layers.share = share;
+            layers.patch = list.iter().map(|t| surface.solid[*t]).collect();
+            // Triangles without anything on them are plain wall
+            let bare: Vec<bool> =
+                layers.triangles.iter().map(|t| t.iter().all(|c| layers.share[*c as usize] <= 0.0)).collect();
+            let mut number = vec![u32::MAX; bare.len()];
+            let mut n = 0;
+            for (i, b) in bare.iter().enumerate() {
+                if !b {
+                    number[i] = n;
+                    n += 1;
+                }
+            }
+            for f in &mut front.from {
+                if let From::Layer(j) = f {
+                    *f = match number[*j as usize] {
+                        u32::MAX => From::Patch(layers.patch[*j as usize]),
+                        n => From::Layer(n),
+                    };
+                }
+            }
+            let mut keep = bare.iter().map(|b| !b);
+            layers.triangles.retain(|_| keep.next().unwrap());
+            let mut keep = bare.iter().map(|b| !b);
+            layers.patch.retain(|_| keep.next().unwrap());
+            return Ok(front);
+        }
+        if round > 120 {
+            let p = wall[*bad.first().unwrap() as usize];
+            return Err(format!(
+                "Layers do not fit at ({:.6} {:.6} {:.6}). Make the surface mesh finer there, or the layers thinner",
+                p[0], p[1], p[2]
+            ));
+        }
+        for c in &bad {
+            let s = &mut share[*c as usize];
+            *s = if *s < 0.1 || round > 60 { 0.0 } else { 0.7 * *s };
+        }
+        even(&mut share);
+    }
+    unreachable!()
+}
+
+/// The front of the layers with the openings' triangles moved out of their way.
+fn close(
+    surface: &Surface,
+    zone: &Zone,
+    levels: &[Vec<V3>],
+    feet: &[u32],
+    rim: &BTreeSet<(u32, u32)>,
+    on: &(dyn Fn(usize) -> bool + Sync),
+) -> Result<Front> {
+    let mut points = surface.points.clone();
+    let mut columns: Vec<Vec<u32>> = feet.iter().map(|p| vec![*p]).collect();
+    for level in &levels[1..] {
+        for (c, p) in level.iter().enumerate() {
+            if points[feet[c] as usize] == *p {
+                columns[c].push(feet[c]);
+                continue;
+            }
+            columns[c].push(points.len() as u32);
+            points.push(*p);
+        }
+    }
+    let top = |c: u32| *columns[c as usize].last().unwrap();
+    let mut triangles: Vec<[u32; 3]> = zone.triangles.iter().map(|t| t.map(top)).collect();
+    let mut from: Vec<From> = (0..triangles.len() as u32).map(From::Layer).collect();
+
+    // Only pieces of opening that the layers reach have to change
+    let mut part = Surface { points: surface.points.clone(), names: surface.names.clone(), ..Default::default() };
+    for t in (0..surface.triangles.len()).filter(|t| !on(*t)) {
+        part.triangles.push(surface.triangles[t]);
+        part.solid.push(surface.solid[t]);
+    }
+    if !rim.is_empty() {
+        let tree = Tree::new(&part);
+        let own: Vec<f64> = part
+            .triangles
+            .iter()
+            .map(|t| (0..3).map(|k| dist(part.points[t[k] as usize], part.points[t[(k + 1) % 3] as usize])).sum::<f64>() / 3.0)
+            .collect();
+        let mut w = Work::new(&part, 30.0);
+        let lines: Vec<[V3; 2]> = w.kept.iter().map(|(a, b)| [*a, *b].map(|p| part.points[p as usize])).collect();
+        let column: HashMap<u32, usize> = feet.iter().enumerate().map(|(c, p)| (*p, c)).collect();
+        let moving: BTreeSet<u32> = rim.iter().flat_map(|e| [e.0, e.1]).collect();
+        for p in &moving {
+            w.hold[*p as usize] = Hold::Corner;
+        }
+        let reach = own.iter().copied().fold(0.0, f64::max);
+        let guide = Guide::new(&tree, lines, reach, |p| tree.nearest(p, f64::MAX).map_or(reach, |x| own[x.0 as usize]));
+        let mut finest = f64::MAX;
+        for (a, b) in rim {
+            finest = finest.min(dist(part.points[*a as usize], part.points[*b as usize]));
+        }
+        // Moved by the whole of several thin levels at a time
+        let mut last = 0;
+        for k in 1..levels.len() {
+            let far = moving.iter().map(|p| dist(levels[k][column[p]], levels[last][column[p]])).fold(0.0, f64::max);
+            if k + 1 < levels.len() && far < 0.3 * finest {
+                continue;
+            }
+            let pieces = (far / (0.3 * finest)).ceil().max(1.0) as usize;
+            for s in 1..=pieces {
+                let u = s as f64 / pieces as f64;
+                for p in &moving {
+                    let c = column[p];
+                    w.points[*p as usize] = add(mul(levels[last][c], 1.0 - u), mul(levels[k][c], u));
+                }
+                guide.pass(&mut w, rim);
+            }
+            last = k;
+        }
+        for _ in 0..3 {
+            guide.pass(&mut w, rim);
+        }
+        let mut number: Vec<u32> = vec![u32::MAX; w.points.len()];
+        for p in &moving {
+            number[*p as usize] = top(column[p] as u32);
+        }
+        for t in 0..w.triangles.len() {
+            if w.alive[t] {
+                triangles.push(w.triangles[t].map(|p| {
+                    let n = &mut number[p as usize];
+                    if *n == u32::MAX {
+                        *n = points.len() as u32;
+                        points.push(w.points[p as usize]);
+                    }
+                    *n
+                }));
+                from.push(From::Patch(w.solid[t]));
+            }
+        }
+    } else {
+        triangles.extend(&part.triangles);
+        from.extend(part.solid.iter().map(|s| From::Patch(*s)));
+    }
+    let layers = Layers { triangles: zone.triangles.clone(), patch: vec![], columns, share: vec![] };
+    let mut rims = HashMap::new();
+    let on_top: BTreeSet<u32> = layers.columns.iter().map(|c| *c.last().unwrap()).collect();
+    for (t, f) in triangles.iter().zip(&from) {
+        if let From::Patch(p) = f {
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                if on_top.contains(&a) && on_top.contains(&b) {
+                    rims.insert((a.min(b), a.max(b)), *p);
+                }
+            }
+        }
+    }
+    Ok(Front { points, triangles, from, layers: Some(layers), rims })
+}

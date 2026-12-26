@@ -4,7 +4,8 @@ use crate::build::*;
 use crate::mesh::*;
 use crate::vec3::*;
 use crate::surface::{self, Surface, Tree};
-use crate::{blocks, convert, couple, cut, edit, export, fit, improve, quality, periodic, remesh, share, sweep, wrap};
+use crate::fill::{self, layers};
+use crate::{blocks, convert, couple, cut, edit, export, fit, improve, quality, periodic, remesh, share, skin as folded, sweep, wrap};
 
 /// A unit box of n x n x n cells with patches x0, x1 and sides.
 pub fn block(n: usize) -> Mesh {
@@ -389,7 +390,7 @@ fn a_sheet_gets_a_thickness() {
 #[test]
 fn triangles_are_made_even() {
     let s = skin(1);
-    let wish = remesh::Wish { length: 0.12, angle: 30.0, turn: 0.0, shortest: 0.01, passes: 6 };
+    let wish = remesh::Wish { length: 0.12, angle: 30.0, turn: 0.0, shortest: 0.01, passes: 6, on: vec![], growth: 0.3 };
     let r = remesh::remesh(&s, &wish);
     closed(&r);
     assert!((r.volume() - 1.0).abs() < 1e-9, "volume {}", r.volume());
@@ -777,4 +778,189 @@ fn binary_faces_written_one_by_one_are_read() {
     assert_eq!(read.faces.len(), mesh.faces.len());
     assert!((0..mesh.faces.len()).all(|f| read.faces[f] == mesh.faces[f]));
     std::fs::remove_dir_all(&case).unwrap();
+}
+
+fn wish(length: f64) -> remesh::Wish {
+    remesh::Wish { length, angle: 30.0, turn: 0.0, shortest: 0.1 * length, passes: 5, on: vec![], growth: 0.3 }
+}
+
+/// Six tetrahedra in each cube of a grid, all the same way round, and the outside of it all.
+fn grid_of_tetrahedra(n: usize) -> (Vec<V3>, Vec<[u32; 4]>, Vec<[u32; 3]>) {
+    let id = |p: [usize; 3]| ((p[0] * (n + 1) + p[1]) * (n + 1) + p[2]) as u32;
+    let points = (0..(n + 1).pow(3))
+        .map(|i| [i / (n + 1) / (n + 1), i / (n + 1) % (n + 1), i % (n + 1)].map(|x| x as f64 / n as f64))
+        .collect();
+    let (mut cells, mut outside) = (vec![], vec![]);
+    for i in 0..n * n * n {
+        let base = [i / n / n, i / n % n, i % n];
+        for way in [[0, 1, 2], [1, 2, 0], [2, 0, 1], [0, 2, 1], [2, 1, 0], [1, 0, 2]] {
+            let mut p = base;
+            let mut t = [id(p); 4];
+            for (k, axis) in way.into_iter().enumerate() {
+                p[axis] += 1;
+                t[k + 1] = id(p);
+            }
+            cells.push(t);
+        }
+    }
+    let mut seen: std::collections::HashMap<[u32; 3], [u32; 3]> = Default::default();
+    let at: &Vec<V3> = &points;
+    for t in &cells {
+        for k in 0..4 {
+            let f: Vec<u32> = (0..4).filter(|j| *j != k).map(|j| t[j]).collect();
+            let mut key = [f[0], f[1], f[2]];
+            key.sort_unstable();
+            if seen.remove(&key).is_none() {
+                let [a, b, c] = [f[0], f[1], f[2]].map(|p| at[p as usize]);
+                let out = dot(cross(sub(b, a), sub(c, a)), sub(a, at[t[k] as usize])) > 0.0;
+                seen.insert(key, if out { [f[0], f[1], f[2]] } else { [f[0], f[2], f[1]] });
+            }
+        }
+    }
+    outside.extend(seen.into_values());
+    outside.sort_unstable();
+    (points, cells, outside)
+}
+
+#[test]
+fn polyhedra_fill_the_same_volume() {
+    let (mut points, cells, outside) = grid_of_tetrahedra(4);
+    let tets = fill::tets::Tets::new(&points, cells, &outside).unwrap();
+    let front = layers::Front {
+        points: points.clone(),
+        from: vec![layers::From::Patch(0); outside.len()],
+        triangles: outside,
+        ..layers::Front::empty()
+    };
+    let (parts, n) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0);
+    let patch = Patch { name: "all".into(), kind: "wall".into(), extra: vec![], start: 0, size: 0 };
+    let m = parts.finish(points, n, vec![patch]);
+    // One cell for each point; the box is met exactly because its edges and corners are kept
+    assert_eq!(m.n_cells(), 125);
+    let g = m.geometry();
+    assert!((g.cell_volume.iter().sum::<f64>() - 1.0).abs() < 1e-12);
+    assert!(g.cell_volume.iter().all(|v| *v > 0.0));
+    for (c, faces) in m.cells().iter().enumerate() {
+        let sum = faces.iter().fold([0.0; 3], |s, (f, out)| add(s, mul(g.face_area[*f as usize], if *out { 1.0 } else { -1.0 })));
+        assert!(norm(sum) < 1e-12, "cell {c} is not closed");
+    }
+    // Faces in the order OpenFOAM wants
+    let order: Vec<(u32, u32)> = m.neighbour.iter().enumerate().map(|(f, n)| (m.owner[f], *n)).collect();
+    assert!(order.windows(2).all(|w| w[0] <= w[1]) && order.iter().all(|x| x.0 < x.1));
+}
+
+#[test]
+fn what_is_filled_behind_the_surface_is_dropped() {
+    // A box with a hole in its middle, and tetrahedra in the hole as well
+    let (points, cells, mut shell) = grid_of_tetrahedra(4);
+    let hole = |t: &[u32; 4]| mean(t.map(|p| points[p as usize])).iter().all(|x| *x > 0.25 && *x < 0.75);
+    let mut count: std::collections::HashMap<[u32; 3], ([u32; 3], usize)> = Default::default();
+    for t in cells.iter().filter(|t| hole(t)) {
+        for k in 0..4 {
+            let f: Vec<u32> = (0..4).filter(|j| *j != k).map(|j| t[j]).collect();
+            let mut key = [f[0], f[1], f[2]];
+            key.sort_unstable();
+            let [a, b, c] = [f[0], f[1], f[2]].map(|p| points[p as usize]);
+            // Pointing into the hole, out of what is to be filled
+            let into = dot(cross(sub(b, a), sub(c, a)), sub(a, points[t[k] as usize])) < 0.0;
+            count.entry(key).or_insert((if into { [f[0], f[1], f[2]] } else { [f[0], f[2], f[1]] }, 0)).1 += 1;
+        }
+    }
+    shell.extend(count.into_values().filter(|x| x.1 == 1).map(|x| x.0));
+    let left = cells.iter().filter(|t| !hole(t)).count();
+    assert!(left < cells.len());
+    let tets = fill::tets::Tets::new(&points, cells, &shell).unwrap();
+    assert_eq!(tets.corners.len(), left);
+}
+
+#[test]
+fn cubes_have_a_closed_outside() {
+    let s = skin(1);
+    for (length, largest) in [(0.12, 0.1), (0.05, 0.2), (0.04, 0.3)] {
+        let mut front = remesh::remesh(&s, &wish(length));
+        // Finer in one corner, so that cubes of all sizes meet
+        for p in &mut front.points {
+            *p = p.map(|x| x * (0.4 + 0.6 * x));
+        }
+        let mut points = front.points.clone();
+        let wish = fill::core::Wish { largest, growth: 0.3, rows: 1.0 };
+        let core = fill::core::fill(&front, &wish, &mut points).unwrap();
+        let mut edges: std::collections::HashMap<(u32, u32), i32> = Default::default();
+        let mut volume = 0.0;
+        for t in &core.triangles {
+            let [a, b, c] = t.map(|p| points[p as usize]);
+            assert!(norm(cross(sub(b, a), sub(c, a))) > 1e-12, "a triangle without an area");
+            volume -= dot(a, cross(b, c)) / 6.0;
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                *edges.entry((a.min(b), a.max(b))).or_default() += if a < b { 1 } else { -1 };
+                *edges.entry((a.max(b), a.min(b))).or_default() += 1;
+            }
+        }
+        assert!(edges.iter().all(|((a, b), n)| if a < b { *n == 0 } else { *n == 2 }), "an open edge at {length}");
+        assert!(volume > 0.01 && volume < 1.0, "volume {volume}");
+    }
+}
+
+#[test]
+fn layers_have_the_heights_asked_for() {
+    let h = layers::heights(5, 0.01, 0.1);
+    assert!((h[0] - 0.01).abs() < 1e-12 && (h.iter().sum::<f64>() - 0.1).abs() < 1e-9);
+    assert!((h[4] / h[3] - h[1] / h[0]).abs() < 1e-9);
+    // Where there is less room than equal heights need, all are alike
+    assert_eq!(layers::heights(4, 0.01, 0.02), vec![0.005; 4]);
+
+    let front = remesh::remesh(&skin(1), &wish(0.15));
+    let made = layers::grow(&front, &layers::Wish { walls: vec![true; front.names.len()], count: 3, first: 0.01, total: 0.04 }).unwrap();
+    let l = made.layers.as_ref().unwrap();
+    assert!(l.share.iter().all(|s| *s == 1.0));
+    // A box stays a box, smaller by the thickness on every side
+    let inner = Surface { points: made.points.clone(), triangles: made.triangles.clone(), solid: vec![0; made.triangles.len()], names: vec!["a".into()] };
+    assert!((inner.volume() - 0.92f64.powi(3)).abs() < 2e-3, "volume {}", inner.volume());
+}
+
+#[test]
+fn folded_triangles_are_mended() {
+    let mut s = remesh::remesh(&skin(1), &wish(0.3));
+    assert!(folded::folds(&s).is_empty());
+    // A point in the middle of a face pulled across one of its neighbours' edges
+    let inner = (0..s.points.len()).find(|p| s.points[*p].iter().filter(|x| **x > 0.2 && **x < 0.8).count() == 2).unwrap();
+    let t = *s.triangles.iter().find(|t| t.contains(&(inner as u32))).unwrap();
+    let far = t.iter().copied().find(|p| *p != inner as u32).unwrap();
+    let d = sub(s.points[far as usize], s.points[inner]);
+    s.points[inner] = add(s.points[inner], mul(d, 1.4));
+    if !folded::folds(&s).is_empty() {
+        let (new, left) = folded::unfold(&s);
+        assert_eq!(left, 0);
+        closed(&new);
+    }
+}
+
+#[test]
+fn a_surface_is_shown_as_the_outside_of_one_cell() {
+    let s = remesh::remesh(&skin(1), &wish(0.3));
+    let kinds: Vec<String> = s.names.iter().map(|_| "wall".into()).collect();
+    let m = fill::only_surface(&s, &kinds);
+    assert_eq!((m.n_cells(), m.n_internal(), m.faces.len()), (1, 0, s.triangles.len()));
+    assert!((m.geometry().cell_volume[0] - 1.0).abs() < 1e-9);
+}
+
+#[test]
+fn repairs_keep_every_point_in_the_body() {
+    // A block whose inner points near one side were pushed about, right up to that side
+    let mut m = block(6);
+    for (i, p) in m.points.iter_mut().enumerate() {
+        if p.iter().all(|x| *x > 1e-9 && *x < 1.0 - 1e-9) {
+            let push = |k: usize| ((i * (7 + 6 * k)) % 11) as f64 / 11.0 - 0.5;
+            *p = [p[0] * 0.55, p[1] + 0.16 * push(1), p[2] + 0.16 * push(2)];
+        }
+    }
+    let limits = improve::Limits { non_orthogonality: 30.0, skewness: 0.6, pyramid: 0.02 };
+    let done = improve::improve(&m, limits, 20, |_| false);
+    assert!(done.bad_before > 50 && done.bad_after < done.bad_before / 2, "{} {}", done.bad_before, done.bad_after);
+    let g = done.mesh.geometry();
+    assert!((g.cell_volume.iter().sum::<f64>() - 1.0).abs() < 1e-12);
+    for p in &done.mesh.points {
+        assert!(p.iter().all(|x| (-1e-12..=1.0 + 1e-12).contains(x)), "outside at {p:?}");
+    }
 }

@@ -844,6 +844,71 @@ def mesh_improved(b):
     tool(b, "smooth", r["case"], "improve")
 
 
+def filled(b, name, part, length, *words, ok=True):
+    """A part's surface made even, then a volume mesh from exactly that surface. checkMesh's findings, and the case."""
+    case = b.work / name
+    shutil.rmtree(case, ignore_errors=True)
+    run_parts.prepare(case)
+    run_tool("surface-remesh", b.parts / f"{part}.stl", "--length", length, "-o", case / "s.stl")
+    run_tool("fill", case, "--surface", case / "s.stl", *words)
+    r = run_parts.check(case)
+    assert r["ok"] or not ok, f"{name}: checkMesh says {r['faults']}"
+    r["surface"] = json.loads(run_tool("surface-check", case / "s.stl"))
+    r["case"] = case
+    return r
+
+
+@feature
+def filled_from_the_surface_mesh(b):
+    """The four fills of one pipe. The first two have the surface mesh's own triangles on the outside."""
+    cells = {}
+    for way in ("tetrahedra", "hexcore", "polyhedra", "poly-hexcore"):
+        r = filled(b, f"fill_{way}", "pipe", 0.05, "--with", way, "--walls", "wall")
+        cells[way] = r["cells"]
+        faces = sum(len(p) for p in read(r["case"])[4].values())
+        if way in ("tetrahedra", "hexcore"):
+            assert faces == r["surface"]["triangles"], (way, faces, r["surface"]["triangles"])
+            close(r["volume"], r["surface"]["volume"], 1e-6)
+        else:
+            # Corners of the polygons lie on the curve, not on the triangles, so more of the pipe is there
+            assert faces < 0.6 * r["surface"]["triangles"]
+            assert abs(r["volume"] / b.facts["pipe"]["volume"] - 1) < 0.005, r["volume"]
+    assert cells["polyhedra"] < 0.3 * cells["tetrahedra"], cells
+    assert cells["poly-hexcore"] < 0.4 * cells["hexcore"], cells
+
+
+@feature
+def filled_over_layers(b):
+    words = ("--walls", "wall", "--layers", 5, "--first", 0.004, "--ratio", 1.2)
+    for way in ("tetrahedra", "hexcore", "polyhedra", "poly-hexcore"):
+        r = filled(b, f"fill_layers_{way}", "pipe", 0.06, "--with", way, *words)
+        h = np.median(np.array([h[:5] for h in stacks(r["case"], "wall") if len(h) >= 5]), axis=0)
+        close(h, 0.004 * 1.2 ** np.arange(5), 0.04)
+
+
+@feature
+def filled_with_sharp_edges(b):
+    """Layers on all walls of parts with inner and outer corners, whose shape has to stay exactly as it is."""
+    for part, length in (("ell", 0.12), ("drilled", 0.25), ("wedge", 0.07)):
+        faces = ",".join(run_parts.solids(b.parts / f"{part}.stl"))
+        for way in ("tetrahedra", "poly-hexcore"):
+            r = filled(b, f"fill_{part}_{way}", part, length, "--with", way, "--walls", faces, "--layers", 4, "--first", length / 12)
+            close(r["volume"], b.facts[part]["volume"], 1e-4)
+
+
+@feature
+def filling_says_what_is_wrong(b):
+    """A surface with a triangle missing is refused before anything is filled."""
+    source = (b.parts / "ell.stl").read_text()
+    start, end = source.index("facet"), source.index("endfacet") + len("endfacet")
+    (b.parts / "open.stl").write_text(source[:start] + source[end:])
+    case = b.work / "fill_open"
+    run_parts.prepare(case)
+    words = ["stokesmesh", "fill", str(case), "--surface", str(b.parts / "open.stl")]
+    r = subprocess.run(words, capture_output=True, text=True)
+    assert r.returncode and "not closed" in r.stderr, r.stderr
+
+
 def main():
     bench = Bench(sys.argv[1], sys.argv[2])
     failed = 0

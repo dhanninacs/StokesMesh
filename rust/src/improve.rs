@@ -15,6 +15,67 @@ pub struct Limits {
     pub pyramid: f64,
 }
 
+/// How far a face with this centre and area is over the limits, between two cells' centres and volumes.
+fn fault<I: Iterator<Item = V3>>(
+    limits: &Limits,
+    (c, a): (V3, V3),
+    own: (V3, f64),
+    other: Option<(V3, f64)>,
+    corners: impl Fn() -> I,
+) -> f64 {
+    let size = norm(a).max(1e-300);
+    let n = mul(a, 1.0 / size);
+    let from = sub(c, own.0);
+    let mut sum = 0.0;
+    let mut over = |value: f64, limit: f64| sum += (value / limit - 1.0).max(0.0).powi(2);
+    let mut pyramid = |volume: f64, sign: f64, to: V3| {
+        let part = sign * dot(a, to) / 3.0 / volume.abs().max(1e-300);
+        // One at the limit, rising as the pyramid shrinks and turns inside out
+        over(2.0 - part / limits.pyramid, 1.0);
+    };
+    pyramid(own.1, 1.0, from);
+    let d = if let Some(nb) = other {
+        pyramid(nb.1, -1.0, sub(c, nb.0));
+        let d = sub(nb.0, own.0);
+        let angle = (dot(d, n) / norm(d).max(1e-300)).clamp(-1.0, 1.0).acos().to_degrees();
+        // One where the angle reaches 90 degrees: a face close to it is worse than several just over the limit
+        let limit = limits.non_orthogonality;
+        over(1.0 + (angle - limit) / (90.0 - limit).max(5.0), 1.0);
+        d
+    } else {
+        mul(n, dot(n, from))
+    };
+    let off = sub(from, mul(d, dot(a, from) / (dot(a, d) + 1e-300)));
+    let mut reach = if other.is_some() { 0.2 } else { 0.4 } * norm(d) + 1e-300;
+    let far = norm(off);
+    if far > limits.skewness * reach {
+        let to = unit(off);
+        for p in corners() {
+            reach = reach.max(dot(to, sub(p, c)).abs());
+        }
+        over(far / reach, limits.skewness);
+    }
+    sum
+}
+
+/// How far a cell is on its way to being flat: its outside to its volume, a cube being one. checkMesh stops at 1000.
+fn flat(area: f64, volume: f64) -> f64 {
+    let ratio = area / (6.0 * volume.abs().max(1e-300).powf(2.0 / 3.0));
+    (ratio / 100.0 - 1.0).max(0.0).powi(2)
+}
+
+/// A cell's middle and volume from its faces, as checkMesh finds them.
+fn middle_of(faces: impl Iterator<Item = (V3, V3)> + Clone) -> (V3, f64) {
+    let middle = mean(faces.clone().map(|x| x.0));
+    let (mut v, mut m) = (0.0, [0.0; 3]);
+    for (c, a) in faces {
+        let p = dot(a, sub(c, middle)) / 3.0;
+        v += p;
+        m = add(m, mul(add(mul(c, 0.75), mul(middle, 0.25)), p));
+    }
+    (if v.abs() > 1e-300 { mul(m, 1.0 / v) } else { middle }, v)
+}
+
 struct Work<'a> {
     mesh: &'a Mesh,
     points: Vec<V3>,
@@ -34,54 +95,16 @@ impl Work<'_> {
                 (m, if *out { a } else { mul(a, -1.0) })
             })
             .collect();
-        let middle = mean(faces.iter().map(|x| x.0));
-        let (mut v, mut m) = (0.0, [0.0; 3]);
-        for (c, a) in faces {
-            let p = dot(a, sub(c, middle)) / 3.0;
-            v += p;
-            m = add(m, mul(add(mul(c, 0.75), mul(middle, 0.25)), p));
-        }
-        (if v.abs() > 1e-300 { mul(m, 1.0 / v) } else { middle }, v)
+        middle_of(faces.iter().copied())
     }
 
     /// How far a face is over the limits. Zero is good.
     fn fault(&self, f: usize) -> f64 {
+        let side = |c: u32| (self.centre[c as usize], self.volume[c as usize]);
+        let own = side(self.mesh.owner[f]);
+        let other = self.mesh.neighbour.get(f).map(|c| side(*c));
         let points = &self.mesh.faces[f];
-        let (c, a) = face_geometry(&self.points, points);
-        let size = norm(a).max(1e-300);
-        let n = mul(a, 1.0 / size);
-        let o = self.mesh.owner[f] as usize;
-        let from = sub(c, self.centre[o]);
-        let mut sum = 0.0;
-        let mut over = |value: f64, limit: f64| sum += (value / limit - 1.0).max(0.0).powi(2);
-
-        let mut pyramid = |cell: usize, sign: f64, to: V3| {
-            let part = sign * dot(a, to) / 3.0 / self.volume[cell].abs().max(1e-300);
-            // One at the limit, rising as the pyramid shrinks and turns inside out
-            over(2.0 - part / self.limits.pyramid, 1.0);
-        };
-        pyramid(o, 1.0, from);
-        let d = if let Some(nb) = self.mesh.neighbour.get(f) {
-            let nb = *nb as usize;
-            pyramid(nb, -1.0, sub(c, self.centre[nb]));
-            let d = sub(self.centre[nb], self.centre[o]);
-            let angle = (dot(d, n) / norm(d).max(1e-300)).clamp(-1.0, 1.0).acos().to_degrees();
-            // One where the angle reaches 90 degrees: a face close to it is worse than several just over the limit
-            let limit = self.limits.non_orthogonality;
-            over(1.0 + (angle - limit) / (90.0 - limit).max(5.0), 1.0);
-            d
-        } else {
-            mul(n, dot(n, from))
-        };
-        let off = sub(from, mul(d, dot(a, from) / (dot(a, d) + 1e-300)));
-        let to = unit(off);
-        let inner = f < self.mesh.n_internal();
-        let mut reach = if inner { 0.2 } else { 0.4 } * norm(d) + 1e-300;
-        for p in points {
-            reach = reach.max(dot(to, sub(self.points[*p as usize], c)).abs());
-        }
-        over(norm(off) / reach, self.limits.skewness);
-        sum
+        fault(&self.limits, face_geometry(&self.points, points), own, other, || points.iter().map(|p| self.points[*p as usize]))
     }
 
     fn faces_near(&self, p: u32) -> Vec<u32> {
@@ -116,6 +139,163 @@ impl Work<'_> {
     /// Folds count before all else: a cell turned right over can look better by its angles than one that is nearly flat.
     fn cost(&self, faces: &[u32]) -> (usize, f64) {
         (self.folded(faces), faces.iter().map(|f| self.fault(*f as usize)).sum())
+    }
+}
+
+type Cost = (usize, f64);
+
+/// Everything that changes when one point moves, so that a move can be weighed without touching the mesh.
+struct Near<'a> {
+    work: &'a Work<'a>,
+    point: u32,
+    /// Face, its cells here or their centre and volume, whether the point is on it, centre and area.
+    faces: Vec<(u32, [Side; 2], bool)>,
+    shape: Vec<(V3, V3)>,
+    cells: Vec<Vec<(u32, bool)>>,
+    middle: Vec<(V3, f64)>,
+}
+
+#[derive(Clone, Copy)]
+enum Side {
+    Here(u32),
+    There(V3, f64),
+    None,
+}
+
+impl<'a> Near<'a> {
+    fn new(work: &'a Work<'a>, point: u32) -> Near<'a> {
+        let own = &work.around[point as usize];
+        let list = work.faces_near(point);
+        let side = |c: Option<&u32>| match c {
+            None => Side::None,
+            Some(c) => own
+                .iter()
+                .position(|o| o == c)
+                .map_or(Side::There(work.centre[*c as usize], work.volume[*c as usize]), |i| Side::Here(i as u32)),
+        };
+        let faces: Vec<(u32, [Side; 2], bool)> = list
+            .iter()
+            .map(|f| {
+                let i = *f as usize;
+                let sides = [side(work.mesh.owner.get(i)), side(work.mesh.neighbour.get(i))];
+                (*f, sides, work.mesh.faces[i].contains(&point))
+            })
+            .collect();
+        let shape = list.iter().map(|f| face_geometry(&work.points, &work.mesh.faces[*f as usize])).collect();
+        let place = |f: u32| list.binary_search(&f).unwrap() as u32;
+        let cells: Vec<Vec<(u32, bool)>> =
+            own.iter().map(|c| work.cells[*c as usize].iter().map(|(f, out)| (place(*f), *out)).collect()).collect();
+        let middle = vec![([0.0; 3], 0.0); cells.len()];
+        Near { work, point, faces, shape, cells, middle }
+    }
+
+    /// The cost with the point at `q`, given up as soon as it is more than `enough`. Folds count before all else: a
+    /// cell turned right over can look better by its angles than one that is nearly flat.
+    fn cost(&mut self, q: V3, enough: Cost) -> Cost {
+        let at = |p: u32| if p == self.point { q } else { self.work.points[p as usize] };
+        for ((f, _, on), shape) in self.faces.iter().zip(&mut self.shape) {
+            if *on {
+                *shape = shape_of(self.work.mesh.faces[*f as usize].iter().map(|p| at(*p)));
+            }
+        }
+        for (cell, middle) in self.cells.iter().zip(&mut self.middle) {
+            *middle = middle_of(cell.iter().map(|(f, out)| {
+                let (c, a) = self.shape[*f as usize];
+                (c, if *out { a } else { mul(a, -1.0) })
+            }));
+        }
+        let (mut folds, mut sum) = (0, 0.0);
+        for (cell, middle) in self.cells.iter().zip(&self.middle) {
+            sum += flat(cell.iter().map(|(f, _)| norm(self.shape[*f as usize].1)).sum(), middle.1);
+        }
+        for ((f, sides, _), shape) in self.faces.iter().zip(&self.shape) {
+            let [own, other] = sides.map(|s| match s {
+                Side::Here(i) => Some(self.middle[i as usize]),
+                Side::There(c, v) => Some((c, v)),
+                Side::None => None,
+            });
+            for (side, sign) in [(own, 1.0), (other, -1.0)] {
+                if let Some((c, v)) = side {
+                    folds += usize::from(sign * dot(shape.1, sub(shape.0, c)) <= 0.0) + usize::from(v <= 0.0);
+                }
+            }
+            let corners = || self.work.mesh.faces[*f as usize].iter().map(|p| at(*p));
+            sum += fault(&self.work.limits, *shape, own.unwrap(), other, corners);
+            if folds > enough.0 || (folds == enough.0 && sum > enough.1) {
+                break;
+            }
+        }
+        (folds, sum)
+    }
+
+    /// Parts of faces that look away from their cell's middle, with the point at `q`: none in a cell that is seen
+    /// whole from there. A point that leaves the body through a flat wall makes some, though the faces as a whole
+    /// still look right and the volume is the same. `cost` has to have been asked for the same place before.
+    fn turned(&self, q: V3) -> usize {
+        let at = |p: u32| if p == self.point { q } else { self.work.points[p as usize] };
+        let mut n = 0;
+        for (cell, middle) in self.cells.iter().zip(&self.middle) {
+            for (f, out) in cell {
+                let face = &self.work.mesh.faces[self.faces[*f as usize].0 as usize];
+                let hub = mean(face.iter().map(|p| at(*p)));
+                let to = sub(hub, middle.0);
+                for i in 0..face.len() {
+                    let (a, b) = (at(face[i]), at(face[(i + 1) % face.len()]));
+                    let area = cross(sub(b, a), sub(hub, a));
+                    let seen = dot(area, to) * if *out { 1.0 } else { -1.0 };
+                    n += usize::from(seen < -1e-9 * norm(area) * norm(to));
+                }
+            }
+        }
+        n
+    }
+
+    /// A better place for the point, looked for in steps that get smaller.
+    fn settle(&mut self, hold: &Hold, pass: usize) -> Option<V3> {
+        let start = self.work.points[self.point as usize];
+        let (folds, sum) = self.cost(start, (usize::MAX, f64::MAX));
+        if sum <= 0.0 && folds == 0 {
+            return None;
+        }
+        // Faces that are turned over and parts of faces that are, in one number: it may only go down
+        let mut cost = (folds + self.turned(start), sum);
+        let reach = self
+            .faces
+            .iter()
+            .flat_map(|f| self.work.mesh.faces[f.0 as usize].iter())
+            .filter(|q| **q != self.point)
+            .map(|q| dist(self.work.points[*q as usize], start))
+            .fold(f64::MAX, f64::min);
+        let mut step = 0.3 * reach / (1.0 + pass as f64 * 0.3);
+        let mut here = start;
+        // A step has to be worth it, or a point creeps along a flat stretch of the cost for ever
+        for _ in 0..60 {
+            if step <= 1e-3 * reach || (cost.0 == 0 && cost.1 <= 0.0) {
+                break;
+            }
+            let mut best = (cost, here);
+            for d in WAYS {
+                let mut q = add(here, mul(d, step));
+                if let Hold::Slides(triangles) = hold {
+                    q = nearest_of(triangles, q);
+                }
+                let less = |c: Cost, than: Cost| c.0 < than.0 || (c.0 == than.0 && c.1 < than.1 * (1.0 - 1e-3));
+                let c = self.cost(q, best.0);
+                // The parts take longer to count, so only where they decide
+                if less(c, best.0) {
+                    let c = (c.0 + self.turned(q), c.1);
+                    if less(c, best.0) {
+                        best = (c, q);
+                    }
+                }
+            }
+            if best.1 != here {
+                (cost, here) = best;
+            } else {
+                step *= 0.5;
+            }
+        }
+        (here != start).then_some(here)
     }
 }
 
@@ -248,51 +428,57 @@ pub fn improve(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch)
                 }
             }
         }
-        let mut any = false;
+        for p in &points {
+            holds.entry(*p).or_insert_with(|| hold(*p));
+        }
+        // In turns: points of one turn have no cell in common that either changes, so they can move at the same time
+        let mut turns: Vec<Vec<u32>> = vec![];
+        let (mut change, mut look): (HashMap<u32, u128>, HashMap<u32, u128>) = Default::default();
         for p in points {
-            let hold = holds.entry(p).or_insert_with(|| hold(p));
-            if matches!(hold, Hold::Fixed) {
+            if matches!(holds[&p], Hold::Fixed) {
                 continue;
             }
-            let faces = w.faces_near(p);
-            let mut cost = w.cost(&faces);
-            if cost.1 <= 0.0 {
+            let own = &w.around[p as usize];
+            let mut wide: Vec<u32> = own.clone();
+            for c in own {
+                for (f, _) in &w.cells[*c as usize] {
+                    wide.push(mesh.owner[*f as usize]);
+                    wide.extend(mesh.neighbour.get(*f as usize));
+                }
+            }
+            let of = |m: &HashMap<u32, u128>, c: &u32| m.get(c).copied().unwrap_or(0);
+            let used = wide.iter().fold(0, |s, c| s | of(&change, c)) | own.iter().fold(0, |s, c| s | of(&look, c));
+            // More turns than there are bits do not happen in practice; a point left out has the next pass
+            let turn = used.trailing_ones() as usize;
+            if turn > 127 {
                 continue;
             }
-            let start = w.points[p as usize];
-            let reach = faces
-                .iter()
-                .flat_map(|f| mesh.faces[*f as usize].iter())
-                .filter(|q| **q != p)
-                .map(|q| dist(w.points[*q as usize], start))
-                .fold(f64::MAX, f64::min);
-            let mut step = 0.3 * reach / (1.0 + pass as f64 * 0.3);
-            let mut here = start;
-            while step > 1e-3 * reach {
-                let mut best = (cost, here);
-                for d in WAYS {
-                    let mut q = add(here, mul(d, step));
-                    if let Hold::Slides(triangles) = hold {
-                        q = nearest_of(triangles, q);
-                    }
-                    w.points[p as usize] = q;
-                    w.refresh(p);
-                    let c = w.cost(&faces);
-                    if c.0 < best.0 .0 || (c.0 == best.0 .0 && c.1 < best.0 .1 * (1.0 - 1e-6)) {
-                        best = (c, q);
-                    }
-                }
-                if best.1 != here {
-                    (cost, here) = best;
-                } else {
-                    step *= 0.5;
-                }
+            if turns.len() <= turn {
+                turns.resize(turn + 1, vec![]);
             }
-            w.points[p as usize] = here;
-            w.refresh(p);
-            if here != start {
-                moved.insert(p);
-                any = true;
+            turns[turn].push(p);
+            for c in own {
+                *change.entry(*c).or_default() |= 1 << turn;
+            }
+            for c in &wide {
+                *look.entry(*c).or_default() |= 1 << turn;
+            }
+        }
+        let mut any = false;
+        for turn in turns {
+            let new = {
+                let (w, holds) = (&w, &holds);
+                crate::fill::par::ranges(turn.len(), 4, |r| {
+                    r.map(|i| Near::new(w, turn[i]).settle(&holds[&turn[i]], pass)).collect::<Vec<_>>()
+                })
+            };
+            for (p, q) in turn.iter().zip(new.into_iter().flatten()) {
+                if let Some(q) = q {
+                    w.points[*p as usize] = q;
+                    w.refresh(*p);
+                    moved.insert(*p);
+                    any = true;
+                }
             }
         }
         // Only faces of cells that changed can have changed

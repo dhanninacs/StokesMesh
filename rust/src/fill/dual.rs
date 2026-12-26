@@ -1,0 +1,722 @@
+//! Polyhedra: one cell round every point of the tetrahedra, with corners in their middles. In the layers every wall
+//! point has a column of cells, with a polygon for a foot. Edges between patches and sharp edges keep their shape: cells
+//! are cut along them. Cubes take part like tetrahedra do, so where they are even the cells are cubes again.
+
+use super::assemble::{Parts, PATCH};
+use super::core::Core;
+use super::layers::{From, Front};
+use super::par;
+use super::tets::Tets;
+use crate::vec3::*;
+use std::collections::HashMap;
+
+/// Triangles round the points of a surface.
+struct Fans<'a> {
+    triangles: &'a [[u32; 3]],
+    /// Across the edge from corner k to the next one: triangle, or none.
+    near: Vec<[u32; 3]>,
+    start: Vec<u32>,
+    list: Vec<u32>,
+}
+
+#[derive(Clone, Copy)]
+enum End {
+    /// A cut edge: a triangle and the corner it starts from.
+    Edge(u32, usize),
+    /// The middle of the triangle that this sector shares with the next.
+    Middle(u32),
+}
+
+/// Part of the triangles round a point, between two cuts, or all of them.
+struct Sector {
+    triangles: Vec<u32>,
+    ends: Option<[End; 2]>,
+}
+
+impl<'a> Fans<'a> {
+    fn new(triangles: &'a [[u32; 3]], points: usize) -> Fans<'a> {
+        let mut edge: Vec<(u32, u32, u32)> = Vec::with_capacity(3 * triangles.len());
+        let mut start = vec![0u32; points + 1];
+        for (i, t) in triangles.iter().enumerate() {
+            for k in 0..3 {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                edge.push((a.min(b), a.max(b), (3 * i + k) as u32));
+                start[t[k] as usize + 1] += 1;
+            }
+        }
+        edge.sort_unstable();
+        let mut near = vec![[u32::MAX; 3]; triangles.len()];
+        for w in edge.windows(2) {
+            if (w[0].0, w[0].1) == (w[1].0, w[1].1) {
+                for (e, f) in [(w[0].2, w[1].2), (w[1].2, w[0].2)] {
+                    near[e as usize / 3][e as usize % 3] = f / 3;
+                }
+            }
+        }
+        for i in 0..points {
+            start[i + 1] += start[i];
+        }
+        let mut next = start.clone();
+        let mut list = vec![0; 3 * triangles.len()];
+        for (i, t) in triangles.iter().enumerate() {
+            for p in t {
+                list[next[*p as usize] as usize] = i as u32;
+                next[*p as usize] += 1;
+            }
+        }
+        Fans { triangles, near, start, list }
+    }
+
+    fn corner(&self, t: u32, p: u32) -> usize {
+        self.triangles[t as usize].iter().position(|q| *q == p).unwrap()
+    }
+
+    /// The sectors round `p`, their triangles one after the other as seen from outside, against the clock. Every edge
+    /// without a triangle behind it counts as cut.
+    ///
+    /// A sector much wider than half a circle is cut in the middle: its cells would be bent. `angle` is that of a
+    /// triangle at one of its corners.
+    fn round(&self, p: u32, cut: &[[bool; 3]], angle: &(dyn Fn(u32, usize) -> f64 + Sync)) -> Vec<Sector> {
+        let own = &self.list[self.start[p as usize] as usize..self.start[p as usize + 1] as usize];
+        let is_cut = |t: u32, k: usize| cut[t as usize][k] || self.near[t as usize][k] == u32::MAX;
+        let mut left: Vec<u32> = own.to_vec();
+        let mut out = vec![];
+        // Those that begin at a cut edge first, then what closes on itself
+        while !left.is_empty() {
+            let i = left.iter().position(|t| is_cut(*t, self.corner(*t, p)));
+            let first = left[i.unwrap_or(0)];
+            let mut s = Sector { triangles: vec![], ends: None };
+            let mut t = first;
+            loop {
+                s.triangles.push(t);
+                left.retain(|x| *x != t);
+                // The edge that ends in p
+                let k = (self.corner(t, p) + 2) % 3;
+                if is_cut(t, k) {
+                    s.ends = Some([End::Edge(first, self.corner(first, p)), End::Edge(t, k)]);
+                    break;
+                }
+                t = self.near[t as usize][k];
+                if t == first || !left.contains(&t) {
+                    break;
+                }
+            }
+            let Some([start, stop]) = s.ends else {
+                out.push(s);
+                continue;
+            };
+            let wide: Vec<f64> = s.triangles.iter().map(|t| angle(*t, self.corner(*t, p))).collect();
+            let whole: f64 = wide.iter().sum();
+            if whole < 3.5 || s.triangles.len() < 3 {
+                out.push(s);
+                continue;
+            }
+            let mut sum = 0.0;
+            let mut away = vec![];
+            for w in &wide {
+                away.push((sum + 0.5 * w - 0.5 * whole).abs());
+                sum += w;
+            }
+            let k = (1..wide.len() - 1).min_by(|i, j| away[*i].total_cmp(&away[*j])).unwrap();
+            let middle = End::Middle(s.triangles[k]);
+            out.push(Sector { triangles: s.triangles[..=k].to_vec(), ends: Some([start, middle]) });
+            out.push(Sector { triangles: s.triangles[k..].to_vec(), ends: Some([middle, stop]) });
+        }
+        out
+    }
+}
+
+/// The sectors round every point, and for each corner of each triangle the ones that its two edges there are in: the
+/// one that starts at the corner, and the one that ends there.
+struct Rounds {
+    sectors: Vec<Vec<Sector>>,
+    of: Vec<[[u32; 2]; 3]>,
+}
+
+impl Rounds {
+    fn new(fans: &Fans, cut: &[[bool; 3]], angle: &(dyn Fn(u32, usize) -> f64 + Sync)) -> Rounds {
+        let sectors = par::map(fans.start.len() - 1, |p| fans.round(p as u32, cut, angle));
+        let mut of = vec![[[0; 2]; 3]; fans.triangles.len()];
+        for (p, list) in sectors.iter().enumerate() {
+            for (i, s) in list.iter().enumerate() {
+                for t in &s.triangles {
+                    let own = &mut of[*t as usize][fans.corner(*t, p as u32)];
+                    match s.ends {
+                        Some([End::Middle(m), _]) if m == *t => own[1] = i as u32,
+                        Some([_, End::Middle(m)]) if m == *t => own[0] = i as u32,
+                        _ => *own = [i as u32; 2],
+                    }
+                }
+            }
+        }
+        Rounds { sectors, of }
+    }
+}
+
+/// Middles of the triangles and cut edges of a surface, as points of the new mesh. Where the surface bends they are
+/// put on the curve through its points rather than on the flat triangles.
+struct Middles {
+    centre: Vec<u32>,
+    edge: Vec<[u32; 3]>,
+}
+
+impl Middles {
+    fn new(
+        fans: &Fans,
+        cut: &[[bool; 3]],
+        rounds: &Rounds,
+        at: impl Fn(u32) -> V3 + Sync,
+        points: &mut Vec<V3>,
+    ) -> Middles {
+        let mut m = Middles { centre: vec![], edge: vec![[u32::MAX; 3]; fans.triangles.len()] };
+        let normal = |t: u32| {
+            let [a, b, c] = fans.triangles[t as usize].map(&at);
+            cross(sub(b, a), sub(c, a))
+        };
+        let up: Vec<Vec<V3>> = par::map(rounds.sectors.len(), |p| {
+            rounds.sectors[p]
+                .iter()
+                .map(|s| unit(s.triangles.iter().fold([0.0; 3], |n, t| add(n, unit(normal(*t))))))
+                .collect()
+        });
+        let shift = points.len() as u32;
+        points.extend(par::map(fans.triangles.len(), |i| {
+            let t = fans.triangles[i];
+            let flat = mean(t.map(&at));
+            // Half of what the tangent planes at the corners say (Boubekeur and Alexa, Phong tessellation, 2008)
+            let mut out = flat;
+            for k in 0..3 {
+                let n = up[t[k] as usize][rounds.of[i][k][0] as usize];
+                out = add(out, mul(n, -dot(sub(flat, at(t[k])), n) / 6.0));
+            }
+            out
+        }));
+        m.centre = (shift..points.len() as u32).collect();
+        // Along a cut edge that runs on smoothly
+        let direction = |p: u32, to: u32| -> V3 {
+            let ahead = unit(sub(at(to), at(p)));
+            let mut others: Vec<u32> = vec![];
+            for s in &rounds.sectors[p as usize] {
+                for e in s.ends.iter().flatten() {
+                    let End::Edge(t, k) = e else { continue };
+                    let q = fans.triangles[*t as usize];
+                    let o = if q[*k] == p { q[(k + 1) % 3] } else { q[*k] };
+                    if !others.contains(&o) {
+                        others.push(o);
+                    }
+                }
+            }
+            match others[..] {
+                [a, b] => {
+                    let back = unit(sub(at(p), at(if a == to { b } else { a })));
+                    if dot(ahead, back) > 0.8 { unit(add(ahead, back)) } else { ahead }
+                }
+                _ => ahead,
+            }
+        };
+        for (i, t) in fans.triangles.iter().enumerate() {
+            for k in 0..3 {
+                let o = fans.near[i][k];
+                if (cut[i][k] || o == u32::MAX) && m.edge[i][k] == u32::MAX {
+                    let id = points.len() as u32;
+                    let (a, b) = (t[k], t[(k + 1) % 3]);
+                    let bow = add(direction(a, b), direction(b, a));
+                    points.push(add(mul(add(at(a), at(b)), 0.5), mul(bow, dist(at(a), at(b)) / 8.0)));
+                    m.edge[i][k] = id;
+                    if o != u32::MAX {
+                        let j = fans.triangles[o as usize].iter().position(|p| *p == t[(k + 1) % 3]).unwrap();
+                        m.edge[o as usize][j] = id;
+                    }
+                }
+            }
+        }
+        m
+    }
+    /// The polygon of a sector, `p` being the point it is round.
+    fn polygon(&self, s: &Sector, p: u32) -> Vec<u32> {
+        let mut out = vec![];
+        if let Some([first, _]) = s.ends {
+            out.push(p);
+            if let End::Edge(t, k) = first {
+                out.push(self.edge[t as usize][k]);
+            }
+        }
+        out.extend(s.triangles.iter().map(|t| self.centre[*t as usize]));
+        if let Some([_, End::Edge(t, k)]) = s.ends {
+            out.push(self.edge[t as usize][k]);
+        }
+        out
+    }
+}
+
+/// Edges that keep their shape: between patches and where the surface turns by more than `angle`.
+fn cuts(fans: &Fans, normal: impl Fn(usize) -> V3, group: impl Fn(usize) -> u64, angle: f64) -> Vec<[bool; 3]> {
+    let least = angle.to_radians().cos();
+    let mut cut: Vec<[bool; 3]> = (0..fans.triangles.len())
+        .map(|t| {
+            fans.near[t].map(|o| {
+                o == u32::MAX || group(t) != group(o as usize) || dot(unit(normal(t)), unit(normal(o as usize))) < least
+            })
+        })
+        .collect();
+    // A cut that ends somewhere on a smooth surface divides nothing
+    let mut todo: Vec<u32> = (0..fans.start.len() as u32 - 1).collect();
+    while let Some(p) = todo.pop() {
+        let own = &fans.list[fans.start[p as usize] as usize..fans.start[p as usize + 1] as usize];
+        let mut only = None;
+        let mut many = 0;
+        for t in own {
+            // The edges that start and end in p; each inner one is seen from both its triangles
+            let k = fans.corner(*t, p);
+            for k in [k, (k + 2) % 3] {
+                if cut[*t as usize][k] {
+                    many += if fans.near[*t as usize][k] == u32::MAX { 2 } else { 1 };
+                    only = Some((*t as usize, k));
+                }
+            }
+        }
+        if let (2, Some((t, k))) = (many, only) {
+            let o = fans.near[t][k];
+            if o != u32::MAX {
+                let (a, b) = (fans.triangles[t][k], fans.triangles[t][(k + 1) % 3]);
+                cut[t][k] = false;
+                cut[o as usize][fans.corner(o, b)] = false;
+                todo.push(if a == p { b } else { a });
+            }
+        }
+    }
+    cut
+}
+
+/// The faces of all cells, the new points added to `points`, and how many cells there are.
+pub fn polyhedra(tets: &Tets, front: &Front, core: Option<&Core>, points: &mut Vec<V3>, angle: f64) -> (Parts, usize) {
+    let old = points.len();
+    let n = tets.corners.len();
+    let count = front.layers.as_ref().map_or(0, |l| l.columns[0].len() - 1);
+    let columns = front.layers.as_ref().map_or(0, |l| l.columns.len());
+
+    let fans = Fans::new(&front.triangles, old);
+    let wall = front.layers.as_ref().map(|l| Fans::new(&l.triangles, columns));
+    let flat = |p: [V3; 3]| cross(sub(p[1], p[0]), sub(p[2], p[0]));
+    // Sharp edges are those of the wall itself, all the way through the layers
+    let wall_cut = front.layers.as_ref().zip(wall.as_ref()).map(|(l, w)| {
+        let foot = |t: usize| flat(l.triangles[t].map(|c| points[l.columns[c as usize][0] as usize]));
+        cuts(w, foot, |t| l.patch[t] as u64, angle)
+    });
+    let group = |t: usize| match front.from[t] {
+        From::Patch(p) => p as u64,
+        From::Layer(_) => 1 << 40,
+        From::Core(_) => 1 << 41,
+    };
+    let mut cut = cuts(&fans, |t| flat(front.triangles[t].map(|p| points[p as usize])), group, angle);
+    for (t, f) in front.from.iter().enumerate() {
+        if let From::Layer(j) = f {
+            cut[t] = wall_cut.as_ref().unwrap()[*j as usize];
+        } else if let From::Core(_) = f {
+            cut[t] = [false; 3];
+        }
+    }
+    let at: Vec<V3> = points.clone();
+    let wide = |p: [V3; 3], k: usize| {
+        let (u, v) = (sub(p[(k + 1) % 3], p[k]), sub(p[(k + 2) % 3], p[k]));
+        norm(cross(u, v)).atan2(dot(u, v))
+    };
+    let foot = |j: u32, k: usize| {
+        let l = front.layers.as_ref().unwrap();
+        wide(l.triangles[j as usize].map(|c| at[l.columns[c as usize][0] as usize]), k)
+    };
+    // The front divides its sectors as the wall below does
+    let rounds = Rounds::new(&fans, &cut, &|t, k| match front.from[t as usize] {
+        From::Layer(j) => foot(j, k),
+        _ => wide(front.triangles[t as usize].map(|p| at[p as usize]), k),
+    });
+    let middles = Middles::new(&fans, &cut, &rounds, |p| at[p as usize], points);
+    // Cells: round the points, then those of the layers, one for each sector so that none is bent round an edge
+    let wall_rounds = wall.as_ref().zip(wall_cut.as_ref()).map(|(w, cut)| Rounds::new(w, cut, &foot));
+    let mut before = vec![0usize; columns + 1];
+    if let Some(r) = &wall_rounds {
+        for c in 0..columns {
+            before[c + 1] = before[c] + r.sectors[c].len();
+        }
+    }
+    let under = |c: u32, s: usize, k: usize| (old + (before[c as usize] + s) * count + k) as u32;
+    let all = old + before[columns] * count;
+    let cubes = points.len() as u32;
+    let mut on_cubes: HashMap<(u32, u32), Vec<u32>> = HashMap::new();
+    if let Some(core) = core {
+        points.extend(&core.centres);
+        for ([a, b], list, whole) in &core.edges {
+            if !whole {
+                let ids: Vec<u32> = list.iter().map(|c| cubes + c).collect();
+                on_cubes.insert((*b, *a), ids.iter().rev().copied().collect());
+                on_cubes.insert((*a, *b), ids);
+            }
+        }
+    }
+    let inside = points.len() as u32;
+    points.extend(par::map(n, |i| mean(tets.corners[i].map(|p| at[p as usize]))));
+
+    let points_now = &*points;
+    let mut parts = Parts::default();
+    // Between two points that share an edge: through all tetrahedra round it
+    const AROUND: [[usize; 4]; 6] = [[0, 1, 2, 3], [0, 2, 3, 1], [0, 3, 1, 2], [1, 2, 0, 3], [1, 3, 2, 0], [2, 3, 0, 1]];
+    let end = |t: u32, a: u32, b: u32| -> (u32, Option<u32>) {
+        let tri = front.triangles[t as usize];
+        let k = (0..3).find(|k| (tri[*k] == a && tri[(k + 1) % 3] == b) || (tri[*k] == b && tri[(k + 1) % 3] == a)).unwrap();
+        let m = middles.edge[t as usize][k];
+        (middles.centre[t as usize], (m != u32::MAX).then_some(m))
+    };
+    for part in par::ranges(n, 1024, |r| {
+        let mut parts = Parts::default();
+        let mut ring: Vec<u32> = vec![];
+        for i in r {
+            'edge: for e in AROUND {
+                let v = tets.corners[i];
+                let (a, b) = (v[e[0]], v[e[1]]);
+                // On from the face opposite `leave`, which is the third point; `turn` goes the other way round
+                let walk = |leave: u32, other: u32, ring: &mut Vec<u32>| -> Option<Option<u32>> {
+                    let (mut t, mut out, mut stay) = (i, leave, other);
+                    loop {
+                        let k = tets.corners[t].iter().position(|p| *p == out).unwrap();
+                        let next = tets.near[t][k];
+                        if next & PATCH != 0 {
+                            return Some(Some(next & !PATCH));
+                        }
+                        if next as usize == i {
+                            return Some(None);
+                        }
+                        if (next as usize) < i {
+                            return None;
+                        }
+                        t = next as usize;
+                        ring.push(inside + next);
+                        let new = *tets.corners[t].iter().find(|p| **p != a && **p != b && **p != stay).unwrap();
+                        out = stay;
+                        stay = new;
+                    }
+                };
+                ring.clear();
+                ring.push(inside + i as u32);
+                let Some(stop) = walk(v[e[2]], v[e[3]], &mut ring) else { continue 'edge };
+                if let Some(t) = stop {
+                    if let From::Core(q) = front.from[t as usize] {
+                        // On through the cubes, or only the one that two triangles of its side belong to
+                        let mut back = vec![];
+                        if walk(v[e[3]], v[e[2]], &mut back).is_none() {
+                            continue 'edge;
+                        }
+                        match on_cubes.get(&(a, b)) {
+                            Some(list) => ring.extend(list),
+                            None => ring.push(cubes + core.unwrap().cell[q as usize]),
+                        }
+                        ring.extend(back.iter().rev());
+                        parts.face(&ring, a, b);
+                        continue 'edge;
+                    }
+                    let (m, half) = end(t, a, b);
+                    let mut back = vec![];
+                    let Some(Some(s)) = walk(v[e[3]], v[e[2]], &mut back) else { continue 'edge };
+                    if let Some(half) = half {
+                        // Round an outer edge the face is bent like the cells: cut it along the middle
+                        let first = end(s, a, b).0;
+                        let list: Vec<u32> = back.iter().rev().chain(&ring).copied().collect();
+                        let axis = unit(sub(at[b as usize], at[a as usize]));
+                        let from = |q: u32| {
+                            let d = sub(points_now[q as usize], points_now[half as usize]);
+                            sub(d, mul(axis, dot(d, axis)))
+                        };
+                        let x = unit(from(first));
+                        let y = cross(axis, x);
+                        let angle = |q: u32| {
+                            let d = from(q);
+                            dot(d, y).atan2(dot(d, x)).rem_euclid(std::f64::consts::TAU)
+                        };
+                        let whole = angle(m);
+                        if whole > 3.5 {
+                            let away = |q: u32| (angle(q) - 0.5 * whole).abs();
+                            let k = (0..list.len()).min_by(|i, j| away(list[*i]).total_cmp(&away(list[*j]))).unwrap();
+                            let low: Vec<u32> = [half, first].into_iter().chain(list[..=k].iter().copied()).collect();
+                            let high: Vec<u32> = std::iter::once(half).chain(list[k..].iter().copied()).chain([m]).collect();
+                            parts.face(&low, a, b);
+                            parts.face(&high, a, b);
+                            continue 'edge;
+                        }
+                    }
+                    ring.push(m);
+                    ring.extend(half);
+                    ring.push(end(s, a, b).0);
+                    ring.extend(back.iter().rev());
+                }
+                parts.face(&ring, a, b);
+            }
+        }
+        parts
+    }) {
+        parts.append(part);
+    }
+    for ([a, b], list, whole) in core.iter().flat_map(|c| &c.edges) {
+        if *whole {
+            parts.face(&list.iter().map(|c| cubes + c).collect::<Vec<u32>>(), *a, *b);
+        }
+    }
+    // On the boundary and towards layers
+    let mut edge_points: Vec<u32> = front.triangles.iter().flatten().copied().collect();
+    edge_points.sort_unstable();
+    edge_points.dedup();
+    for p in edge_points {
+        for s in &rounds.sectors[p as usize] {
+            let into = match front.from[s.triangles[0] as usize] {
+                From::Patch(q) => PATCH | q,
+                From::Core(_) => continue,
+                From::Layer(j) => {
+                    let l = front.layers.as_ref().unwrap();
+                    let t = l.triangles[j as usize];
+                    let k = (0..3).find(|k| *l.columns[t[*k] as usize].last().unwrap() == p).unwrap();
+                    let shared = matches!(s.ends, Some([End::Middle(_), _])) as usize;
+                    under(t[k], wall_rounds.as_ref().unwrap().of[j as usize][k][shared] as usize, count - 1)
+                }
+            };
+            parts.face(&middles.polygon(s, p), p, into);
+        }
+    }
+    let (Some(l), Some(w), Some(wall_cut), Some(r)) = (&front.layers, &wall, &wall_cut, &wall_rounds) else {
+        return split(parts, all, points, &rounds, |p| at[p as usize]);
+    };
+
+    // The layers' own middles; those of the front are there already
+    let mut levels: Vec<Middles> = (0..count)
+        .map(|k| Middles::new(w, wall_cut, r, |c| at[l.columns[c as usize][k] as usize], points))
+        .collect();
+    let mut top = Middles { centre: vec![0; w.triangles.len()], edge: vec![[u32::MAX; 3]; w.triangles.len()] };
+    let shift: HashMap<u32, usize> = front
+        .from
+        .iter()
+        .enumerate()
+        .filter_map(|(t, f)| if let From::Layer(j) = f { Some((*j, t)) } else { None })
+        .collect();
+    for j in 0..w.triangles.len() {
+        let t = shift[&(j as u32)];
+        top.centre[j] = middles.centre[t];
+        top.edge[j] = middles.edge[t];
+    }
+    levels.push(top);
+    // Where both ends of an edge stay on the wall, so does its middle
+    for (j, t) in w.triangles.iter().enumerate() {
+        for e in 0..3 {
+            let own = [t[e], t[(e + 1) % 3]].map(|c| &l.columns[c as usize]);
+            if own.iter().all(|c| c[0] == *c.last().unwrap()) {
+                for k in 0..count {
+                    levels[k].edge[j][e] = levels[count].edge[j][e];
+                }
+            }
+        }
+    }
+    for c in 0..columns as u32 {
+        let sectors = &r.sectors[c as usize];
+        for (k, level) in levels.iter().enumerate().take(count) {
+            for (i, s) in sectors.iter().enumerate() {
+                let into = if k == 0 { PATCH | l.patch[s.triangles[0] as usize] } else { under(c, i, k - 1) };
+                parts.face(&level.polygon(s, l.columns[c as usize][k]), under(c, i, k), into);
+            }
+        }
+        // Where the layers end on an opening: half an edge to either side
+        for (i, s) in sectors.iter().enumerate() {
+            let Some(ends) = s.ends else { continue };
+            // Between the two halves of a wide sector
+            if let End::Middle(t) = ends[1] {
+                let own = &l.columns[c as usize];
+                for k in 0..count {
+                    let m = |k: usize| levels[k].centre[t as usize];
+                    parts.face(&[m(k + 1), own[k + 1], own[k], m(k)], under(c, i, k), under(c, i + 1, k));
+                }
+            }
+            let [(t0, k0), (t1, k1)] = ends.map(|e| if let End::Edge(t, k) = e { (t, k) } else { (u32::MAX, 0) });
+            let rim = |t: u32, k: usize| (t != u32::MAX && w.near[t as usize][k] == u32::MAX).then_some(()).and_then(|_| {
+                let q = w.triangles[t as usize];
+                let [a, b] = [q[k], q[(k + 1) % 3]].map(|c| *l.columns[c as usize].last().unwrap());
+                front.rim(a, b)
+            });
+            let own = &l.columns[c as usize];
+            let (first, last) = (rim(t0, k0), rim(t1, k1));
+            for k in 0..count {
+                let m0 = |k: usize| levels[k].edge[t0 as usize][k0];
+                let m1 = |k: usize| levels[k].edge[t1 as usize][k1];
+                match (first, last) {
+                    (Some(p), Some(q)) if p == q => parts.face(
+                        &[m1(k + 1), own[k + 1], m0(k + 1), m0(k), own[k], m1(k)],
+                        under(c, i, k),
+                        PATCH | p,
+                    ),
+                    _ => {
+                        if let Some(p) = first {
+                            parts.face(&[own[k + 1], m0(k + 1), m0(k), own[k]], under(c, i, k), PATCH | p);
+                        }
+                        if let Some(p) = last {
+                            parts.face(&[m1(k + 1), own[k + 1], own[k], m1(k)], under(c, i, k), PATCH | p);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for (j, t) in w.triangles.iter().enumerate() {
+        for e in 0..3 {
+            let (a, b) = (t[e], t[(e + 1) % 3]);
+            let o = w.near[j][e];
+            if o != u32::MAX && a > b {
+                continue;
+            }
+            // The sectors on both sides of the edge, at both its ends
+            let own = [r.of[j][e][0] as usize, r.of[j][(e + 1) % 3][1] as usize];
+            for k in 0..count {
+                let (low, high) = (&levels[k], &levels[k + 1]);
+                let m = [low, high].map(|l| l.edge[j][e]);
+                let c = [low, high].map(|l| l.centre[j]);
+                if o == u32::MAX {
+                    parts.face(&[m[1], c[1], c[0], m[0]], under(a, own[0], k), under(b, own[1], k));
+                    continue;
+                }
+                let f = [low, high].map(|l| l.centre[o as usize]);
+                if !wall_cut[j][e] {
+                    parts.face(&[f[1], c[1], c[0], f[0]], under(a, own[0], k), under(b, own[1], k));
+                    continue;
+                }
+                let i = w.corner(o, b);
+                let other = [r.of[o as usize][(i + 1) % 3][1] as usize, r.of[o as usize][i][0] as usize];
+                parts.face(&[m[1], c[1], c[0], m[0]], under(a, own[0], k), under(b, own[1], k));
+                parts.face(&[f[1], m[1], m[0], f[0]], under(a, other[0], k), under(b, other[1], k));
+                // Between the two sectors at each end
+                for (p, own, other, turn) in [(a, own[0], other[0], false), (b, own[1], other[1], true)] {
+                    let q = [l.columns[p as usize][k], l.columns[p as usize][k + 1]];
+                    let face = if turn { [q[0], m[0], m[1], q[1]] } else { [m[0], q[0], q[1], m[1]] };
+                    parts.face(&face, under(p, own, k), under(p, other, k));
+                }
+            }
+        }
+    }
+    split(parts, all, points, &rounds, |p| at[p as usize])
+}
+
+/// How far a cell's middle, as OpenFOAM finds it, is in front of the nearest of its faces, to the cell's size.
+fn depth(faces: &[(V3, V3)]) -> f64 {
+    let rough = mean(faces.iter().map(|s| s.0));
+    let (mut volume, mut middle) = (0.0, [0.0; 3]);
+    for (c, a) in faces {
+        let v = dot(*a, sub(*c, rough)) / 3.0;
+        volume += v;
+        middle = add(middle, mul(add(mul(*c, 0.75), mul(rough, 0.25)), v));
+    }
+    if volume <= 0.0 {
+        return f64::MIN;
+    }
+    let middle = mul(middle, 1.0 / volume);
+    faces.iter().map(|(c, a)| dot(unit(*a), sub(*c, middle))).fold(f64::MAX, f64::min) / volume.cbrt()
+}
+
+/// Cells that wrap round an outer corner of the part, divided into one for each side of it: every face goes to the side
+/// it is nearest to by direction, and triangles from the corner's point close the gaps. Only where that is better.
+fn split(mut parts: Parts, cells: usize, points: &[V3], rounds: &Rounds, at: impl Fn(u32) -> V3) -> (Parts, usize) {
+    let mut slot: HashMap<u32, usize> = HashMap::new();
+    for (p, s) in rounds.sectors.iter().enumerate() {
+        if s.len() > 1 {
+            let i = slot.len();
+            slot.insert(p as u32, i);
+        }
+    }
+    let mut lists: Vec<Vec<(u32, bool)>> = vec![vec![]; slot.len()];
+    for (f, (from, into)) in parts.sides.iter().enumerate() {
+        for (c, out) in [(from, true), (into, false)] {
+            if let Some(i) = slot.get(c) {
+                lists[*i].push((f as u32, out));
+            }
+        }
+    }
+    let mut cells = cells;
+    let mut order: Vec<(u32, usize)> = slot.into_iter().collect();
+    order.sort_unstable();
+    for (p, i) in order {
+        let list = &lists[i];
+        let shape: Vec<(V3, V3)> = list
+            .iter()
+            .map(|(f, out)| {
+                let (c, a) = crate::mesh::face_geometry(points, parts.corners(*f as usize));
+                (c, if *out { a } else { mul(a, -1.0) })
+            })
+            .collect();
+        let whole = depth(&shape);
+        if whole > 0.12 {
+            continue;
+        }
+        let home = at(p);
+        let sides: Vec<usize> = (0..list.len()).filter(|k| parts.corners(list[*k].0 as usize).contains(&p)).collect();
+        if sides.len() < 2 {
+            continue;
+        }
+        let looks: Vec<V3> = sides.iter().map(|k| unit(sub(shape[*k].0, home))).collect();
+        // Every choice of sides to divide the cell among; the others go to the nearest of those like any face
+        type Cut = (f64, Vec<usize>, Vec<([u32; 3], usize, usize)>, usize);
+        let mut best: Option<Cut> = None;
+        for choice in 1u32..1 << sides.len().min(6) {
+            let heads: Vec<usize> = (0..sides.len().min(6)).filter(|i| choice >> i & 1 == 1).collect();
+            if heads.len() < 2 {
+                continue;
+            }
+            let group: Vec<usize> = (0..list.len())
+                .map(|k| {
+                    heads.iter().position(|h| sides[*h] == k).unwrap_or_else(|| {
+                        let d = unit(sub(shape[k].0, home));
+                        (0..heads.len())
+                            .max_by(|a, b| dot(looks[heads[*a]], d).total_cmp(&dot(looks[heads[*b]], d)))
+                            .unwrap()
+                    })
+                })
+                .collect();
+            let mut edges: HashMap<(u32, u32), usize> = HashMap::new();
+            let mut walls: Vec<([u32; 3], usize, usize)> = vec![];
+            for (k, (f, out)) in list.iter().enumerate() {
+                let mut c = parts.corners(*f as usize).to_vec();
+                if !out {
+                    c.reverse();
+                }
+                for j in 0..c.len() {
+                    let (a, b) = (c[j], c[(j + 1) % c.len()]);
+                    match edges.remove(&(b, a)) {
+                        Some(g) if g != group[k] && a != p && b != p => walls.push(([p, b, a], group[k], g)),
+                        Some(_) => {}
+                        None => {
+                            edges.insert((a, b), group[k]);
+                        }
+                    }
+                }
+            }
+            let mut pieces: Vec<Vec<(V3, V3)>> = vec![vec![]; heads.len()];
+            for (s, g) in shape.iter().zip(&group) {
+                pieces[*g].push(*s);
+            }
+            for (f, g, h) in &walls {
+                let (c, a) = crate::mesh::face_geometry(points, f);
+                pieces[*g].push((c, a));
+                pieces[*h].push((c, mul(a, -1.0)));
+            }
+            // Three bent faces can close a volume, but OpenFOAM wants four
+            if pieces.iter().any(|s| s.len() < 4) {
+                continue;
+            }
+            let worth = pieces.iter().map(|s| depth(s)).fold(f64::MAX, f64::min);
+            if worth > best.as_ref().map_or(whole, |b| b.0) {
+                best = Some((worth, group, walls, heads.len()));
+            }
+        }
+        let Some((_, group, walls, many)) = best else { continue };
+        let cell = |g: usize| if g == 0 { p } else { (cells + g - 1) as u32 };
+        for (k, (f, out)) in list.iter().enumerate() {
+            let s = &mut parts.sides[*f as usize];
+            *(if *out { &mut s.0 } else { &mut s.1 }) = cell(group[k]);
+        }
+        for (f, g, h) in walls {
+            parts.face(&f, cell(g), cell(h));
+        }
+        cells += many - 1;
+    }
+    (parts, cells)
+}

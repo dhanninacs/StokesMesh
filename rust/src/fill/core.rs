@@ -1,0 +1,535 @@
+//! Cubes for the inside of a volume: an octree whose cells grow with the distance from the surface, kept a few rows
+//! away from it. Neighbours differ by one halving at most, and the outside of the cubes is a surface without pinches,
+//! so that something else can fill the space between.
+
+use super::assemble::Parts;
+use super::par;
+use crate::surface::*;
+use crate::vec3::*;
+use std::collections::{HashMap, HashSet};
+use std::hash::{BuildHasherDefault, Hasher};
+
+/// Places are packed into one number, for which a multiplication spreads well enough.
+#[derive(Default)]
+pub struct Quick(u64);
+impl Hasher for Quick {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.write_u64(*b as u64);
+        }
+    }
+    fn write_u64(&mut self, x: u64) {
+        let y = (self.0 ^ x).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        self.0 = y ^ (y >> 29);
+    }
+}
+type Places<T> = HashMap<u64, T, BuildHasherDefault<Quick>>;
+
+#[derive(Clone, Copy)]
+pub struct Wish {
+    /// Largest cube.
+    pub largest: f64,
+    /// How much longer edges get per length away from the surface.
+    pub growth: f64,
+    /// Rows of other cells left between the surface and the cubes.
+    pub rows: f64,
+}
+
+pub struct Core {
+    pub cells: usize,
+    /// Faces between cubes.
+    pub inner: Parts,
+    /// The outside of the cubes, pointing into them, with the points of finer neighbours on their edges.
+    pub polygons: Vec<Vec<u32>>,
+    pub cell: Vec<u32>,
+    pub centres: Vec<V3>,
+    /// Edges of the cubes, and the cubes round each against the clock as its second point is looked at from the
+    /// first. True when they go all the way round; otherwise the first follows the gap.
+    pub edges: Vec<([u32; 2], Vec<u32>, bool)>,
+    /// The polygons in triangles.
+    pub triangles: Vec<[u32; 3]>,
+    pub polygon: Vec<u32>,
+    /// Tiny moves away from the cubes that make the diagonals chosen here the ones any Delaunay mesh has: the corners
+    /// of a square lie on one circle, and both its diagonals are equally good until two of them stand out.
+    pub nudge: Vec<(u32, V3)>,
+}
+
+type P = [i64; 3];
+fn pack(p: P) -> u64 {
+    // One step of room below zero
+    ((p[0] + 1) as u64) | ((p[1] + 1) as u64) << 21 | ((p[2] + 1) as u64) << 42
+}
+fn unpack(k: u64) -> P {
+    [0, 21, 42].map(|s| (k >> s & 0x1f_ffff) as i64 - 1)
+}
+
+struct Leaves(Places<u32>);
+
+impl Leaves {
+    /// The cube that covers the unit at `p`, if it is at least as large as `least`.
+    fn over(&self, p: P, least: i64, most: i64) -> Option<(P, i64)> {
+        let mut c = least;
+        while c <= most {
+            let q = p.map(|x| x.div_euclid(c) * c);
+            if q.iter().all(|x| *x >= -1) && self.0.get(&pack(q)) == Some(&(c as u32)) {
+                return Some((q, c));
+            }
+            c *= 2;
+        }
+        None
+    }
+}
+
+/// Cubes inside `front`, which points out of the volume. Points are added to `points`.
+pub fn fill(front: &Surface, wish: &Wish, points: &mut Vec<V3>) -> Option<Core> {
+    let tree = Tree::new(front);
+    let length: Vec<f64> = par::map(front.triangles.len(), |t| {
+        let [a, b, c] = front.corners(t);
+        (dist(a, b) + dist(b, c) + dist(c, a)) / 3.0
+    });
+    let mut sorted = length.clone();
+    sorted.sort_unstable_by(f64::total_cmp);
+    let small = sorted[sorted.len() / 50];
+    let (low, high) = bounds(front.triangles.iter().flatten().map(|p| front.points[*p as usize]));
+    let largest = wish.largest.max(small);
+    let mut most = 1i64;
+    while largest / most as f64 > 1.1 * small && most < 1 << 12 {
+        most *= 2;
+    }
+    let unit_size = largest / most as f64;
+    // The grid's middle is the volume's
+    let count = [0, 1, 2].map(|k| ((high[k] - low[k]) / largest).ceil().max(1.0) as i64);
+    let origin = [0, 1, 2].map(|k| 0.5 * (low[k] + high[k]) - 0.5 * count[k] as f64 * largest);
+    if count.iter().any(|n| n * most >= 0x1f_fff0) {
+        return None;
+    }
+    let place = |p: [f64; 3]| [0, 1, 2].map(|k| origin[k] + unit_size * p[k]);
+
+    fn visit(
+        at: P,
+        c: i64,
+        inside: bool,
+        of: &(Tree, &[f64], &Wish, f64, f64, &(dyn Fn(V3) -> V3 + Sync)),
+        out: &mut Vec<(u64, u32)>,
+    ) {
+        let (tree, length, wish, unit_size, largest, place) = of;
+        let size = c as f64 * unit_size;
+        let half = 0.8661 * size;
+        let p = place(at.map(|x| x as f64 + 0.5 * c as f64));
+        let Some((t, _, d)) = tree.nearest(p, f64::MAX) else { return };
+        let mut inside = inside;
+        if d > half && !inside {
+            if tree.winding(p) < 0.5 {
+                return;
+            }
+            inside = true;
+        }
+        let l = length[t as usize];
+        if inside {
+            let wanted = (l + wish.growth * d).min(*largest);
+            // As far as the nearest of its corners, in rows of what lies between
+            // Cubes finer than the surface would only add cells
+            if size >= 0.7 * l && size <= 1.05 * wanted && d - half >= 0.8 * wish.rows * l.max(0.5 * size) {
+                out.push((pack(at), c as u32));
+                return;
+            }
+        }
+        if c > 1 {
+            let h = c / 2;
+            for i in 0..8i64 {
+                visit([at[0] + h * (i & 1), at[1] + h * (i >> 1 & 1), at[2] + h * (i >> 2)], h, inside, of, out);
+            }
+        }
+    }
+    let of = (tree, &length[..], wish, unit_size, largest, &place as &(dyn Fn(V3) -> V3 + Sync));
+    let roots = (count[0] * count[1] * count[2]) as usize;
+    let found = par::map_each(roots, |i| {
+        let i = i as i64;
+        let at = [i % count[0], i / count[0] % count[1], i / count[0] / count[1]].map(|x| x * most);
+        let mut out = vec![];
+        visit(at, most, false, &of, &mut out);
+        out
+    });
+    let mut leaves = Leaves(found.into_iter().flatten().collect());
+    halve(&mut leaves, most);
+    while unpinch(&mut leaves, most) {}
+    if leaves.0.is_empty() {
+        return None;
+    }
+    let mut list: Vec<(u64, u32)> = leaves.0.iter().map(|(k, c)| (*k, *c)).collect();
+    list.sort_unstable();
+
+    const SIDES: [(usize, bool); 6] = [(0, false), (0, true), (1, false), (1, true), (2, false), (2, true)];
+    // The two directions across a side, so that first x second points out of the cube
+    let across = |axis: usize, up: bool| if up { ((axis + 1) % 3, (axis + 2) % 3) } else { ((axis + 2) % 3, (axis + 1) % 3) };
+    let step = |p: P, axis: usize, by: i64| {
+        let mut q = p;
+        q[axis] += by;
+        q
+    };
+    let has = |p: P, c: i64| p.iter().all(|x| *x >= -1) && leaves.0.get(&pack(p)) == Some(&(c as u32));
+    let finer = |at: P, c: i64, axis: usize, up: bool| -> [bool; 4] {
+        if c < 2 {
+            return [false; 4];
+        }
+        let h = c / 2;
+        let (u, v) = across(axis, up);
+        let base = step(at, axis, if up { c } else { -h });
+        [0, 1, 2, 3].map(|i| has(step(step(base, u, h * (i & 1)), v, h * (i >> 1)), h))
+    };
+    let mut corners: HashSet<u64, BuildHasherDefault<Quick>> = Default::default();
+    for part in par::ranges(list.len(), 1024, |r| {
+        let mut out = vec![];
+        for (k, c) in &list[r] {
+            let (at, c) = (unpack(*k), *c as i64);
+            for i in 0..8i64 {
+                out.push(pack([at[0] + c * (i & 1), at[1] + c * (i >> 1 & 1), at[2] + c * (i >> 2)]));
+            }
+        }
+        out
+    }) {
+        corners.extend(part);
+    }
+    // Faces as places on the grid: corners, cube, and the cube behind or none
+    type Face = (Vec<u64>, u32, Option<u32>);
+    let number: Places<u32> = list.iter().enumerate().map(|(i, (k, _))| (*k, i as u32)).collect();
+    let faces: Vec<Face> = par::ranges(list.len(), 512, |r| {
+        let mut out: Vec<Face> = vec![];
+        for i in r {
+            let (at, c) = (unpack(list[i].0), list[i].1 as i64);
+            for (axis, up) in SIDES {
+                let (u, v) = across(axis, up);
+                let base = step(at, axis, if up { c } else { 0 });
+                let square = |from: P, c: i64| -> Vec<u64> {
+                    let ring = [from, step(from, u, c), step(step(from, u, c), v, c), step(from, v, c)];
+                    let mut f = vec![];
+                    for k in 0..4 {
+                        let (a, b) = (ring[k], ring[(k + 1) % 4]);
+                        f.push(pack(a));
+                        if c > 1 {
+                            let m = pack([0, 1, 2].map(|j| (a[j] + b[j]) / 2));
+                            if corners.contains(&m) {
+                                f.push(m);
+                            }
+                        }
+                    }
+                    f
+                };
+                let split = finer(at, c, axis, up);
+                if split.contains(&true) {
+                    // Finer cubes on part of the side have those faces; the rest stays as large as it can be
+                    for ring in rest(split) {
+                        let point = |(x, y): (i64, i64)| pack(step(step(base, u, c / 2 * x), v, c / 2 * y));
+                        let n = ring.len();
+                        let f: Vec<u64> = (0..n)
+                            .filter(|k| {
+                                let (a, b, c) = (ring[(k + n - 1) % n], ring[*k], ring[(k + 1) % n]);
+                                let turns = (b.0 - a.0) * (c.1 - b.1) != (b.1 - a.1) * (c.0 - b.0);
+                                turns || corners.contains(&point(b))
+                            })
+                            .map(|k| point(ring[k]))
+                            .collect();
+                        out.push((f, i as u32, None));
+                    }
+                    continue;
+                }
+                let behind = step(at, axis, if up { c } else { -1 });
+                match leaves.over(behind, c, most) {
+                    // One of two alike has the face, and the finer of two that differ
+                    Some((q, s)) => {
+                        let j = number[&pack(q)];
+                        if s > c || j > i as u32 {
+                            out.push((square(base, c), i as u32, Some(j)));
+                        }
+                    }
+                    None => out.push((square(base, c), i as u32, None)),
+                }
+            }
+        }
+        out
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+
+    let mut core = Core {
+        cells: list.len(),
+        inner: Parts::default(),
+        polygons: vec![],
+        cell: vec![],
+        centres: list.iter().map(|(k, c)| place(unpack(*k).map(|x| x as f64 + 0.5 * *c as f64))).collect(),
+        edges: vec![],
+        triangles: vec![],
+        polygon: vec![],
+        nudge: vec![],
+    };
+    let mut out: Places<(u32, V3, f64)> = Default::default();
+    let mut known: Places<u32> = Default::default();
+    for (f, i, j) in faces {
+        let mut ids: Vec<u32> = f
+            .iter()
+            .map(|k| {
+                *known.entry(*k).or_insert_with(|| {
+                    points.push(place(unpack(*k).map(|x| x as f64)));
+                    points.len() as u32 - 1
+                })
+            })
+            .collect();
+        match j {
+            Some(j) => core.inner.face(&ids, i, j),
+            None => {
+                ids.reverse();
+                let q = core.polygons.len() as u32;
+                let size = ids.iter().map(|p| dist(points[*p as usize], points[ids[0] as usize])).fold(0.0, f64::max);
+                let up = crate::mesh::face_geometry(points, &ids).1;
+                for k in &f {
+                    let o = out.entry(*k).or_insert((known[k], [0.0; 3], f64::MAX));
+                    o.1 = sub(o.1, unit(up));
+                    o.2 = o.2.min(size);
+                }
+                let high: Vec<u32> = f.iter().rev().map(|k| height(unpack(*k))).collect();
+                for t in cut(&ids, points, &high) {
+                    core.triangles.push(t);
+                    core.polygon.push(q);
+                }
+                core.polygons.push(ids);
+                core.cell.push(i);
+            }
+        }
+    }
+    core.nudge = out
+        .into_iter()
+        .map(|(k, (p, up, size))| (p, mul(unit(up), 1e-3 * size * height(unpack(k)) as f64)))
+        .filter(|x| x.1 != [0.0; 3])
+        .collect();
+    core.nudge.sort_unstable_by_key(|x| x.0);
+    // Edges, in two where a finer cube has a corner on them
+    let mut lines: Vec<(u64, u64)> = par::ranges(list.len(), 1024, |r| {
+        let mut out = vec![];
+        for (k, c) in &list[r] {
+            let (at, c) = (unpack(*k), *c as i64);
+            for axis in 0..3 {
+                for i in 0..4i64 {
+                    let from = step(step(at, (axis + 1) % 3, c * (i & 1)), (axis + 2) % 3, c * (i >> 1));
+                    let (a, m, b) = (pack(from), pack(step(from, axis, c / 2)), pack(step(from, axis, c)));
+                    if c > 1 && corners.contains(&m) {
+                        out.extend([(a, m), (m, b)]);
+                    } else {
+                        out.push((a, b));
+                    }
+                }
+            }
+        }
+        out
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    lines.sort_unstable();
+    lines.dedup();
+    core.edges = par::map(lines.len(), |i| {
+        let (a, b) = (unpack(lines[i].0), unpack(lines[i].1));
+        let axis = (0..3).find(|k| a[*k] != b[*k]).unwrap();
+        // The four places round it, against the clock
+        let round = [(0, 0), (-1, 0), (-1, -1), (0, -1)].map(|(u, v)| {
+            leaves.over(step(step(a, (axis + 1) % 3, u), (axis + 2) % 3, v), 1, most).map(|q| number[&pack(q.0)])
+        });
+        let gap = (0..4).find(|k| round[*k].is_none() && round[(*k + 1) % 4].is_some());
+        let from = gap.map_or(0, |k| k + 1);
+        let mut cubes: Vec<u32> = (0..4).filter_map(|k| round[(from + k) % 4]).collect();
+        cubes.dedup();
+        if gap.is_none() && cubes.len() > 1 && cubes[0] == *cubes.last().unwrap() {
+            cubes.pop();
+        }
+        ([known[&lines[i].0], known[&lines[i].1]], cubes, gap.is_none())
+    });
+    Some(core)
+}
+
+/// What finer cubes leave of a side, on its grid of three by three points, against the clock and without hollows.
+fn rest(there: [bool; 4]) -> Vec<Vec<(i64, i64)>> {
+    let open: Vec<i64> = (0..4).filter(|q| !there[*q as usize]).collect();
+    let quarter = |q: i64| {
+        let (x, y) = (q & 1, q >> 1);
+        vec![(x, y), (x + 1, y), (x + 1, y + 1), (x, y + 1)]
+    };
+    match open[..] {
+        [a, b] if a ^ b != 3 => {
+            // Side by side: one rectangle
+            let (x, y) = (a & 1, a >> 1);
+            if a ^ b == 1 {
+                vec![vec![(0, y), (1, y), (2, y), (2, y + 1), (1, y + 1), (0, y + 1)]]
+            } else {
+                vec![vec![(x, 0), (x + 1, 0), (x + 1, 1), (x + 1, 2), (x, 2), (x, 1)]]
+            }
+        }
+        [_, _, _] => {
+            // Three: cut from the middle to the far corner. Drawn for the finer cube at 0 and turned from there
+            let q = (0..4).find(|q| there[*q as usize]).unwrap();
+            let turns = [0, 1, 3, 2][q as usize];
+            let turned = |p: (i64, i64)| (0..turns).fold(p, |(x, y), _| (2 - y, x));
+            [[(1, 1), (1, 0), (2, 0), (2, 1), (2, 2)], [(1, 1), (2, 2), (1, 2), (0, 2), (0, 1)]]
+                .map(|r| r.map(turned).to_vec())
+                .to_vec()
+        }
+        _ => open.into_iter().map(quarter).collect(),
+    }
+}
+
+/// Halve cubes until those that share a face or an edge differ by one halving at most.
+fn halve(leaves: &mut Leaves, most: i64) {
+    let mut todo: Vec<(u64, u32)> = leaves.0.iter().map(|(k, c)| (*k, *c)).collect();
+    // The finest first, so that what they force is seen by the rest
+    todo.sort_unstable_by_key(|x| (std::cmp::Reverse(x.1), x.0));
+    while let Some((k, c)) = todo.pop() {
+        if leaves.0.get(&k) != Some(&c) {
+            continue;
+        }
+        let (at, c) = (unpack(k), c as i64);
+        for i in 0..27i64 {
+            let d = [i % 3 - 1, i / 3 % 3 - 1, i / 9 - 1];
+            if !(1..=2).contains(&d.iter().filter(|x| **x != 0).count()) {
+                continue;
+            }
+            let p = [0, 1, 2].map(|j| at[j] + if d[j] > 0 { c } else { d[j] });
+            while let Some((q, s)) = leaves.over(p, 4 * c, most) {
+                leaves.0.remove(&pack(q));
+                let h = s / 2;
+                for i in 0..8i64 {
+                    let child = pack([q[0] + h * (i & 1), q[1] + h * (i >> 1 & 1), q[2] + h * (i >> 2)]);
+                    leaves.0.insert(child, h as u32);
+                    todo.push((child, h as u32));
+                }
+            }
+        }
+    }
+}
+
+/// Take cubes away where the outside touches itself in an edge or a point. Says whether there were any.
+fn unpinch(leaves: &mut Leaves, most: i64) -> bool {
+    let list: Vec<(u64, u32)> = leaves.0.iter().map(|(k, c)| (*k, *c)).collect();
+    let one = |set: u8| -> bool {
+        // The eight places round a point in one piece, going through faces
+        if set == 0 {
+            return true;
+        }
+        let mut seen = 1u8 << set.trailing_zeros();
+        loop {
+            let mut next = seen;
+            for i in 0..8 {
+                if seen >> i & 1 == 1 {
+                    for b in [1, 2, 4] {
+                        next |= 1 << (i ^ b) & set;
+                    }
+                }
+            }
+            if next == seen {
+                return seen == set;
+            }
+            seen = next;
+        }
+    };
+    let mut gone: Vec<u64> = par::ranges(list.len(), 512, |r| {
+        let mut out = vec![];
+        for (k, c) in &list[r] {
+            let (at, c) = (unpack(*k), *c as i64);
+            for i in 0..8i64 {
+                let corner = [at[0] + c * (i & 1), at[1] + c * (i >> 1 & 1), at[2] + c * (i >> 2)];
+                let mut set = 0u8;
+                let mut round = vec![];
+                for j in 0..8i64 {
+                    let unit = [corner[0] - 1 + (j & 1), corner[1] - 1 + (j >> 1 & 1), corner[2] - 1 + (j >> 2)];
+                    if let Some((q, s)) = leaves.over(unit, 1, most) {
+                        set |= 1 << j;
+                        round.push((s, pack(q)));
+                    }
+                }
+                if !(one(set) && one(!set)) {
+                    round.sort_unstable();
+                    // The finest of them; taking all would eat into large cubes
+                    out.extend(round.iter().filter(|x| x.0 == round[0].0).map(|x| x.1));
+                }
+            }
+        }
+        out
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    gone.sort_unstable();
+    gone.dedup();
+    for k in &gone {
+        leaves.0.remove(k);
+    }
+    !gone.is_empty()
+}
+
+/// How far a corner of the grid stands out: of every square, whatever its size, one diagonal's ends more than the others.
+fn height(p: P) -> u32 {
+    let mut n = 0;
+    let mut p = p;
+    for _ in 0..21 {
+        n += u32::from(p.iter().sum::<i64>() % 2 == 0);
+        if p.iter().any(|x| x % 2 != 0) || p == [0; 3] {
+            break;
+        }
+        p = p.map(|x| x / 2);
+    }
+    n
+}
+
+/// A flat polygon in triangles, none of them flat although corners may lie on straight sides: Delaunay's, and where
+/// four points lie on a circle the diagonal between those that stand out.
+fn cut(polygon: &[u32], points: &[V3], high: &[u32]) -> Vec<[u32; 3]> {
+    let n = polygon.len();
+    let at: Vec<V3> = polygon.iter().map(|p| points[*p as usize]).collect();
+    let area = |t: [usize; 3]| norm(cross(sub(at[t[1]], at[t[0]]), sub(at[t[2]], at[t[0]])));
+    let mut ring: Vec<usize> = (0..n).collect();
+    let mut out: Vec<[usize; 3]> = vec![];
+    while ring.len() > 3 {
+        let n = ring.len();
+        let worth = |i: usize| {
+            let t = |a: usize, b: usize, c: usize| area([a, b, c].map(|k| ring[k % n]));
+            // The last triangle may not become a flat one
+            let after = if n == 4 { t(i + 1, i + 2, i + 3) } else { f64::MAX };
+            t(i + n - 1, i, i + 1).min(after)
+        };
+        let i = (0..n).max_by(|a, b| worth(*a).total_cmp(&worth(*b))).unwrap();
+        out.push([ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]]);
+        ring.remove(i);
+    }
+    out.push([ring[0], ring[1], ring[2]]);
+    for _ in 0..20 {
+        let mut changed = false;
+        for i in 0..out.len() {
+            for j in i + 1..out.len() {
+                let Some(k) = (0..3).find(|k| !out[j].contains(&out[i][*k]) && out[i].iter().filter(|p| out[j].contains(p)).count() == 2)
+                else {
+                    continue;
+                };
+                let (c, a, b) = (out[i][k], out[i][(k + 1) % 3], out[i][(k + 2) % 3]);
+                let d = *out[j].iter().find(|p| **p != a && **p != b).unwrap();
+                // The two angles that look at the common edge: over half a circle together, the other edge is better
+                let look = |p: usize| {
+                    let (u, v) = (sub(at[a], at[p]), sub(at[b], at[p]));
+                    norm(cross(u, v)).atan2(dot(u, v))
+                };
+                let sum = look(c) + look(d) - std::f64::consts::PI;
+                let other = [[c, a, d], [c, d, b]];
+                let sound = other.iter().all(|t| area(*t) > 1e-6 * area([a, b, c]));
+                if sound && (sum > 1e-6 || (sum > -1e-6 && high[c] + high[d] > high[a] + high[b])) {
+                    out[i] = other[0];
+                    out[j] = other[1];
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    out.into_iter().map(|t| t.map(|i| polygon[i])).collect()
+}

@@ -10,6 +10,7 @@ mod couple;
 mod cut;
 mod edit;
 mod export;
+mod fill;
 mod fit;
 mod gz;
 mod hdf5;
@@ -21,6 +22,7 @@ mod pinch;
 mod quality;
 mod remesh;
 mod share;
+mod skin;
 mod surface;
 mod sweep;
 mod together;
@@ -61,6 +63,15 @@ Cells
               --hex-core --walls a,b [--rows 3] [--layers 0]   tetrahedra near walls, hexahedra inside
               --tetrahedra | --all-hex
   keep        --cell-zone name | --box low high   [--patch name]
+
+From a surface mesh that stays as it is (Gmsh fills the space; it has to be on the PATH)
+  fill        <case> --surface a.stl [--with tetrahedra | hexcore | polyhedra | poly-hexcore] [--walls a,b]
+              [--symmetry c,d] [--only-surface]   the second writes the surface mesh alone, to look at
+              [--bare e,f] [--cover name]   walls without layers; the name for openings that surface-wrap covered
+              [--layers n --first h1 [--ratio 1.2 | --thickness t]]   layers on the walls; they run out where they do not fit
+              [--largest h] [--growth 0.3] [--rows 2]   cubes: the largest, how fast they grow, cells between them and the walls
+              [--cores n] [--gmsh program] [--as-made]   all cores unless told; --as-made leaves out the repairs
+                                                make a.stl with surface-remesh and look at it with surface-check first
 
 Swept meshes (cartesian2DMesh runs between the two)
   sweep-prepare   a.stl -o ribbon.stl --size h [--direction x,y,z | --thin]
@@ -107,12 +118,13 @@ Boundary
   open-faces  --zone name [--patches a,b] [--type wall] [--apart]   a wall of no thickness
 
 Surfaces (STL files instead of a case)
-  surface-check   a.stl [--json file]              holes, crossings, pieces
+  surface-check   a.stl [--json file]              holes, crossings, folds, pieces, and the worst triangle
   surface-orient  a.stl -o b.stl                  all triangles facing the right way
   surface-wrap    a.stl -o b.stl --size h [--gap g [--box low high]] [--inside point]
                                                 a closed surface, with gaps up to g covered
   surface-leak    a.stl --size h --inside point [--json file]   the widest way out, and how wide
   surface-remesh  a.stl -o b.stl --length l [--angle 30] [--bend degrees [--shortest s]] [--passes 6]
+                  [--on solid length ...] [--growth 0.3]   other lengths on some solids, growing away from them
   surface-pinch   a.stl -o b.stl --size s [--angle 30]   edges and faces narrower than s closed up
   surface-align   a.stl -o b.stl --patch name   turned so that this flat patch faces along an axis; then mesh, then
   align-back      <case> --surface b.stl        turns the mesh to where the part was
@@ -130,13 +142,14 @@ struct Args {
 /// How many words follow each option.
 fn words_after(option: &str) -> Option<usize> {
     Some(match option {
-        "--box" | "--turn" | "--body" | "--improve" => 2,
-        "--hold-boundary" | "--times" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" => 0,
+        "--box" | "--turn" | "--body" | "--improve" | "--on" => 2,
+        "--hold-boundary" | "--times" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" | "--only-surface" => 0,
         "-o" | "--worst" | "--json" | "--walls" | "--rows" | "--layers" | "--cell-zone" | "--patch" | "--scale"
         | "--about" | "--by" | "--mirror" | "--count" | "--tolerance" | "--thickness" | "--ratio" | "--along"
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
         | "--fluent" | "--cgns" | "--non-orthogonality" | "--skewness" | "--pyramid" | "--passes" | "--around"
-        | "--hold" | "--within" | "--wall" | "--regions" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--radius" | "--to" | "--first" | "--zones" | "--most" | "--symmetry" | "--cores" | "--mark" | "--flat" => 1,
+        | "--hold" | "--within" | "--wall" | "--regions" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--radius" | "--to" | "--first" | "--zones" | "--most" | "--symmetry" | "--cores" | "--mark" | "--flat"
+        | "--with" | "--bare" | "--cover" | "--gmsh" | "--growth" | "--largest" => 1,
         _ => return None,
     })
 }
@@ -271,6 +284,77 @@ fn tolerance(args: &Args, mesh: &Mesh) -> Result<f64> {
     args.number("--tolerance", (0.1 * shortest).clamp(1e-9 * dist(low, high), 1e-2 * dist(low, high)))
 }
 
+/// A volume mesh from a surface mesh that is kept as it is.
+fn fill_volume(case: &Path, args: &Args) -> Result<()> {
+    let mut surface = surface::Surface::read(Path::new(args.need("--surface")?))?;
+    fill::par::use_threads(args.count("--cores", 0)?);
+    let mut walls = vec![false; surface.names.len()];
+    let mut kinds = vec!["patch".to_string(); surface.names.len()];
+    for (option, kind) in [("--walls", "wall"), ("--symmetry", "symmetry")] {
+        for name in args.get(option).into_iter().flat_map(|w| w.split(',')) {
+            let i = surface.names.iter().position(|n| n == name).ok_or(format!("There is no solid {name}"))?;
+            walls[i] = kind == "wall";
+            kinds[i] = kind.to_string();
+        }
+    }
+    for name in args.get("--bare").into_iter().flat_map(|w| w.split(',')) {
+        let i = surface.names.iter().position(|n| n == name).ok_or(format!("There is no solid {name}"))?;
+        walls[i] = false;
+        kinds[i] = "wall".into();
+    }
+    if let (Some(name), Some(i)) = (args.get("--cover"), surface.names.iter().position(|n| n == "cover")) {
+        if surface.names.iter().any(|n| n == name) {
+            return Err(format!("There is a solid {name} already"));
+        }
+        surface.names[i] = name.into();
+        kinds[i] = "wall".into();
+    }
+    let to = args.get("-o").map_or(case.to_path_buf(), PathBuf::from);
+    if args.has("--only-surface") {
+        fill::only_surface(&surface, &kinds).write(&to)?;
+        println!("The surface mesh alone, {} triangles, written to {}", surface.triangles.len(), to.display());
+        return Ok(());
+    }
+    let count = args.count("--layers", 0)?;
+    let layers = if count > 0 {
+        let first = number("--first", args.need("--first")?)?;
+        let ratio = args.number("--ratio", 1.2)?;
+        let even = (0..count).map(|k| first * ratio.powi(k as i32)).sum();
+        let total = args.number("--thickness", even)?;
+        if !(first > 0.0 && ratio >= 1.0 && total >= first) || count > 200 {
+            return Err("Layers need --first above zero, --ratio of at least 1 and --thickness not below --first".into());
+        }
+        if !walls.contains(&true) {
+            return Err("--layers needs --walls: the solids they grow from".into());
+        }
+        Some(fill::layers::Wish { walls: walls.clone(), count, first, total })
+    } else {
+        None
+    };
+    let with = match args.get("--with").unwrap_or("tetrahedra") {
+        "tetrahedra" => fill::With::Tetrahedra,
+        "hexcore" => fill::With::Hexcore,
+        "polyhedra" => fill::With::Polyhedra,
+        "poly-hexcore" => fill::With::PolyHexcore,
+        other => return Err(format!("--with {other}: choose tetrahedra, hexcore, polyhedra or poly-hexcore")),
+    };
+    let mean = {
+        let n = surface.triangles.len() as f64;
+        (surface.triangles.iter().enumerate().map(|(t, _)| norm(surface.area(t))).sum::<f64>() / n * 2.31).sqrt()
+    };
+    let core = fill::core::Wish {
+        largest: args.number("--largest", 4.0 * mean)?,
+        growth: args.number("--growth", 0.3)?,
+        rows: args.number("--rows", 2.0)?,
+    };
+    let wish = fill::Wish { with, layers, gmsh: args.get("--gmsh").unwrap_or("gmsh").into(), kinds, core, repair: (!args.has("--as-made")).then(|| limits(args)).transpose()? };
+    let (mesh, said) = fill::fill(case, &surface, &wish)?;
+    print!("{said}");
+    mesh.write(&to)?;
+    println!("{} cells, {} faces, {} points written to {}", mesh.n_cells(), mesh.faces.len(), mesh.points.len(), to.display());
+    Ok(())
+}
+
 fn run() -> Result<()> {
     let mut words: Vec<String> = std::env::args().skip(1).collect();
     if words == ["--version"] {
@@ -289,6 +373,7 @@ fn run() -> Result<()> {
     let case = PathBuf::from(args.plain(0, "The case folder")?);
     match command.as_str() {
         "blocks" => return structured(&case, &args),
+        "fill" => return fill_volume(&case, &args),
         "region-start" => return couple::start(&case, args.need("--name")?),
         "layers-start" => return couple::layers_start(&case, args.need("--name")?),
         "layers-finish" => return couple::layers_finish(&case, args.need("--name")?, limits(&args)?),
@@ -325,6 +410,7 @@ fn run() -> Result<()> {
         _ => {}
     }
     cores::set(args.count("--cores", 0)?);
+    fill::par::use_threads(args.count("--cores", 0)?);
     if args.has("--times") {
         cores::time_stages();
     }
@@ -718,11 +804,13 @@ fn on_surface(command: &str, args: &Args) -> Result<()> {
     let text = match command {
         "surface-check" => {
             let c = surface::check(&s);
+            let q = skin::quality(&s);
             let places: Vec<String> =
                 c.crossings.iter().take(20).map(|(t, _)| list(mean(s.corners(*t as usize)))).collect();
             format!(
                 "{{\"triangles\": {}, \"points\": {}, \"pieces\": {}, \"closed\": {}, \"volume\": {}, \"open_edges\": {}, \
-                 \"crowded_edges\": {}, \"turned_edges\": {}, \"doubled\": {}, \"crossings\": {}, \"crossings_at\": [{}]}}\n",
+                 \"crowded_edges\": {}, \"turned_edges\": {}, \"doubled\": {}, \"crossings\": {}, \"crossings_at\": [{}], \"folds\": {}, \"smallest_angle\": {}, \"under_ten_degrees\": {}, \
+                 \"shortest_edge\": {}, \"longest_edge\": {}, \"worst_at\": {}}}\n",
                 s.triangles.len(),
                 s.points.len(),
                 c.pieces,
@@ -733,7 +821,13 @@ fn on_surface(command: &str, args: &Args) -> Result<()> {
                 c.turned_edges,
                 c.doubled,
                 c.crossings.len(),
-                places.join(", ")
+                places.join(", "),
+                skin::folds(&s).len(),
+                q.angle,
+                q.under_ten,
+                q.shortest,
+                q.longest,
+                list(q.at)
             )
         }
         "surface-leak" => {
@@ -793,8 +887,21 @@ fn on_surface(command: &str, args: &Args) -> Result<()> {
                 turn: args.number("--bend", 0.0)?,
                 shortest: args.number("--shortest", 0.1 * length)?,
                 passes: args.count("--passes", 6)?,
+                on: args
+                    .pairs("--on")
+                    .into_iter()
+                    .map(|(name, l)| {
+                        let s = s.names.iter().position(|n| n == name).ok_or(format!("There is no solid {name}"))?;
+                        Ok((s as u32, number("--on", l)?))
+                    })
+                    .collect::<Result<_>>()?,
+                growth: args.number("--growth", 0.3)?,
             };
-            return write(&remesh::remesh(&s, &wish));
+            let (new, left) = skin::unfold(&remesh::remesh(&s, &wish));
+            if left > 0 {
+                println!("{left} pairs of triangles are folded onto each other");
+            }
+            return write(&new);
         }
         "surface-thicken" => return write(&surface::thicken(&s, size("--thickness")?)),
         _ => return Err(format!("There is no command {command}. See stokesmesh --help")),
