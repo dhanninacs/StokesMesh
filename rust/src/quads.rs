@@ -262,7 +262,50 @@ pub fn squares(surface: &Surface, wish: &Wish) -> Surface {
         swap(&mut w, &f);
         shorten(&mut w, 0.35 * wish.length);
     }
+    for _ in 0..3 {
+        relax(&mut w, &tree);
+        swap(&mut w, &f);
+        shorten(&mut w, 0.35 * wish.length);
+    }
     w.surface(surface)
+}
+
+/// The smallest angle of a triangle.
+fn narrowest(x: [V3; 3]) -> f64 {
+    let angle = |i: usize| {
+        let (u, v) = (sub(x[(i + 1) % 3], x[i]), sub(x[(i + 2) % 3], x[i]));
+        norm(cross(u, v)).atan2(dot(u, v))
+    };
+    angle(0).min(angle(1)).min(angle(2))
+}
+
+/// Points round narrow triangles moved to the middle of their neighbours, along the surface.
+fn relax(w: &mut Work, tree: &Tree) {
+    let mut poor: BTreeSet<u32> = BTreeSet::new();
+    for (t, tri) in w.triangles.iter().enumerate() {
+        if w.alive[t] && narrowest(tri.map(|p| w.points[p as usize])) < 0.35 {
+            poor.extend(tri);
+        }
+    }
+    for p in poor {
+        let i = p as usize;
+        if w.hold[i] != Hold::Free {
+            continue;
+        }
+        let worst = |w: &Work, at: V3| {
+            w.around[i].iter().map(|t| {
+                let t = w.triangles[*t as usize];
+                let x = t.map(|k| if k == p { at } else { w.points[k as usize] });
+                let turned = dot(cross(sub(x[1], x[0]), sub(x[2], x[0])), tree.surface.area(tree.nearest(at, f64::MAX).unwrap().0 as usize)) <= 0.0;
+                if turned { -1.0 } else { narrowest(x) }
+            }).fold(f64::MAX, f64::min)
+        };
+        let middle = mean(w.neighbours(p).iter().map(|q| w.points[*q as usize]));
+        let middle = tree.nearest(middle, f64::MAX).map_or(middle, |x| x.1);
+        if worst(w, middle) > worst(w, w.points[i]) {
+            w.points[i] = middle;
+        }
+    }
 }
 
 /// Points moved to their places, as far as no triangle turns over.
@@ -294,7 +337,10 @@ fn settle(w: &mut Work, f: &mut Field, tree: &Tree, share: f64) {
 fn shorten(w: &mut Work, least: f64) {
     for (a, b) in w.edges() {
         let sides = w.on_edge(a, b);
-        if sides.is_empty() || dist(w.points[a as usize], w.points[b as usize]) > least {
+        let long = dist(w.points[a as usize], w.points[b as usize]);
+        // Or a triangle that is next to nothing, whose third point lies almost on the edge across
+        let thin = || sides.iter().any(|t| narrowest(w.triangles[*t as usize].map(|p| w.points[p as usize])) < 0.15);
+        if sides.is_empty() || long > least && (long > 2.5 * least || !thin()) {
             continue;
         }
         let (stay, go) = if w.hold[a as usize] >= w.hold[b as usize] { (a, b) } else { (b, a) };
@@ -327,13 +373,17 @@ fn swap(w: &mut Work, f: &Field) {
             continue;
         }
         let at = |p: u32| w.points[p as usize];
-        if dist(at(c), at(d)) > 0.98 * dist(at(a), at(b)) || dist(at(a), at(b)) < 1.2 * f.size {
-            continue;
-        }
         let ts = w.triangles[s as usize];
         let k = ts.iter().position(|x| *x == c).unwrap();
         let (p, q) = (ts[(k + 1) % 3], ts[(k + 2) % 3]);
         let new = [[c, p, d], [c, d, q]];
+        let least = |t: [u32; 3]| narrowest(t.map(at));
+        let before = least(ts).min(least(w.triangles[t as usize]));
+        let long = dist(at(a), at(b)) >= 1.2 * f.size && dist(at(c), at(d)) <= 0.98 * dist(at(a), at(b));
+        // A triangle that is next to nothing goes whatever the grid says
+        if !(long || before < 0.3 && least(new[0]).min(least(new[1])) > before + 0.02) {
+            continue;
+        }
         let old = add(w.normal(ts), w.normal(w.triangles[t as usize]));
         if new.iter().any(|m| dot(unit(w.normal(*m)), unit(old)) < 0.8) {
             continue;
