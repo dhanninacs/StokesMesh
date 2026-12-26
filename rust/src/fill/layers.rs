@@ -217,6 +217,39 @@ impl Zone<'_> {
     }
 }
 
+/// Columns whose layers end at a neighbour without any, with a side too skewed for repairs to settle. That is along sharp
+/// edges: the cells on both sides of the edge are far apart for a side that low.
+fn stubs(zone: &Zone, levels: &[Vec<V3>], share: &[f64]) -> BTreeSet<u32> {
+    // The middle of a prism whose three edges may differ in height
+    let centre = |t: u32, k: usize| {
+        let q = zone.triangles[t as usize].map(|c| [levels[k][c as usize], levels[k + 1][c as usize]]);
+        let high = q.map(|[a, b]| dist(a, b));
+        let sum: f64 = high.iter().sum();
+        (0..3).fold([0.0; 3], |s, i| add(s, mul(add(q[i][0], q[i][1]), 0.125 * (1.0 + high[i] / sum))))
+    };
+    let mut out = BTreeSet::new();
+    for c in (0..share.len() as u32).filter(|c| share[*c as usize] <= 0.0) {
+        let around = &zone.around[c as usize];
+        for o in around.iter().flat_map(|t| zone.triangles[*t as usize]).filter(|o| share[*o as usize] > 0.0) {
+            let both: Vec<u32> = around.iter().copied().filter(|t| zone.triangles[*t as usize].contains(&o)).collect();
+            let [s, t] = both[..] else { continue };
+            let skewed = (0..levels.len() - 1).any(|k| {
+                // As checkMesh has it
+                let f = [levels[0][c as usize], levels[k][o as usize], levels[k + 1][o as usize]];
+                let (n, m, a) = (cross(sub(f[1], f[0]), sub(f[2], f[0])), mean(f), centre(s, k));
+                let d = sub(centre(t, k), a);
+                let off = sub(sub(m, a), mul(d, dot(n, sub(m, a)) / (dot(n, d) + 1e-300)));
+                let reach = f.iter().map(|p| dot(unit(off), sub(*p, m)).abs()).fold(0.2 * norm(d), f64::max);
+                norm(off) > 3.5 * reach
+            });
+            if skewed {
+                out.insert(o);
+            }
+        }
+    }
+    out
+}
+
 /// Without layers the surface is the front itself.
 pub fn none(surface: &Surface) -> Front {
     Front {
@@ -384,6 +417,12 @@ pub fn grow(surface: &Surface, wish: &Wish) -> Result<Front> {
         let steps: Vec<Vec<f64>> = share.iter().map(|s| heights(wish.count, wish.first, wish.total * s)).collect();
         let (levels, mut bad) = zone.grow(&wall, &steps);
         let mut made = None;
+        if bad.is_empty() && round < 60 {
+            bad = stubs(&zone, &levels, &share);
+            for c in &bad {
+                share[*c as usize] = 0.0;
+            }
+        }
         if bad.is_empty() {
             let front = close(surface, &zone, &levels, &feet, &rim, &on, &wish.held)?;
             let whole = Surface {

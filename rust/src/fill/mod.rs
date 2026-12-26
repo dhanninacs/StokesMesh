@@ -232,7 +232,7 @@ fn sound(front: &Front, l: &layers::Layers, own: &[u32], k: usize, count: usize)
 }
 
 /// Prisms, or hexahedra, in the layers and tetrahedra in the rest, with their faces towards the cubes.
-fn tetrahedra(tets: &Tets, front: &Front, core: Option<&core::Core>, quads: bool) -> (Parts, usize) {
+pub fn tetrahedra(tets: &Tets, front: &Front, core: Option<&core::Core>, quads: bool) -> (Parts, usize) {
     let n = tets.corners.len();
     let count = front.layers.as_ref().map_or(0, |l| l.columns[0].len() - 1);
     // Two triangles that make a square have one stack of cells
