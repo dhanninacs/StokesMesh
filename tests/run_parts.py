@@ -76,7 +76,8 @@ def run(name, parts, work, facts, threads, timeout):
             ).returncode
 
     if marked:
-        call(["surfaceFeatureEdges", "part.stl", "part.fms", "-angle", "30"], "log.edges")
+        more = marked if isinstance(marked, list) else []
+        call(["surfaceFeatureEdges", "part.stl", "part.fms", "-angle", "30", *more], "log.edges")
         surface = "part.fms"
     (case / "system/meshDict").write_text(HEAD % "meshDict" + f'surfaceFile "{surface}";\n{body}\n')
     before = {p.name for p in case.iterdir()} | {"constant", "system", "0"}

@@ -116,6 +116,18 @@ stokesmesh sweep-finish . --surface constant/part.stl --layers 40 --ratio 1.1 --
 
 `--thin` sweeps the short way, for a few layers through a plate. Layers on the sides go into `meshDict` as usual.
 
+## Sharp edges
+
+```bash
+surfaceFeatureEdges part.stl part.fms -angle 30                        # every edge sharper than 30 degrees
+surfaceFeatureEdges part.stl part.fms -angle 30 -shortest 0.004        # but no group of joined edges shorter than this
+surfaceFeatureEdges part.stl part.fms -angle 30 -smooth casting,blade  # nor any inside these patches
+```
+
+A scanned or cast surface has places as sharp as a corner that are none, and cells forced onto them are poor: ten bumps on
+a flat face took the worst non-orthogonality of a tetrahedral mesh from 42 to 86 degrees. Edges between two patches always
+stay.
+
 ## Corners
 
 `cornerSnapping exact;` (the default) puts a mesh point on every corner. `damped` moves them part of the way, as

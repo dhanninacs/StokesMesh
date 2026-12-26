@@ -548,6 +548,29 @@ def lost_edges_are_told(b):
     assert done.returncode != 0 and "sharp edges" in done.stderr, done.stdout
 
 
+@feature
+def false_edges_are_left_out(b):
+    """A flat top with ten points standing out, whose triangles meet as sharply as the block's own edges.
+    Tetrahedra forced onto them come out flat: 85.9 degrees off at worst, against 42.3 without."""
+    kept, worst = {}, {}
+    for name, more in {"all": [], "long": ["-shortest", "0.4"], "smooth": ["-smooth", "cast"]}.items():
+        r = b.mesh(f"dented_{name}", "tetMesh", "dented", "maxCellSize 0.03;", marked=more or True, ok=False)
+        log = (r["case"] / "log.edges").read_text()
+        found = re.search(r"Kept (\d+) sharp edges", log)
+        kept[name] = int(found.group(1)) if found else None
+        check = (r["case"] / "log.check").read_text()
+        worst[name] = float(re.search(r"non-orthogonality Max: ([0-9.]+)", check).group(1))
+        print("   ", name, kept[name], r["cells"], "cells, worst non-orthogonality", round(worst[name], 1))
+    # The block's own: twelve edges, eight of them in 40 pieces round the grid and the bottom, four upright
+    assert kept["long"] == kept["smooth"] == 8 * 40 + 4, kept
+    assert max(worst["long"], worst["smooth"]) < 0.7 * worst["all"], worst
+    case = b.work / "dented_smooth"
+    done = subprocess.run(
+        ["surfaceFeatureEdges", "part.stl", "no.fms", "-smooth", "nose"], cwd=case, capture_output=True, text=True
+    )
+    assert done.returncode != 0 and "no patch nose" in done.stdout + done.stderr
+
+
 def patch_area(case, patch):
     points, faces, _, _, patches = read(case)
     total = 0.0

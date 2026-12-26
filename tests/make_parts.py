@@ -156,6 +156,29 @@ def drilled():
     return block, {"low_z": core["low_z"], "high_z": core["high_z"], "core_to_hole": sides}, corners
 
 
+def dented():
+    """A block whose top, patch cast, is flat but for ten single points that stand out: their triangles meet
+    at over 30 degrees, as corners do, though none is one."""
+    (_, corners), n = box((0, 0, 0), (1, 1, 0.5)), 40
+    top = lambda i, j: (i / n, j / n, 0.5 + (0.018 if (i, j) in dents else 0.0))  # noqa: E731
+    dents = {(5 + 7 * k % 31, 5 + 11 * k % 31) for k in range(10)}
+    grid = []
+    for i in range(n):
+        for j in range(n):
+            a, b, c, d = top(i, j), top(i + 1, j), top(i + 1, j + 1), top(i, j + 1)
+            grid += [(a, b, c), (a, c, d)]
+    # The rim of the grid has points a plain block has not: the sides and the bottom get the same ones
+    walls = []
+    for i in range(n):
+        s, e = i / n, (i + 1) / n
+        for low, high in (((s, 0.0), (e, 0.0)), ((1.0, s), (1.0, e)), ((e, 1.0), (s, 1.0)), ((0.0, e), (0.0, s))):
+            walls += [((*low, 0.0), (*high, 0.0), (*high, 0.5)), ((*low, 0.0), (*high, 0.5), (*low, 0.5))]
+    rim = [(i / n, 0.0) for i in range(n)] + [(1.0, i / n) for i in range(n)]
+    rim += [(1 - i / n, 1.0) for i in range(n)] + [(0.0, 1 - i / n) for i in range(n)]
+    walls += [((0.5, 0.5, 0.0), (*rim[(i + 1) % len(rim)], 0.0), (*rim[i], 0.0)) for i in range(len(rim))]
+    return {"walls": walls, "cast": grid}, corners
+
+
 def checker():
     """A slab with two blocks on it that touch along one upright edge and nowhere else."""
     full = np.zeros((4, 4, 4), bool)
@@ -224,6 +247,7 @@ def main(folder):
     halves["wall_b"] = [t for t in wall if sum(p[2] for p in t) >= 4.5]
     add("pipe_halves", {k: [rotate(t) for t in v] for k, v in halves.items()})
     add("checker", checker())
+    add("dented", *dented())
     add("gyroid", {"walls": list(gyroid())})
     block, core, corners = drilled()
     add("drilled", block, corners)
