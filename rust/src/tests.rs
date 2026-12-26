@@ -961,6 +961,32 @@ fn layers_have_the_heights_asked_for() {
 }
 
 #[test]
+fn layers_go_round_sharp_edges() {
+    // A blade of 37 degrees along its two sharp edges, twisted, in the middle of a box without layers
+    let mut blade = remesh::remesh(&skin(1), &wish(0.1));
+    for p in &mut blade.points {
+        let [u, v, z] = p.map(|x| x - 0.5);
+        let q = [u + v, 0.33 * (v - u), 1.5 * z];
+        *p = turn(q, [0.0, 0.0, 1.0], z);
+    }
+    for t in &mut blade.triangles {
+        t.swap(1, 2);
+    }
+    let mut room = remesh::remesh(&skin(1), &wish(0.25));
+    room.points.iter_mut().for_each(|p| *p = p.map(|x| 8.0 * (x - 0.5)));
+    let shift = blade.names.len() as u32;
+    room.solid.iter_mut().for_each(|s| *s += shift);
+    let mut s = together(&blade, &room);
+    s.names.extend(room.names.clone());
+    let walls = (0..s.names.len()).map(|i| i < shift as usize).collect();
+    let made = layers::grow(&s, &layers::Wish { walls, count: 5, first: 0.004, total: 0.03 }).unwrap();
+    assert!(blade.volume() < 0.0);
+    let share = &made.layers.as_ref().unwrap().share;
+    let cut = share.iter().filter(|s| **s < 1.0).count();
+    assert_eq!(cut, 0, "of {}", share.len());
+}
+
+#[test]
 fn folded_triangles_are_mended() {
     let mut s = remesh::remesh(&skin(1), &wish(0.3));
     assert!(folded::folds(&s).is_empty());
