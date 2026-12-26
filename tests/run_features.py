@@ -88,6 +88,20 @@ def layers_outer_growth(b):
 
 
 @feature
+def layers_for_all_walls(b):
+    """The same words straight in boundaryLayers count for every wall."""
+    for name, words, want in (
+        ("first", "firstLayerThickness 0.004;", 0.004 * 1.2 ** np.arange(5)),
+        ("total", "totalThickness 0.03;", 0.03 / 7.4416 * 1.2 ** np.arange(5)),
+        ("outer", "firstLayerThickness 0.004; nOuterLayers 2; outerThicknessRatio 1.4;", 0.004 * np.cumprod([1, 1.2, 1.2, 1.4, 1.4])),
+    ):
+        body = "maxCellSize 0.08; boundaryLayers { nLayers 5; thicknessRatio 1.2; %s }" % words
+        r = b.mesh(f"all_{name}", "cartesianMesh", "pipe", body)
+        h = np.median(np.array([h[:5] for h in stacks(r["case"], "wall") if len(h) >= 5]), axis=0)
+        close(h, want)
+
+
+@feature
 def layers_fifty(b):
     entries = "nLayers 50; thicknessRatio 1.05; firstLayerThickness 0.0001;"
     found, h = b.heights("fifty", "cartesianMesh", "pipe", 0.08, "wall", entries, 50)
