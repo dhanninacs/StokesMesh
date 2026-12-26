@@ -14,6 +14,7 @@ from pathlib import Path
 
 import numpy as np
 import run_parts
+from make_parts import rotate
 from stacks import cells, patch_width, read, stacks
 
 TESTS = {}
@@ -458,6 +459,35 @@ def blocks_round_a_curve(b):
         text=True,
     )
     assert done.returncode and "no single block" in done.stderr
+
+
+@feature
+def blocks_in_a_row(b):
+    """Outlines one inside another along an axis: a shaft with three widths, a pipe with an orifice plate, a pipe wall with
+    a square flange, and a square duct that opens into a wider one. Layers on the walls and on the steps."""
+    layers = ("--first", 0.01, "--ratio", 1.2, "--walls", "walls,steps")
+    for part, wide, off in (("shaft", 28, 9e-3), ("orifice", 28, 9e-3), ("flange", 46, 9e-3), ("widening", 46, 1e-6)):
+        case, _, volumes, worst = blocks(b, f"row_{part}", part, 0.12, *layers)
+        close(volumes.sum(), b.facts[part]["volume"], off)
+        assert worst[0] < wide, worst
+        for patch in ("walls", "steps"):
+            close(np.median([h[0] for h in stacks(case, patch)]), 0.01, 0.15)
+        assert set(read(case)[4]) == {"walls", "steps", "inlet", "outlet"}
+
+
+@feature
+def cells_through_a_stack_of_plates(b):
+    """Three round plates of different width in one mesh, each a zone but the last: the same faces on both sides of each
+    contact, and each plate's own volume."""
+    zones = ",".join(f"{n}={b.parts / f'plate_{n}.stl'}" for n in ("low", "mid"))
+    case, centres, volumes, _ = blocks(b, "stack", "plates", 0.06, "--along", 0.02, "--zones", zones)
+    z = (centres @ rotate(np.eye(3)).T)[:, 2]  # the parts are turned
+    for name, low, high in (("low", 0, 0.1), ("mid", 0.1, 0.15)):
+        inside = (z > low) & (z < high)
+        close(volumes[inside].sum(), b.facts[f"plate_{name}"]["volume"], 8e-3)
+        text = (case / "constant/polyMesh/cellZones").read_text()
+        assert f"\n{inside.sum()}\n(" in text and name in text
+    close(volumes.sum(), b.facts["plates"]["volume"], 8e-3)
 
 
 @feature
