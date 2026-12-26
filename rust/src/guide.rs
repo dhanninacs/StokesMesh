@@ -122,6 +122,7 @@ const TOOLS: &[Tool] = &[
             WORST_SKEW,
             knob("--passes", "whole number", "20", "rounds; it stops by itself when nothing helps any more"),
             knob("--hold-boundary", "", "off", "points on the walls stay where they are"),
+            knob("--join", "", "off", "cells that stay turned over or skewed go into a neighbour or are divided"),
         ],
     },
     Tool {
@@ -217,11 +218,13 @@ type Rule = (&'static str, f64, bool, &'static str, &'static [&'static str]);
 const RULES: &[Rule] = &[
     (
         "smallest pyramid",
-        0.0,
+        // More than nothing, so that a face without area counts: checkMesh fails that as well
+        1e-12,
         true,
         "cells turned inside out",
         &[
             "improve <case>",
+            "improve <case> --join",
             "refill <case> --around the place --radius four cells",
             "a shorter --length on the solid beside it, or fewer --layers",
         ],
@@ -231,7 +234,7 @@ const RULES: &[Rule] = &[
         4.0,
         true,
         "skewed faces",
-        &["improve <case>", "surface-pinch before surface-remesh: a tiny edge of the CAD model is a usual cause", "a shorter --on length there"],
+        &["improve <case>", "improve <case> --join", "surface-pinch before surface-remesh: a tiny edge of the CAD model is a usual cause", "a shorter --on length there"],
     ),
     (
         "non-orthogonality",

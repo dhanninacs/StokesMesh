@@ -55,7 +55,9 @@ Looking
                                                 whether the mesh follows the part's sharp edges, to a share of a cell
 
 Making it better
-  improve     [--non-orthogonality 65] [--skewness 3.5] [--pyramid 0.01] [--passes 20] [--hold-boundary]
+  improve     [--non-orthogonality 65] [--skewness 3.5] [--pyramid 0.01] [--passes 20] [--hold-boundary] [--join]
+                                                points moved until no face is over the limits. With --join, cells that stay turned
+                                                over or skewed go into a neighbour or are divided
   morph       --patch name (--by x,y,z | --scale s|x,y,z [--about p] | --turn axis degrees [--about p])
               [--hold a,b]                   patches that stay; without it, those that do not touch this one
   refill      --around point --radius r      take out cells there and fill the hole again
@@ -154,7 +156,7 @@ struct Args {
 fn words_after(option: &str) -> Option<usize> {
     Some(match option {
         "--box" | "--turn" | "--body" | "--improve" | "--on" => 2,
-        "--hold-boundary" | "--times" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" | "--quads" | "--only-surface" | "--regions-apart" => 0,
+        "--hold-boundary" | "--join" | "--times" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" | "--quads" | "--only-surface" | "--regions-apart" => 0,
         "-o" | "--worst" | "--json" | "--walls" | "--rows" | "--layers" | "--cell-zone" | "--patch" | "--scale"
         | "--about" | "--by" | "--mirror" | "--count" | "--tolerance" | "--thickness" | "--ratio" | "--along"
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
@@ -527,10 +529,18 @@ fn run() -> Result<()> {
             }
         }
         "improve" => {
-            let done = improve::improve(&mesh, limits(&args)?, args.count("--passes", 20)?, {
-                let hold = args.has("--hold-boundary");
-                move |_| hold
-            });
+            let (limits, passes, hold) = (limits(&args)?, args.count("--passes", 20)?, args.has("--hold-boundary"));
+            let done = if args.has("--join") {
+                if !(mesh.cell_zones.is_empty() && mesh.face_zones.is_empty()) {
+                    return Err("--join is for meshes without named sets of cells or faces: they would not fit the new cells".into());
+                }
+                improve::repair(&mesh, limits, passes, |_| hold)
+            } else {
+                improve::improve(&mesh, limits, passes, |_| hold)
+            };
+            if done.changed > 0 {
+                println!("{} cells joined with a neighbour or divided", done.changed);
+            }
             println!("{} faces over the limits before, {} after; {} points moved", done.bad_before, done.bad_after, done.moved);
             write(&done.mesh)
         }

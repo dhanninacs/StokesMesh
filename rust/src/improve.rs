@@ -320,6 +320,19 @@ impl<'a> Near<'a> {
         n
     }
 
+    /// How narrow the narrowest face at the point is, by its area and its way round, with the point at `q`: 0.06 for a
+    /// square, nothing for one that is flattened to a line. `cost` has to have been asked for the same place before.
+    fn narrowest(&self, q: V3) -> f64 {
+        let at = |p: u32| if p == self.point { q } else { self.work.points[p as usize] };
+        let own = self.faces.iter().zip(&self.shape).filter(|(f, _)| f.2);
+        own.map(|((f, _, _), shape)| {
+            let k = &self.work.mesh.faces[*f as usize];
+            let round: f64 = (0..k.len()).map(|i| dist(at(k[i]), at(k[(i + 1) % k.len()]))).sum();
+            norm(shape.1) / (round * round).max(1e-300)
+        })
+        .fold(f64::MAX, f64::min)
+    }
+
     /// A better place for the point, looked for in steps that get smaller.
     fn settle(&mut self, hold: &Hold, pass: usize) -> Option<V3> {
         let start = self.work.points[self.point as usize];
@@ -336,6 +349,8 @@ impl<'a> Near<'a> {
         let reach = nearest(start);
         // No nearer to another point than this, or faces and cells shrink to nothing, which no angle shows
         let least = reach.min(0.02 * others.iter().map(|q| dist(*q, start)).sum::<f64>() / others.len() as f64);
+        // Nor may a face become a line: on a wall all its corners could slide onto the same edge
+        let narrow = self.narrowest(start).min(1e-5);
         let mut step = 0.3 * reach / (1.0 + pass as f64 * 0.3);
         let mut here = start;
         // A step has to be worth it, or a point creeps along a flat stretch of the cost for ever
@@ -352,7 +367,7 @@ impl<'a> Near<'a> {
                 let less = |c: Cost, than: Cost| c.0 < than.0 || (c.0 == than.0 && c.1 < than.1 * (1.0 - 1e-3));
                 let c = self.cost(q, best.0);
                 // The parts take longer to count, so only where they decide
-                if less(c, best.0) && nearest(q) >= least {
+                if less(c, best.0) && nearest(q) >= least && self.narrowest(q) >= narrow {
                     let c = (c.0 + self.turned(q), c.1);
                     if less(c, best.0) {
                         best = (c, q);
