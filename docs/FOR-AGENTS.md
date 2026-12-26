@@ -1,0 +1,40 @@
+# For agents and scripts
+
+`stokesmesh` can be steered by a program: it says what there is to change, and after each mesh what is wrong, where, and what
+to try. Everything is files and arguments; nothing asks a question.
+
+```bash
+stokesmesh commands --json          # every command; those of the loop below with each option, what it takes and what it does
+stokesmesh commands fill            # one of them, to read
+stokesmesh advise . --json          # what is wrong with the mesh in this case, the worst first
+```
+
+`advise` gives `sound` (whether `checkMesh` would pass) and `problems`: `what`, how many, the `worst` value and its `limit`,
+`at` which point, `near` which patch, and what to `try`, the most likely first. An empty list means go on.
+
+## The loop
+
+1. **Look at the surface.** `surface-check a.stl --json s.json`. Not closed or crossing: `surface-wrap`. Slivers (`under_ten_degrees`):
+   `surface-pinch`.
+2. **Make the surface mesh.** `surface-remesh a.stl -o s.stl --length l`, with `--on wall l2` where cells have to be small.
+3. **Fill it.** `fill . --surface s.stl --with polyhedra --walls a,b --layers 8 --first h1`. Or use `cartesianMesh`, `tetMesh`
+   or `pMesh` with a `meshDict` (see [SETTINGS.md](SETTINGS.md)).
+4. **Ask.** `advise . --json`. For a problem, take the first thing to try, and mesh or mend again.
+5. **Stop** when it is `sound` and what is left does not matter to you, or after a few rounds without a change.
+
+## What to change for what
+
+| You see | Change |
+|---|---|
+| Too many cells | a longer `--length`; `--with poly-hexcore`; a larger `--growth` |
+| A narrow place with one cell across | `--on` with a third of its width on the walls there |
+| Curves with corners | `--bend 15 --shortest l/5` |
+| Skewed faces at one spot | `surface-pinch` first; then `refill --around` that spot |
+| Slanted faces in corners | fewer `--layers`, or a smaller `--thickness` |
+| A jump from the layers to the cells above | `--ratio`, or a larger `--first` |
+| Wrong y+ | `--first` in proportion: half the height, half the y+ |
+
+**Change one thing at a time**, and keep the numbers of each round: the way back is often the best way on.
+
+A mesh that passes is not a mesh that is fine enough. Make a second one with 0.7 of `--length` and see whether your answer
+moves.
