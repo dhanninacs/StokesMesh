@@ -253,11 +253,12 @@ impl<'a> Near<'a> {
     /// A better place for the point, looked for in steps that get smaller.
     fn settle(&mut self, hold: &Hold, pass: usize) -> Option<V3> {
         let start = self.work.points[self.point as usize];
-        let mut cost = self.cost(start, (usize::MAX, f64::MAX));
-        if cost.1 <= 0.0 && cost.0 == 0 {
+        let (folds, sum) = self.cost(start, (usize::MAX, f64::MAX));
+        if sum <= 0.0 && folds == 0 {
             return None;
         }
-        let turned = self.turned(start);
+        // Faces that are turned over and parts of faces that are, in one number: it may only go down
+        let mut cost = (folds + self.turned(start), sum);
         let reach = self
             .faces
             .iter()
@@ -278,10 +279,14 @@ impl<'a> Near<'a> {
                 if let Hold::Slides(triangles) = hold {
                     q = nearest_of(triangles, q);
                 }
+                let less = |c: Cost, than: Cost| c.0 < than.0 || (c.0 == than.0 && c.1 < than.1 * (1.0 - 1e-3));
                 let c = self.cost(q, best.0);
-                let better = c.0 < best.0 .0 || (c.0 == best.0 .0 && c.1 < best.0 .1 * (1.0 - 1e-3));
-                if better && self.turned(q) <= turned {
-                    best = (c, q);
+                // The parts take longer to count, so only where they decide
+                if less(c, best.0) {
+                    let c = (c.0 + self.turned(q), c.1);
+                    if less(c, best.0) {
+                        best = (c, q);
+                    }
                 }
             }
             if best.1 != here {
