@@ -28,6 +28,7 @@ impl Hasher for Quick {
 }
 type Places<T> = HashMap<u64, T, BuildHasherDefault<Quick>>;
 
+#[derive(Clone, Copy)]
 pub struct Wish {
     /// Largest cube.
     pub largest: f64,
@@ -51,6 +52,9 @@ pub struct Core {
     /// The polygons in triangles.
     pub triangles: Vec<[u32; 3]>,
     pub polygon: Vec<u32>,
+    /// Tiny moves away from the cubes that make the diagonals chosen here the ones any Delaunay mesh has: the corners
+    /// of a square lie on one circle, and both its diagonals are equally good until two of them stand out.
+    pub nudge: Vec<(u32, V3)>,
 }
 
 type P = [i64; 3];
@@ -158,7 +162,6 @@ pub fn fill(front: &Surface, wish: &Wish, points: &mut Vec<V3>) -> Option<Core> 
     let mut list: Vec<(u64, u32)> = leaves.0.iter().map(|(k, c)| (*k, *c)).collect();
     list.sort_unstable();
 
-    // Sides that meet finer cubes are in four pieces
     const SIDES: [(usize, bool); 6] = [(0, false), (0, true), (1, false), (1, true), (2, false), (2, true)];
     // The two directions across a side, so that first x second points out of the cube
     let across = |axis: usize, up: bool| if up { ((axis + 1) % 3, (axis + 2) % 3) } else { ((axis + 2) % 3, (axis + 1) % 3) };
@@ -184,15 +187,6 @@ pub fn fill(front: &Surface, wish: &Wish, points: &mut Vec<V3>) -> Option<Core> 
             let (at, c) = (unpack(*k), *c as i64);
             for i in 0..8i64 {
                 out.push(pack([at[0] + c * (i & 1), at[1] + c * (i >> 1 & 1), at[2] + c * (i >> 2)]));
-            }
-            for (axis, up) in SIDES {
-                if finer(at, c, axis, up).contains(&true) {
-                    let (u, v) = across(axis, up);
-                    let base = step(at, axis, if up { c } else { 0 });
-                    for i in 0..9i64 {
-                        out.push(pack(step(step(base, u, c / 2 * (i % 3)), v, c / 2 * (i / 3))));
-                    }
-                }
             }
         }
         out
@@ -226,12 +220,19 @@ pub fn fill(front: &Surface, wish: &Wish, points: &mut Vec<V3>) -> Option<Core> 
                 };
                 let split = finer(at, c, axis, up);
                 if split.contains(&true) {
-                    let h = c / 2;
-                    for (q, there) in split.into_iter().enumerate() {
-                        if !there {
-                            let q = q as i64;
-                            out.push((square(step(step(base, u, h * (q & 1)), v, h * (q >> 1)), h), i as u32, None));
-                        }
+                    // Finer cubes on part of the side have those faces; the rest stays as large as it can be
+                    for ring in rest(split) {
+                        let point = |(x, y): (i64, i64)| pack(step(step(base, u, c / 2 * x), v, c / 2 * y));
+                        let n = ring.len();
+                        let f: Vec<u64> = (0..n)
+                            .filter(|k| {
+                                let (a, b, c) = (ring[(k + n - 1) % n], ring[*k], ring[(k + 1) % n]);
+                                let turns = (b.0 - a.0) * (c.1 - b.1) != (b.1 - a.1) * (c.0 - b.0);
+                                turns || corners.contains(&point(b))
+                            })
+                            .map(|k| point(ring[k]))
+                            .collect();
+                        out.push((f, i as u32, None));
                     }
                     continue;
                 }
@@ -263,7 +264,9 @@ pub fn fill(front: &Surface, wish: &Wish, points: &mut Vec<V3>) -> Option<Core> 
         edges: vec![],
         triangles: vec![],
         polygon: vec![],
+        nudge: vec![],
     };
+    let mut out: Places<(u32, V3, f64)> = Default::default();
     let mut known: Places<u32> = Default::default();
     for (f, i, j) in faces {
         let mut ids: Vec<u32> = f
@@ -280,7 +283,15 @@ pub fn fill(front: &Surface, wish: &Wish, points: &mut Vec<V3>) -> Option<Core> 
             None => {
                 ids.reverse();
                 let q = core.polygons.len() as u32;
-                for t in cut(&ids, points, unpack(f[0]).iter().sum::<i64>() & 1 == 0) {
+                let size = ids.iter().map(|p| dist(points[*p as usize], points[ids[0] as usize])).fold(0.0, f64::max);
+                let up = crate::mesh::face_geometry(points, &ids).1;
+                for k in &f {
+                    let o = out.entry(*k).or_insert((known[k], [0.0; 3], f64::MAX));
+                    o.1 = sub(o.1, unit(up));
+                    o.2 = o.2.min(size);
+                }
+                let high: Vec<u32> = f.iter().rev().map(|k| height(unpack(*k))).collect();
+                for t in cut(&ids, points, &high) {
                     core.triangles.push(t);
                     core.polygon.push(q);
                 }
@@ -289,6 +300,12 @@ pub fn fill(front: &Surface, wish: &Wish, points: &mut Vec<V3>) -> Option<Core> 
             }
         }
     }
+    core.nudge = out
+        .into_iter()
+        .map(|(k, (p, up, size))| (p, mul(unit(up), 1e-3 * size * height(unpack(k)) as f64)))
+        .filter(|x| x.1 != [0.0; 3])
+        .collect();
+    core.nudge.sort_unstable_by_key(|x| x.0);
     // Edges, in two where a finer cube has a corner on them
     let mut lines: Vec<(u64, u64)> = par::ranges(list.len(), 1024, |r| {
         let mut out = vec![];
@@ -330,6 +347,36 @@ pub fn fill(front: &Surface, wish: &Wish, points: &mut Vec<V3>) -> Option<Core> 
         ([known[&lines[i].0], known[&lines[i].1]], cubes, gap.is_none())
     });
     Some(core)
+}
+
+/// What finer cubes leave of a side, on its grid of three by three points, against the clock and without hollows.
+fn rest(there: [bool; 4]) -> Vec<Vec<(i64, i64)>> {
+    let open: Vec<i64> = (0..4).filter(|q| !there[*q as usize]).collect();
+    let quarter = |q: i64| {
+        let (x, y) = (q & 1, q >> 1);
+        vec![(x, y), (x + 1, y), (x + 1, y + 1), (x, y + 1)]
+    };
+    match open[..] {
+        [a, b] if a ^ b != 3 => {
+            // Side by side: one rectangle
+            let (x, y) = (a & 1, a >> 1);
+            if a ^ b == 1 {
+                vec![vec![(0, y), (1, y), (2, y), (2, y + 1), (1, y + 1), (0, y + 1)]]
+            } else {
+                vec![vec![(x, 0), (x + 1, 0), (x + 1, 1), (x + 1, 2), (x, 2), (x, 1)]]
+            }
+        }
+        [_, _, _] => {
+            // Three: cut from the middle to the far corner. Drawn for the finer cube at 0 and turned from there
+            let q = (0..4).find(|q| there[*q as usize]).unwrap();
+            let turns = [0, 1, 3, 2][q as usize];
+            let turned = |p: (i64, i64)| (0..turns).fold(p, |(x, y), _| (2 - y, x));
+            [[(1, 1), (1, 0), (2, 0), (2, 1), (2, 2)], [(1, 1), (2, 2), (1, 2), (0, 2), (0, 1)]]
+                .map(|r| r.map(turned).to_vec())
+                .to_vec()
+        }
+        _ => open.into_iter().map(quarter).collect(),
+    }
 }
 
 /// Halve cubes until those that share a face or an edge differ by one halving at most.
@@ -420,30 +467,69 @@ fn unpinch(leaves: &mut Leaves, most: i64) -> bool {
     !gone.is_empty()
 }
 
-/// A flat polygon in triangles, none of them flat although corners may lie on straight sides.
-fn cut(polygon: &[u32], points: &[V3], turn: bool) -> Vec<[u32; 3]> {
-    if let [a, b, c, d] = *polygon {
-        return if turn { vec![[a, b, c], [a, c, d]] } else { vec![[b, c, d], [b, d, a]] };
+/// How far a corner of the grid stands out: of every square, whatever its size, one diagonal's ends more than the others.
+fn height(p: P) -> u32 {
+    let mut n = 0;
+    let mut p = p;
+    for _ in 0..21 {
+        n += u32::from(p.iter().sum::<i64>() % 2 == 0);
+        if p.iter().any(|x| x % 2 != 0) || p == [0; 3] {
+            break;
+        }
+        p = p.map(|x| x / 2);
     }
-    let mut ring = polygon.to_vec();
-    let mut out = vec![];
+    n
+}
+
+/// A flat polygon in triangles, none of them flat although corners may lie on straight sides: Delaunay's, and where
+/// four points lie on a circle the diagonal between those that stand out.
+fn cut(polygon: &[u32], points: &[V3], high: &[u32]) -> Vec<[u32; 3]> {
+    let n = polygon.len();
+    let at: Vec<V3> = polygon.iter().map(|p| points[*p as usize]).collect();
+    let area = |t: [usize; 3]| norm(cross(sub(at[t[1]], at[t[0]]), sub(at[t[2]], at[t[0]])));
+    let mut ring: Vec<usize> = (0..n).collect();
+    let mut out: Vec<[usize; 3]> = vec![];
     while ring.len() > 3 {
         let n = ring.len();
         let worth = |i: usize| {
-            // How far from flat the triangle at a corner is, and what is left without it
-            let t = |a: usize, b: usize, c: usize| {
-                let [a, b, c] = [a, b, c].map(|k| points[ring[k % n] as usize]);
-                norm(cross(sub(b, a), sub(c, a))) / (dist(a, b).max(dist(b, c)).max(dist(c, a))).powi(2)
-            };
-            let own = t(i + n - 1, i, i + 1);
-            // The neighbours may not become flat corners of a last triangle
-            let after = if n == 4 { t(i + 1, i + 2, i + 3) } else { 1.0 };
-            own.min(after)
+            let t = |a: usize, b: usize, c: usize| area([a, b, c].map(|k| ring[k % n]));
+            // The last triangle may not become a flat one
+            let after = if n == 4 { t(i + 1, i + 2, i + 3) } else { f64::MAX };
+            t(i + n - 1, i, i + 1).min(after)
         };
         let i = (0..n).max_by(|a, b| worth(*a).total_cmp(&worth(*b))).unwrap();
         out.push([ring[(i + n - 1) % n], ring[i], ring[(i + 1) % n]]);
         ring.remove(i);
     }
     out.push([ring[0], ring[1], ring[2]]);
-    out
+    for _ in 0..20 {
+        let mut changed = false;
+        for i in 0..out.len() {
+            for j in i + 1..out.len() {
+                let Some(k) = (0..3).find(|k| !out[j].contains(&out[i][*k]) && out[i].iter().filter(|p| out[j].contains(p)).count() == 2)
+                else {
+                    continue;
+                };
+                let (c, a, b) = (out[i][k], out[i][(k + 1) % 3], out[i][(k + 2) % 3]);
+                let d = *out[j].iter().find(|p| **p != a && **p != b).unwrap();
+                // The two angles that look at the common edge: over half a circle together, the other edge is better
+                let look = |p: usize| {
+                    let (u, v) = (sub(at[a], at[p]), sub(at[b], at[p]));
+                    norm(cross(u, v)).atan2(dot(u, v))
+                };
+                let sum = look(c) + look(d) - std::f64::consts::PI;
+                let other = [[c, a, d], [c, d, b]];
+                let sound = other.iter().all(|t| area(*t) > 1e-6 * area([a, b, c]));
+                if sound && (sum > 1e-6 || (sum > -1e-6 && high[c] + high[d] > high[a] + high[b])) {
+                    out[i] = other[0];
+                    out[j] = other[1];
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    out.into_iter().map(|t| t.map(|i| polygon[i])).collect()
 }

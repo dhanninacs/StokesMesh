@@ -49,6 +49,9 @@ pub struct Front {
 }
 
 impl Front {
+    pub fn empty() -> Front {
+        Front { points: vec![], triangles: vec![], from: vec![], layers: None, rims: HashMap::new() }
+    }
     /// The opening the layers end on along this edge of the front. None where they have run out before.
     pub fn rim(&self, a: u32, b: u32) -> Option<u32> {
         self.rims.get(&(a.min(b), a.max(b))).copied()

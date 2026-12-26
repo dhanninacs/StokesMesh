@@ -27,6 +27,7 @@ pub fn fill(
     points: &mut Vec<V3>,
     shells: &[Shell],
     volumes: &[Volume],
+    nudge: &[(u32, V3)],
     sizes: Option<&str>,
 ) -> Result<Vec<[u32; 4]>> {
     std::fs::create_dir_all(folder).map_err(|e| format!("Cannot make {}: {e}", folder.display()))?;
@@ -34,6 +35,11 @@ pub fn fill(
     let mut used: Vec<u32> = shells.iter().flat_map(|s| s.triangles.iter().flatten().copied()).collect();
     used.sort_unstable();
     used.dedup();
+    // As Gmsh sees them
+    let mut sent = points.clone();
+    for (p, by) in nudge {
+        sent[*p as usize] = add(sent[*p as usize], *by);
+    }
     let count: usize = shells.iter().map(|s| s.triangles.len()).sum();
     let mut out: Vec<u8> = Vec::with_capacity(used.len() * 28 + count * 24 + 200);
     out.extend(b"$MeshFormat\n2.2 1 8\n");
@@ -41,7 +47,7 @@ pub fn fill(
     out.extend(format!("\n$EndMeshFormat\n$Nodes\n{}\n", used.len()).bytes());
     for p in &used {
         out.extend((*p as i32 + 1).to_le_bytes());
-        for x in points[*p as usize] {
+        for x in sent[*p as usize] {
             out.extend(x.to_le_bytes());
         }
     }
@@ -87,16 +93,18 @@ pub fn fill(
         if lines.is_empty() { "see its log".to_string() } else { lines.join("; ") }
     };
     let bytes = std::fs::read(folder.join("filled.msh")).map_err(|_| format!("Gmsh made no mesh: {}", said()))?;
-    let tetrahedra = read(&bytes, points, &used).ok_or("Gmsh's mesh cannot be read")?;
+    let tetrahedra = read(&bytes, points, &sent, &used).ok_or("Gmsh's mesh cannot be read")?;
     if tetrahedra.is_empty() {
         return Err(format!("Gmsh did not fill the volume: {}", said()));
     }
-    let _ = std::fs::remove_file(folder.join("shells.msh"));
-    let _ = std::fs::remove_file(folder.join("filled.msh"));
+    if std::env::var_os("STOKESMESH_KEEP").is_none() {
+        let _ = std::fs::remove_file(folder.join("shells.msh"));
+        let _ = std::fs::remove_file(folder.join("filled.msh"));
+    }
     Ok(tetrahedra)
 }
 
-fn read(bytes: &[u8], points: &mut Vec<V3>, used: &[u32]) -> Option<Vec<[u32; 4]>> {
+fn read(bytes: &[u8], points: &mut Vec<V3>, sent: &[V3], used: &[u32]) -> Option<Vec<[u32; 4]>> {
     let find = |from: usize, what: &[u8]| -> Option<usize> {
         bytes[from..].windows(what.len()).position(|w| w == what).map(|i| from + i + what.len())
     };
@@ -107,7 +115,7 @@ fn read(bytes: &[u8], points: &mut Vec<V3>, used: &[u32]) -> Option<Vec<[u32; 4]
     let int = |at: usize| Some(i32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
     // A point is known again by its exact coordinates, whatever number it was given
     let bits = |p: V3| p.map(f64::to_bits);
-    let known: HashMap<[u64; 3], u32> = used.iter().map(|p| (bits(points[*p as usize]), *p)).collect();
+    let known: HashMap<[u64; 3], u32> = used.iter().map(|p| (bits(sent[*p as usize]), *p)).collect();
     let (count, mut at) = line(find(0, b"$Nodes\n")?)?;
     let mut number = vec![];
     for _ in 0..count {

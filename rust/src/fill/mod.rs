@@ -107,27 +107,45 @@ pub fn fill(case: &Path, surface: &Surface, wish: &Wish) -> Result<(Mesh, String
         None => layers::none(surface),
     };
     time(&mut said, "layers");
-    let mut front = front;
-    let mut core = None;
-    if matches!(wish.with, With::Hexcore | With::PolyHexcore) {
-        let inside = Surface {
-            points: front.points.clone(),
-            triangles: front.triangles.clone(),
-            solid: vec![0; front.triangles.len()],
-            names: vec![String::new()],
-        };
-        core = core::fill(&inside, &wish.core, &mut front.points);
-        if let Some(c) = &core {
-            front.triangles.extend(&c.triangles);
-            front.from.extend(c.polygon.iter().map(|q| From::Core(*q)));
+    let cubes = matches!(wish.with, With::Hexcore | With::PolyHexcore);
+    let grown = front;
+    // Where Gmsh cannot fill the space round the cubes, they get more room, and then there are none
+    let mut tries = if cubes { vec![Some(wish.core.rows), Some(wish.core.rows + 1.5), None] } else { vec![None] }.into_iter();
+    let (tets, front, core, mut points) = loop {
+        let rows = tries.next().unwrap();
+        let mut front = Front { points: grown.points.clone(), triangles: grown.triangles.clone(), from: grown.from.clone(), ..Front::empty() };
+        let mut core = None;
+        if let Some(rows) = rows {
+            let inside = Surface {
+                points: front.points.clone(),
+                triangles: front.triangles.clone(),
+                solid: vec![0; front.triangles.len()],
+                names: vec![String::new()],
+            };
+            core = core::fill(&inside, &core::Wish { rows, ..wish.core }, &mut front.points);
+            if let Some(c) = &core {
+                front.triangles.extend(&c.triangles);
+                front.from.extend(c.polygon.iter().map(|q| From::Core(*q)));
+            }
+            time(&mut said, "cubes");
         }
-        time(&mut said, "cubes");
-    }
-    let (shells, volumes) = volumes(&front)?;
-    let mut points = front.points.clone();
-    let made = gmsh::fill(&case.join("constant/fill"), &wish.gmsh, &mut points, &shells, &volumes, None)?;
-    time(&mut said, "filling");
-    let tets = Tets::new(&points, made, &front.triangles)?;
+        let (shells, volumes) = volumes(&front)?;
+        let mut points = front.points.clone();
+        let nudge = core.as_ref().map_or(&[][..], |c| &c.nudge);
+        let made = gmsh::fill(&case.join("constant/fill"), &wish.gmsh, &mut points, &shells, &volumes, nudge, None);
+        time(&mut said, "filling");
+        // Which way round a cell is depends on where Gmsh had its corners
+        let mut seen = points.clone();
+        for (p, by) in nudge {
+            seen[*p as usize] = add(seen[*p as usize], *by);
+        }
+        match made.and_then(|made| Tets::new(&seen, made, &front.triangles)) {
+            Ok(tets) => break (tets, front, core, points),
+            Err(e) if tries.len() == 0 => return Err(e),
+            Err(e) => said += &format!("  {e}; trying again with {}\n", if tries.len() == 1 { "no cubes" } else { "more room" }),
+        }
+    };
+    let front = Front { layers: grown.layers, rims: grown.rims, ..front };
     let (mut parts, mut cells) = match wish.with {
         With::Tetrahedra | With::Hexcore => tetrahedra(&tets, &front, core.as_ref()),
         With::Polyhedra | With::PolyHexcore => dual::polyhedra(&tets, &front, core.as_ref(), &mut points, 30.0),
@@ -156,6 +174,9 @@ pub fn fill(case: &Path, surface: &Surface, wish: &Wish) -> Result<(Mesh, String
     time(&mut said, "putting together");
     let mesh = match wish.repair {
         Some(limits) => {
+            // Polyhedra have small faces that are as they should be
+            let small = matches!(wish.with, With::Polyhedra | With::PolyHexcore);
+            let limits = Limits { pyramid: if small { 1e-3 * limits.pyramid } else { limits.pyramid }, ..limits };
             let done = improve(&mesh, limits, 12, |_| false);
             time(&mut said, "repairs");
             said += &format!("  {} faces over the limits before, {} after\n", done.bad_before, done.bad_after);

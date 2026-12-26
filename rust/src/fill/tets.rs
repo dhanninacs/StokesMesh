@@ -20,7 +20,33 @@ fn key(mut t: [u32; 3]) -> [u32; 3] {
 }
 
 impl Tets {
-    pub fn new(points: &[V3], mut corners: Vec<[u32; 4]>, boundary: &[[u32; 3]]) -> Result<Tets> {
+    /// `boundary` points out of what is to be filled. Gmsh may have filled holes as well: tetrahedra behind the
+    /// boundary are left out.
+    pub fn new(points: &[V3], corners: Vec<[u32; 4]>, boundary: &[[u32; 3]]) -> Result<Tets> {
+        let (tets, behind) = Tets::join(points, corners, boundary)?;
+        if behind.is_empty() {
+            return Ok(tets);
+        }
+        let mut out = vec![false; tets.corners.len()];
+        let mut todo = behind;
+        while let Some(t) = todo.pop() {
+            if !std::mem::replace(&mut out[t as usize], true) {
+                todo.extend(tets.near[t as usize].iter().filter(|n| **n & PATCH == 0));
+            }
+        }
+        let left = tets.corners.iter().zip(&out).filter(|x| !x.1).map(|x| *x.0).collect();
+        let (tets, behind) = Tets::join(points, left, boundary)?;
+        match behind.first() {
+            None => Ok(tets),
+            Some(t) => {
+                let p = points[tets.corners[*t as usize][0] as usize];
+                Err(format!("The volume passes through the surface mesh at ({:.6} {:.6} {:.6})", p[0], p[1], p[2]))
+            }
+        }
+    }
+
+    /// Neighbours, and tetrahedra that touch the boundary from behind.
+    fn join(points: &[V3], mut corners: Vec<[u32; 4]>, boundary: &[[u32; 3]]) -> Result<(Tets, Vec<u32>)> {
         for t in &mut corners {
             let [a, b, c, d] = t.map(|p| points[p as usize]);
             if dot(cross(sub(b, a), sub(c, a)), sub(d, a)) < 0.0 {
@@ -67,6 +93,7 @@ impl Tets {
         };
         let pairs = par::ranges(points.len(), 512, |r| {
             let mut out: Vec<(u32, u32)> = vec![];
+            let mut behind: Vec<u32> = vec![];
             let mut lost = None;
             let mut list: Vec<([u32; 3], u32)> = vec![];
             for p in r {
@@ -75,6 +102,28 @@ impl Tets {
                 list.sort_unstable();
                 let mut i = 0;
                 while i < list.len() {
+                    // Of a boundary triangle with something on both sides, the side it points away from. It is last
+                    if i + 2 < list.len() && list[i].0 == list[i + 2].0 && list[i + 2].1 & PATCH != 0 {
+                        let b = boundary[(list[i + 2].1 & !PATCH) as usize];
+                        let same = |f: u32| {
+                            let t = FACE[f as usize % 4].map(|c| corners[f as usize / 4][c]);
+                            (0..3).any(|k| t == [b[k], b[(k + 1) % 3], b[(k + 2) % 3]])
+                        };
+                        let (f, g) = (list[i].1, list[i + 1].1);
+                        out.push((f, list[i + 2].1));
+                        out.push((g, list[i + 2].1));
+                        // A flat one may be either way round: others will tell
+                        let sound = |f: u32| {
+                            let p = corners[f as usize / 4].map(|p| points[p as usize]);
+                            let long = (1..4).map(|k| dist(p[0], p[k])).fold(0.0, f64::max);
+                            dot(cross(sub(p[1], p[0]), sub(p[2], p[0])), sub(p[3], p[0])).abs() > 0.02 * long.powi(3)
+                        };
+                        if sound(f) && sound(g) && same(f) != same(g) {
+                            behind.push(if same(f) { g } else { f } / 4);
+                        }
+                        i += 3;
+                        continue;
+                    }
                     if i + 1 < list.len() && list[i].0 == list[i + 1].0 {
                         out.push((list[i].1, list[i + 1].1));
                         i += 2;
@@ -84,10 +133,12 @@ impl Tets {
                     }
                 }
             }
-            (out, lost)
+            (out, lost, behind)
         });
         let mut near = vec![[u32::MAX; 4]; corners.len()];
-        for (list, lost) in pairs {
+        let mut all_behind = vec![];
+        for (list, lost, behind) in pairs {
+            all_behind.extend(behind);
             if let Some(p) = lost {
                 let p = points[p];
                 return Err(format!("The volume and the surface mesh do not match at ({:.6} {:.6} {:.6})", p[0], p[1], p[2]));
@@ -100,6 +151,6 @@ impl Tets {
                 }
             }
         }
-        Ok(Tets { corners, near })
+        Ok((Tets { corners, near }, all_behind))
     }
 }
