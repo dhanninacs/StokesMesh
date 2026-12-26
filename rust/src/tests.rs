@@ -5,7 +5,7 @@ use crate::mesh::*;
 use crate::vec3::*;
 use crate::surface::{self, Surface, Tree};
 use crate::fill::{self, layers};
-use crate::{blocks, convert, couple, cut, edit, export, fit, improve, quality, periodic, remesh, share, skin as folded, sweep, wrap};
+use crate::{blocks, convert, couple, cut, edit, export, fit, improve, quads, quality, periodic, remesh, share, skin as folded, sweep, wrap};
 
 /// A unit box of n x n x n cells with patches x0, x1 and sides.
 pub fn block(n: usize) -> Mesh {
@@ -957,6 +957,19 @@ fn a_surface_is_shown_as_the_outside_of_one_cell() {
     let m = fill::only_surface(&s, &kinds);
     assert_eq!((m.n_cells(), m.n_internal(), m.faces.len()), (1, 0, s.triangles.len()));
     assert!((m.geometry().cell_volume[0] - 1.0).abs() < 1e-9);
+}
+
+#[test]
+fn squares_cover_a_box() {
+    let s = quads::squares(&skin(1), &wish(0.1));
+    closed(&s);
+    assert!((s.volume() - 1.0).abs() < 1e-6, "{}", s.volume());
+    let with = quads::pairs(&s, 20.0, 0.8);
+    let paired = with.iter().flatten().count();
+    assert!(paired as f64 > 0.97 * with.len() as f64, "{paired} of {}", with.len());
+    for (t, o) in with.iter().enumerate() {
+        assert!(o.map_or(true, |o| with[o as usize] == Some(t as u32) && s.solid[o as usize] == s.solid[t]));
+    }
 }
 
 #[test]

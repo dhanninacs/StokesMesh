@@ -641,7 +641,7 @@ pub fn polyhedra(
 }
 
 /// How far a cell's middle, as OpenFOAM finds it, is in front of the nearest of its faces, to the cell's size.
-fn depth(faces: &[(V3, V3)]) -> f64 {
+pub fn depth(faces: &[(V3, V3)]) -> f64 {
     let rough = mean(faces.iter().map(|s| s.0));
     let (mut volume, mut middle) = (0.0, [0.0; 3]);
     for (c, a) in faces {
