@@ -46,7 +46,8 @@ stokesmesh fill-bodies . --regions water,pipe --length 0.01 --with polyhedra --w
 - **Layers** grow inside the bodies that have one of the `--walls`, from either side of a shared wall or from both. Beside a
   shared wall that has none they run out, because its triangles belong to the neighbour too.
 - **Output.** `constant/<name>/polyMesh` for each, with `mappedWall` between them, and the whole mesh in
-  `constant/polyMesh` to look at.
+  `constant/polyMesh` to look at. `stokesmesh check . --regions-apart` checks that one with the shared walls as walls:
+  the angle between a thin layer and the large solid cell behind it means nothing to a solver that couples the two.
 
 ## Which one
 

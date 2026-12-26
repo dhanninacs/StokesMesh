@@ -43,8 +43,9 @@ stokesmesh: inspect, convert, edit and export finished OpenFOAM meshes
 Without -o the case's own mesh is replaced. Vectors are written as x,y,z and lists as a,b,c.
 
 Looking
-  check       [--cores n] [--non-orthogonality 70] [--skewness 4] [--times]
-                                                what checkMesh checks without options, in its words, on all cores
+  check       [--cores n] [--non-orthogonality 70] [--skewness 4] [--regions-apart] [--times]
+                                                what checkMesh checks without options, in its words, on all cores. With --regions-apart a
+                                                face between two of constant/cellToRegion is a wall, as it is to the solver
   quality     [--worst n] [--json file]        17 measures, and where each is worst
   fit-check   --surface a.stl [--angle 30] [--within 0.1] [--stop]
                                                 whether the mesh follows the part's sharp edges, to a share of a cell
@@ -148,7 +149,7 @@ struct Args {
 fn words_after(option: &str) -> Option<usize> {
     Some(match option {
         "--box" | "--turn" | "--body" | "--improve" | "--on" => 2,
-        "--hold-boundary" | "--times" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" | "--only-surface" => 0,
+        "--hold-boundary" | "--times" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" | "--only-surface" | "--regions-apart" => 0,
         "-o" | "--worst" | "--json" | "--walls" | "--rows" | "--layers" | "--cell-zone" | "--patch" | "--scale"
         | "--about" | "--by" | "--mirror" | "--count" | "--tolerance" | "--thickness" | "--ratio" | "--along"
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
@@ -458,6 +459,7 @@ fn run() -> Result<()> {
         cores::time_stages();
     }
     let mut mesh = Mesh::read(&case)?;
+    let at = case.clone();
     let to = args.get("-o").map_or(case, PathBuf::from);
     let write = |mesh: &Mesh| -> Result<()> {
         mesh.write(&to)?;
@@ -479,6 +481,7 @@ fn run() -> Result<()> {
             let limits = check::Limits {
                 non_orthogonality: args.number("--non-orthogonality", 70.0)?,
                 skewness: args.number("--skewness", 4.0)?,
+                regions: if args.has("--regions-apart") { couple::regions(&at)? } else { vec![] },
             };
             check::check(&mesh, &limits, &mut |line| println!("{line}"))?;
             // Handing back a large mesh piece by piece takes longer than leaving it to the system

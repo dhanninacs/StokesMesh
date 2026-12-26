@@ -687,7 +687,7 @@ fn split(mut parts: Parts, cells: usize, points: &[V3], rounds: &Rounds, at: imp
             })
             .collect();
         let whole = depth(&shape);
-        if whole > 0.12 {
+        if whole > 0.2 {
             continue;
         }
         let home = at(p);
