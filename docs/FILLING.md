@@ -29,6 +29,25 @@ in `--symmetry` of type `symmetry`. `--only-surface` writes the surface mesh as 
   the curve through them.
 - **Repairs.** Points are moved where cells are over the limits of `checkMesh`. `--as-made` leaves that out.
 
+## Several bodies
+
+Bodies that touch are filled together, each into its own region, and the walls between them have the same faces on both
+sides:
+
+```bash
+stokesmesh fill-bodies . --regions water,pipe --length 0.01 --with polyhedra --walls water_to_pipe --layers 5 --first 2e-4
+```
+
+- **Input.** Each body's closed surface is `constant/geometry/body_<name>.stl`. Where it touches another one its solid is
+  named `<name>_to_<other>`. The two bodies' own triangles need not agree there; the outlines have to, to a tenth of
+  `--length`. In the options a solid is meant on every body that has it; `body/solid` means one.
+- **How.** The surfaces are joined first, with one sheet where two bodies touch, and made even as one. Every body is filled
+  from that.
+- **Layers** grow inside the bodies that have one of the `--walls`, from either side of a shared wall or from both. Beside a
+  shared wall that has none they run out, because its triangles belong to the neighbour too.
+- **Output.** `constant/<name>/polyMesh` for each, with `mappedWall` between them, and the whole mesh in
+  `constant/polyMesh` to look at.
+
 ## Which one
 
 Polyhedra, unless something speaks against them. In a slow flow through a pipe they gave the friction to 0.1 % at 7,500 and at
@@ -51,7 +70,7 @@ A pipe with eight layers on four cores of an Intel N95, the surface mesh include
 
 ## What it cannot do yet
 
-- One body at a time: no walls inside the volume.
+- No thin walls inside a body: `stokesmesh baffles` can add them afterwards.
 - A surface that touches itself along an edge can be filled, but not with layers.
 - Lattices with walls a few cells thick can keep a few badly shaped cells.
 

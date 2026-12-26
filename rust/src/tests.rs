@@ -832,7 +832,7 @@ fn polyhedra_fill_the_same_volume() {
         triangles: outside,
         ..layers::Front::empty()
     };
-    let (parts, n) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0);
+    let (parts, n) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default());
     let patch = Patch { name: "all".into(), kind: "wall".into(), extra: vec![], start: 0, size: 0 };
     let m = parts.finish(points, n, vec![patch]);
     // One cell for each point; the box is met exactly because its edges and corners are kept
@@ -911,7 +911,7 @@ fn layers_have_the_heights_asked_for() {
     assert_eq!(layers::heights(4, 0.01, 0.02), vec![0.005; 4]);
 
     let front = remesh::remesh(&skin(1), &wish(0.15));
-    let made = layers::grow(&front, &layers::Wish { walls: vec![true; front.names.len()], count: 3, first: 0.01, total: 0.04 }).unwrap();
+    let made = layers::grow(&front, &layers::Wish { walls: vec![true; front.names.len()], held: vec![false; front.names.len()], count: 3, first: 0.01, total: 0.04 }).unwrap();
     let l = made.layers.as_ref().unwrap();
     assert!(l.share.iter().all(|s| *s == 1.0));
     // A box stays a box, smaller by the thickness on every side
@@ -963,4 +963,62 @@ fn repairs_keep_every_point_in_the_body() {
     for p in &done.mesh.points {
         assert!(p.iter().all(|x| (-1e-12..=1.0 + 1e-12).contains(x)), "outside at {p:?}");
     }
+}
+
+#[test]
+fn touching_bodies_share_one_sheet() {
+    // A block on part of another's top, the outline of the wall between them with other points on either side
+    let quad = |a: V3, b: V3, c: V3, d: V3| vec![[a, b, c], [a, c, d]];
+    let cube = |low: V3, high: V3, top: Vec<[V3; 3]>, names: [&str; 2]| {
+        let p = |i: usize| [0, 1, 2].map(|k| if i >> k & 1 == 1 { high[k] } else { low[k] });
+        let mut s = Surface { names: names.map(String::from).to_vec(), ..Default::default() };
+        let mut add = |t: [V3; 3], solid: u32| {
+            let n = s.points.len() as u32;
+            s.points.extend(t);
+            s.triangles.push([n, n + 1, n + 2]);
+            s.solid.push(solid);
+        };
+        for q in [[0, 4, 6, 2], [1, 3, 7, 5], [0, 1, 5, 4], [2, 6, 7, 3], [0, 2, 3, 1]] {
+            for t in quad(p(q[0]), p(q[1]), p(q[2]), p(q[3])) {
+                add(t, 0);
+            }
+        }
+        for t in top {
+            add(t, 1);
+        }
+        s
+    };
+    // Both bodies turned so that the wall is each one's last side, the upper one upside down
+    let mut low = cube([0.0; 3], [1.0; 3], vec![], ["sides", "low_to_high"]);
+    let (a, b, c, d, m) = ([0.0, 0.0, 1.0], [1.0, 0.0, 1.0], [1.0, 1.0, 1.0], [0.0, 1.0, 1.0], [0.5, 0.0, 1.0]);
+    for t in quad(a, b, c, d) {
+        let n = low.points.len() as u32;
+        low.points.extend(t);
+        low.triangles.push([n, n + 1, n + 2]);
+        low.solid.push(1);
+    }
+    let mut high = cube([0.0; 3], [1.0; 3], vec![[a, m, d], [m, b, c], [m, c, d]], ["sides", "high_to_low"]);
+    // Upside down about the wall: z becomes 2 - z, and every triangle turns round
+    high.points.iter_mut().for_each(|p| p[2] = 2.0 - p[2]);
+    high.triangles.iter_mut().for_each(|t| t.swap(1, 2));
+    // Its side at y = 0 has the point as well
+    let names = ["low", "high"];
+    let weld = |s: &Surface| {
+        let mut seen: Vec<V3> = vec![];
+        let of: Vec<u32> = s.points.iter().map(|p| seen.iter().position(|q| dist(*p, *q) < 1e-9).unwrap_or_else(|| { seen.push(*p); seen.len() - 1 }) as u32).collect();
+        Surface { points: seen, triangles: s.triangles.iter().map(|t| t.map(|p| of[p as usize])).collect(), ..s.clone() }
+    };
+    let joined = fill::bodies::join(&names, &[weld(&low), weld(&high)], 0.01).unwrap();
+    for i in 0..2 {
+        let (shell, shared) = joined.shell(i, &names);
+        closed(&shell);
+        assert!((shell.volume() - 1.0).abs() < 1e-12, "{}", shell.volume());
+        assert_eq!(shared.iter().filter(|s| **s).count(), 1);
+    }
+    let wall = |i: usize| {
+        let (shell, shared) = joined.shell(i, &names);
+        let own = shell.triangles.iter().zip(&shell.solid).filter(|x| shared[*x.1 as usize]);
+        own.map(|(t, _)| { let mut t = *t; t.sort_unstable(); t }).collect::<std::collections::BTreeSet<_>>()
+    };
+    assert_eq!(wall(0), wall(1));
 }
