@@ -23,6 +23,8 @@
 - **Swept meshes.** Hexahedra carried through ducts, pipes and plates.
 - **`stokesmesh`.** A tool for finished meshes and STL surfaces: improve, convert, repeat, mirror, extrude,
   cut along a plane, thin plates, periodic sides, wrap, remesh, export.
+- **A quick mesh check.** `stokesmesh check` makes the checks `checkMesh` makes without options, in the same words, on all
+  cores: seconds for a mesh of twenty million cells.
 - **Bodies that share their faces.** `stokesmesh share` meshes a flow and its solids as one and cuts them apart, so both
   sides of a wall have the same faces. Each body is a region and a cell zone of its own name, and layers grow in the flow.
 - **Bodies meshed one at a time.** `stokesmesh couple` joins a flow and its solids, whether or not their faces match.
@@ -47,6 +49,7 @@ Then, in a case with a closed surface and a `system/meshDict` like those in [tut
 ```bash
 surfaceFeatureEdges part.stl part.fms -angle 30   # keeps sharp edges; use part.fms as surfaceFile
 cartesianMesh
+stokesmesh check .                                # checkMesh's checks, on all cores
 stokesmesh improve .                              # moves points where the mesh is bad, nowhere else
 checkMesh
 ```

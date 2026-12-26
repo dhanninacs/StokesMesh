@@ -29,6 +29,33 @@ cargo test --release --manifest-path rust/Cargo.toml    # the stokesmesh tool
 `run_features.py` has one small case per feature and measures the result in the finished mesh: the height of the first
 layer, the cells across a gap, the volume of a swept body.
 
+## The mesh check against checkMesh
+
+```bash
+cargo build --release --manifest-path rust/Cargo.toml
+python3 tests/run_check.py checks --stokesmesh rust/target/release/stokesmesh
+```
+
+`run_check.py` gives `stokesmesh check` and `checkMesh` the same meshes, sound ones and ones broken on purpose, and compares
+the reports line by line. `--also` adds cases of your own.
+
+`run_kinds.py` does the same with 29 kinds of mesh of any size, and times both programs: blocks, long ducts, thin wall layers,
+two dimensions, wedges, periodic and sliding patches, zones, baffles, a region of its own, many pieces, many patches, cells
+refined in place, tetrahedra, polyhedra, prisms, cfMesh's and snappyHexMesh's meshes with layers, compressed files, cells in
+random order, and some of these with their points moved until checks fail.
+
+```bash
+python3 tests/run_kinds.py kinds --cells 3000 200000 --stokesmesh rust/target/release/stokesmesh
+```
+
+What differs by design:
+
+- The openness of the boundary is reported. OpenFOAM 14 means to, but passes the limit where the mesh check expects
+  something else, so its line never appears. It does not count as a failed check here either.
+- Zones of points are not counted, sets of bad cells are not written, and `-allTopology` and `-allGeometry` have no
+  counterpart. Use `checkMesh` for those, and for a mesh split over processors.
+- Points whose coordinates are not numbers are a failed check.
+
 ## The layer methods compared
 
 `classicCfMesh`, cfMesh's own method, is the default. Of the three it kept the sharp-edged block's shape exactly and took

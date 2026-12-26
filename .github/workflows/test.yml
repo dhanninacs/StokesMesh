@@ -41,6 +41,17 @@ jobs:
         shell: bash
       - name: Test the stokesmesh tool
         run: cargo test --release --manifest-path rust/Cargo.toml
+      - name: Compare the mesh check with checkMesh
+        run: |
+          source /opt/openfoam14/etc/bashrc
+          cargo build --release --manifest-path rust/Cargo.toml
+          python3 tests/run_check.py checks --stokesmesh rust/target/release/stokesmesh
+        shell: bash
+      - name: The mesh check on many kinds of mesh
+        run: |
+          source /opt/openfoam14/etc/bashrc
+          python3 tests/run_kinds.py kinds --cells 3000 20000 --stokesmesh rust/target/release/stokesmesh
+        shell: bash
       - name: Measure each feature
         run: |
           source /opt/openfoam14/etc/bashrc
