@@ -126,7 +126,7 @@ struct Args {
 fn words_after(option: &str) -> Option<usize> {
     Some(match option {
         "--box" | "--turn" | "--body" | "--improve" | "--on" => 2,
-        "--hold-boundary" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" => 0,
+        "--hold-boundary" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" => 0,
         "-o" | "--worst" | "--json" | "--walls" | "--rows" | "--layers" | "--cell-zone" | "--patch" | "--scale"
         | "--about" | "--by" | "--mirror" | "--count" | "--tolerance" | "--thickness" | "--ratio" | "--along"
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
@@ -308,7 +308,7 @@ fn fill_volume(case: &Path, args: &Args) -> Result<()> {
         growth: args.number("--growth", 0.3)?,
         rows: args.number("--rows", 2.0)?,
     };
-    let wish = fill::Wish { with, layers, gmsh: args.get("--gmsh").unwrap_or("gmsh").into(), walls, core };
+    let wish = fill::Wish { with, layers, gmsh: args.get("--gmsh").unwrap_or("gmsh").into(), walls, core, repair: (!args.has("--as-made")).then(|| limits(args)).transpose()? };
     let (mesh, said) = fill::fill(case, &surface, &wish)?;
     print!("{said}");
     let to = args.get("-o").map_or(case.to_path_buf(), PathBuf::from);

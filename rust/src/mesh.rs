@@ -62,21 +62,27 @@ pub struct Mesh {
 
 /// Centre and area vector of a face, summed over the triangles about its middle, as OpenFOAM does it.
 pub fn face_geometry(p: &[V3], f: &[u32]) -> (V3, V3) {
-    let at = |i: usize| p[f[i % f.len()] as usize];
-    if f.len() == 3 {
-        let area = mul(cross(sub(at(1), at(0)), sub(at(2), at(0))), 0.5);
-        return (mean([at(0), at(1), at(2)]), area);
+    shape_of(f.iter().map(|i| p[*i as usize]))
+}
+
+/// The same from the corners themselves.
+pub fn shape_of(corners: impl ExactSizeIterator<Item = V3> + Clone) -> (V3, V3) {
+    let n = corners.len();
+    let middle = mean(corners.clone());
+    let sides = || corners.clone().zip(corners.clone().cycle().skip(1));
+    let first = corners.clone().next().unwrap();
+    if n == 3 {
+        let mut c = corners.clone().skip(1);
+        let (b, d) = (c.next().unwrap(), c.next().unwrap());
+        return (middle, mul(cross(sub(b, first), sub(d, first)), 0.5));
     }
-    let middle = mean((0..f.len()).map(at));
-    let parts: Vec<(V3, V3)> = (0..f.len())
-        .map(|i| (mean([at(i), at(i + 1), middle]), mul(cross(sub(at(i + 1), at(i)), sub(middle, at(i))), 0.5)))
-        .collect();
-    let area = parts.iter().fold([0.0; 3], |s, x| add(s, x.1));
-    let n = unit(area);
+    let area_of = |a: V3, b: V3| mul(cross(sub(b, a), sub(middle, a)), 0.5);
+    let area = sides().fold([0.0; 3], |s, (a, b)| add(s, area_of(a, b)));
+    let up = unit(area);
     let (mut centre, mut total) = ([0.0; 3], 0.0);
-    for (c, a) in parts {
-        let w = dot(a, n);
-        centre = add(centre, mul(c, w));
+    for (a, b) in sides() {
+        let w = dot(area_of(a, b), up);
+        centre = add(centre, mul(add(add(a, b), middle), w / 3.0));
         total += w;
     }
     (if total > 1e-300 { mul(centre, 1.0 / total) } else { middle }, area)

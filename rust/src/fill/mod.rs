@@ -8,6 +8,7 @@ pub mod layers;
 pub mod par;
 pub mod tets;
 
+use crate::improve::{improve, Limits};
 use crate::mesh::*;
 use crate::surface::*;
 use assemble::{Parts, PATCH};
@@ -32,6 +33,8 @@ pub struct Wish {
     pub gmsh: String,
     pub walls: Vec<bool>,
     pub core: core::Wish,
+    /// Move points where cells are worse than this.
+    pub repair: Option<Limits>,
 }
 
 /// The front's pieces as shells, and the volumes they enclose.
@@ -133,6 +136,15 @@ pub fn fill(case: &Path, surface: &Surface, wish: &Wish) -> Result<(Mesh, String
         .collect();
     let mesh = parts.finish(points, cells, patches);
     time(&mut said, "putting together");
+    let mesh = match wish.repair {
+        Some(limits) => {
+            let done = improve(&mesh, limits, 12, |_| false);
+            time(&mut said, "repairs");
+            said += &format!("  {} faces over the limits before, {} after\n", done.bad_before, done.bad_after);
+            done.mesh
+        }
+        None => mesh,
+    };
     said += &format!("  {:<28} {:.2} s\n", "in all", start.elapsed().as_secs_f64());
     Ok((mesh, said))
 }

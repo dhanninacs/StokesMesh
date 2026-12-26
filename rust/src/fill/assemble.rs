@@ -42,7 +42,7 @@ impl Parts {
         self.sides.extend(other.sides);
     }
 
-    fn corners(&self, f: usize) -> &[u32] {
+    pub fn corners(&self, f: usize) -> &[u32] {
         let start = if f == 0 { 0 } else { self.end[f - 1] as usize };
         &self.flat[start..self.end[f] as usize]
     }
