@@ -874,6 +874,33 @@ fn what_is_filled_behind_the_surface_is_dropped() {
 }
 
 #[test]
+fn slivers_are_not_cut_into_thousands_of_points() {
+    // A rod as CAD systems write one: 1500 strips from end to end, each a fiftieth as wide as the edges wanted
+    let n = 1500u32;
+    let mut s = Surface { names: vec!["rod".into()], ..Default::default() };
+    for i in 0..n {
+        let (y, x) = (i as f64 / n as f64 * std::f64::consts::TAU).sin_cos();
+        s.points.extend([[x, y, 0.0], [x, y, 40.0]]);
+    }
+    s.points.extend([[0.0; 3], [0.0, 0.0, 40.0]]);
+    for i in 0..n {
+        let (a, b) = (2 * i, 2 * ((i + 1) % n));
+        s.triangles.extend([[a, b, b + 1], [a, b + 1, a + 1], [2 * n, b, a], [2 * n + 1, a + 1, b + 1]]);
+    }
+    s.solid = vec![0; s.triangles.len()];
+    let tree = Tree::new(&s);
+    let mut w = remesh::Work::new(&s, 30.0);
+    let lines = w.kept.iter().map(|(a, b)| [*a, *b].map(|p| s.points[p as usize])).collect();
+    let guide = remesh::Guide::new(&tree, lines, 0.2, |_| 0.2);
+    guide.pass(&mut w, &Default::default());
+    // Four million before the short edges went between rounds of cutting; points that went are counted here too
+    assert!(w.points.len() < 200_000, "{} points", w.points.len());
+    let even = remesh::remesh(&s, &wish(0.2));
+    assert!((even.volume() / s.volume() - 1.0).abs() < 0.01, "{}", even.volume());
+    assert!(even.edges().values().all(|e| e.len() == 2));
+}
+
+#[test]
 fn cubes_do_not_halve_for_nothing_along_a_wall_of_large_triangles() {
     // A box five hundred times as large as the one in its middle. Halving down to the small one's size all along the
     // large one's walls takes minutes.

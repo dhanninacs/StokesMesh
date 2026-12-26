@@ -381,7 +381,12 @@ impl<'a> Guide<'a> {
                 continue;
             }
             let to = if hs == hg && hs == Hold::Free { mul(add(p, q), 0.5) } else { w.points[stay as usize] };
-            let most = 1.5 * length_at(to);
+            // No longer than wanted, or than what is there now and still to be split. Moving a point sideways makes
+            // the long ones a little longer
+            let length = length_at(to);
+            let there = [stay, go].into_iter().flat_map(|x| &w.around[x as usize]).map(|t| w.longest(w.triangles[*t as usize]));
+            let there = there.fold(1.5 * length, f64::max);
+            let most = if there > 2.0 * length { there + 0.5 * length } else { there };
             let good = [stay, go].iter().all(|x| {
                 w.around[*x as usize].iter().filter(|t| !sides.contains(t)).all(|t| {
                     let old = w.triangles[*t as usize];
@@ -390,9 +395,11 @@ impl<'a> Guide<'a> {
                     let [a, b, c] = old.map(|i| if i == *x { to } else { w.points[i as usize] });
                     let after = cross(sub(b, a), sub(c, a));
                     let longest = dist(a, b).max(dist(b, c)).max(dist(c, a));
-                    dot(unit(before), unit(after)) > 0.5
-                        && norm(after) > (0.02f64).min(0.999 * norm(before) / (was * was).max(1e-300)) * longest * longest
-                        && longest < most.max(was)
+                    // One that was narrow before may stay so for now, as long as it does not turn
+                    let narrow = norm(before) / (was * was).max(1e-300);
+                    let (flat, shape) = (dot(unit(before), unit(after)), norm(after) / (longest * longest).max(1e-300));
+                    let fine = (flat > 0.5 && shape > 0.02) || (flat > 0.95 && shape > 0.3 * narrow);
+                    fine && longest <= most
                 })
             });
             if !good {
