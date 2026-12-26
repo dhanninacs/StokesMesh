@@ -9,6 +9,10 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// HXT's mesh depends on how many threads share the work, so that is the same on every computer. More than these gain
+/// little.
+const THREADS: usize = 2;
+
 pub struct Shell {
     /// Pointing out of the volume to be filled.
     pub triangles: Vec<[u32; 3]>,
@@ -89,13 +93,15 @@ pub fn fill(
     }
     // Gmsh takes a fifth of the time to write this version that it takes for 2.2
     script += "Mesh.MshFileVersion = 4.1;\nMesh.Binary = 1;\nMesh.SaveAll = 1;\nMesh.Algorithm3D = 10;\nMesh.Renumber = 0;\n";
-    script += sizes.unwrap_or("");
-    std::fs::write(folder.join("fill.geo"), script).map_err(fail)?;
     // Few triangles do not keep several threads busy
-    let threads = par::threads().min(1 + count / 20_000);
+    script += &format!("Mesh.MaxNumThreads3D = {};\n", THREADS.min(1 + count / 20_000));
+    script += sizes.unwrap_or("");
+    // Last, as a Gmsh too old to know it goes no further in here
+    script += "Mesh.Reproducible = 1;\n";
+    std::fs::write(folder.join("fill.geo"), script).map_err(fail)?;
     let program = find(program);
     let log = Command::new(&program)
-        .args(["fill.geo", "-3", "-nt", &threads.to_string(), "-o", "filled.msh", "-v", "4"])
+        .args(["fill.geo", "-3", "-nt", &par::threads().to_string(), "-o", "filled.msh", "-v", "4"])
         .current_dir(folder)
         // Threads that wait would otherwise keep the cores from those that work
         .env("OMP_WAIT_POLICY", "passive")
@@ -104,7 +110,7 @@ pub fn fill(
     let text = String::from_utf8_lossy(&log.stdout).into_owned() + &String::from_utf8_lossy(&log.stderr);
     std::fs::write(folder.join("log.gmsh"), &text).map_err(fail)?;
     let said = || {
-        let lines: Vec<&str> = text.lines().filter(|l| l.contains("Error")).take(3).collect();
+        let lines: Vec<&str> = text.lines().filter(|l| l.contains("Error") && !l.contains("Reproducible")).take(3).collect();
         if lines.is_empty() { "see its log".to_string() } else { lines.join("; ") }
     };
     let bytes = std::fs::read(folder.join("filled.msh")).map_err(|_| format!("Gmsh made no mesh: {}", said()))?;
