@@ -18,6 +18,7 @@ mod pinch;
 mod quality;
 mod remesh;
 mod share;
+mod skin;
 mod surface;
 mod sweep;
 mod together;
@@ -751,11 +752,13 @@ fn on_surface(command: &str, args: &Args) -> Result<()> {
     let text = match command {
         "surface-check" => {
             let c = surface::check(&s);
+            let q = skin::quality(&s);
             let places: Vec<String> =
                 c.crossings.iter().take(20).map(|(t, _)| list(mean(s.corners(*t as usize)))).collect();
             format!(
                 "{{\"triangles\": {}, \"points\": {}, \"pieces\": {}, \"closed\": {}, \"volume\": {}, \"open_edges\": {}, \
-                 \"crowded_edges\": {}, \"turned_edges\": {}, \"doubled\": {}, \"crossings\": {}, \"crossings_at\": [{}]}}\n",
+                 \"crowded_edges\": {}, \"turned_edges\": {}, \"doubled\": {}, \"crossings\": {}, \"crossings_at\": [{}], \"folds\": {}, \"smallest_angle\": {}, \"under_ten_degrees\": {}, \
+                 \"shortest_edge\": {}, \"longest_edge\": {}, \"worst_at\": {}}}\n",
                 s.triangles.len(),
                 s.points.len(),
                 c.pieces,
@@ -766,7 +769,13 @@ fn on_surface(command: &str, args: &Args) -> Result<()> {
                 c.turned_edges,
                 c.doubled,
                 c.crossings.len(),
-                places.join(", ")
+                places.join(", "),
+                skin::folds(&s).len(),
+                q.angle,
+                q.under_ten,
+                q.shortest,
+                q.longest,
+                list(q.at)
             )
         }
         "surface-leak" => {
@@ -836,7 +845,11 @@ fn on_surface(command: &str, args: &Args) -> Result<()> {
                     .collect::<Result<_>>()?,
                 growth: args.number("--growth", 0.3)?,
             };
-            return write(&remesh::remesh(&s, &wish));
+            let (new, left) = skin::unfold(&remesh::remesh(&s, &wish));
+            if left > 0 {
+                println!("{left} pairs of triangles are folded onto each other");
+            }
+            return write(&new);
         }
         "surface-thicken" => return write(&surface::thicken(&s, size("--thickness")?)),
         _ => return Err(format!("There is no command {command}. See stokesmesh --help")),

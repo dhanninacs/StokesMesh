@@ -1,7 +1,8 @@
 //! Boundary layers grown inwards from a surface mesh, level by level. Each level follows the normals of the one before
 //! (after Garimella and Shephard, International Journal for Numerical Methods in Engineering 49, 2000), its points
 //! spread out along the front where a corner crowds them, and where there is no room all levels get thinner. Openings
-//! are not grown from: the layers slide along them, and the opening's own triangles make way.
+//! are not grown from: the layers slide along them, and the opening's own triangles make way. Where layers do not fit at
+//! all, as in the tip of a wedge, they run out to nothing.
 
 use super::par;
 use crate::mesh::Result;
@@ -48,15 +49,18 @@ pub struct Front {
 }
 
 impl Front {
-    /// The opening the layers end on along this edge of the front.
-    pub fn rim(&self, a: u32, b: u32) -> u32 {
-        self.rims[&(a.min(b), a.max(b))]
+    /// The opening the layers end on along this edge of the front. None where they have run out before.
+    pub fn rim(&self, a: u32, b: u32) -> Option<u32> {
+        self.rims.get(&(a.min(b), a.max(b))).copied()
     }
 }
 
 /// `count` heights from `first` that grow evenly and add up to `total`; all alike when `total` leaves no room to grow.
 pub fn heights(count: usize, first: f64, total: f64) -> Vec<f64> {
     let sum = |r: f64| (0..count).fold((0.0, first), |(s, h), _| (s + h, h * r)).0;
+    if total <= 0.0 {
+        return vec![0.0; count];
+    }
     if total <= sum(1.0) * (1.0 + 1e-9) {
         return vec![total / count as f64; count];
     }
@@ -139,12 +143,15 @@ impl Zone<'_> {
                 (d, 1.0 / least.max(0.5))
             });
             let mut new: Vec<V3> = par::map(at.len(), |c| {
+                if steps[c][k] <= 0.0 {
+                    return at[c];
+                }
                 let p = add(at[c], mul(way[c].0, way[c].1 * steps[c][k]));
                 if self.slides[c].is_empty() { p } else { self.onto(p, c) }
             });
             for _ in 0..4 {
                 new = par::map(at.len(), |c| {
-                    if self.near[c].is_empty() {
+                    if self.near[c].is_empty() || steps[c][k] <= 0.0 {
                         return new[c];
                     }
                     let d = sub(mean(self.near[c].iter().map(|n| new[*n as usize])), new[c]);
@@ -160,7 +167,7 @@ impl Zone<'_> {
                 let base = self.inward(at, t);
                 let ok = dot(unit(top), unit(base)) > 0.4
                     && norm(top) > 0.05 * norm(base)
-                    && self.triangles[t].iter().all(|c| {
+                    && self.triangles[t].iter().filter(|c| steps[**c as usize][k] > 0.0).all(|c| {
                         let e = unit(sub(new[*c as usize], at[*c as usize]));
                         dot(e, unit(top)) > 0.2 && dot(e, unit(base)) > 0.2
                     });
@@ -192,9 +199,10 @@ pub fn none(surface: &Surface) -> Front {
 
 pub fn grow(surface: &Surface, wish: &Wish) -> Result<Front> {
     let edges = surface.edges();
-    if let Some(((a, _), _)) = edges.iter().find(|(_, l)| l.len() != 2) {
+    if let Some(((a, _), l)) = edges.iter().find(|(_, l)| l.len() != 2) {
         let p = surface.points[*a as usize];
-        return Err(format!("The surface is not closed at ({:.6} {:.6} {:.6})", p[0], p[1], p[2]));
+        let what = if l.len() < 2 { "is not closed" } else { "touches itself along an edge" };
+        return Err(format!("The surface {what} at ({:.6} {:.6} {:.6}); layers cannot grow there", p[0], p[1], p[2]));
     }
     let on = |t: usize| wish.walls[surface.solid[t] as usize];
     let list: Vec<usize> = (0..surface.triangles.len()).filter(|t| on(*t)).collect();
@@ -299,8 +307,16 @@ pub fn grow(surface: &Surface, wish: &Wish) -> Result<Front> {
         let start = add(wall[c], mul(d, 1e-3 * wish.total));
         match tree.first_between(start, add(wall[c], mul(d, reach))) {
             Some((s, t)) if dot(unit(surface.area(t as usize)), d) > 0.3 => {
-                let room = s * 4.0;
-                (room * if on(t as usize) { 0.35 } else { 0.6 }).clamp(0.02, 1.0)
+                // Something as wide as half a cell has to fit between, or that is no better than having no layers
+                let gap = s * reach;
+                let own = &zone.around[c];
+                let length = mean(own.iter().flat_map(|t| {
+                    let q = zone.triangles[*t as usize].map(|c| wall[c as usize]);
+                    [[dist(q[0], q[1]), 0.0, 0.0], [dist(q[1], q[2]), 0.0, 0.0], [dist(q[2], q[0]), 0.0, 0.0]]
+                }))[0];
+                let room = if on(t as usize) { (0.5 * (gap - 0.5 * length)).min(0.35 * gap) } else { gap - 0.5 * length };
+                let share = room.max(0.0) * least / wish.total;
+                if share < 0.05 { 0.0 } else { share.min(1.0) }
             }
             _ => 1.0,
         }
@@ -354,18 +370,41 @@ pub fn grow(surface: &Surface, wish: &Wish) -> Result<Front> {
             let layers = front.layers.as_mut().unwrap();
             layers.share = share;
             layers.patch = list.iter().map(|t| surface.solid[*t]).collect();
+            // Triangles without anything on them are plain wall
+            let bare: Vec<bool> =
+                layers.triangles.iter().map(|t| t.iter().all(|c| layers.share[*c as usize] <= 0.0)).collect();
+            let mut number = vec![u32::MAX; bare.len()];
+            let mut n = 0;
+            for (i, b) in bare.iter().enumerate() {
+                if !b {
+                    number[i] = n;
+                    n += 1;
+                }
+            }
+            for f in &mut front.from {
+                if let From::Layer(j) = f {
+                    *f = match number[*j as usize] {
+                        u32::MAX => From::Patch(layers.patch[*j as usize]),
+                        n => From::Layer(n),
+                    };
+                }
+            }
+            let mut keep = bare.iter().map(|b| !b);
+            layers.triangles.retain(|_| keep.next().unwrap());
+            let mut keep = bare.iter().map(|b| !b);
+            layers.patch.retain(|_| keep.next().unwrap());
             return Ok(front);
         }
-        let worst = bad.iter().copied().min_by(|a, b| share[*a as usize].total_cmp(&share[*b as usize])).unwrap();
-        if round > 60 || share[worst as usize] < 1e-3 {
-            let p = wall[worst as usize];
+        if round > 120 {
+            let p = wall[*bad.first().unwrap() as usize];
             return Err(format!(
                 "Layers do not fit at ({:.6} {:.6} {:.6}). Make the surface mesh finer there, or the layers thinner",
                 p[0], p[1], p[2]
             ));
         }
         for c in &bad {
-            share[*c as usize] *= 0.7;
+            let s = &mut share[*c as usize];
+            *s = if *s < 0.1 || round > 60 { 0.0 } else { 0.7 * *s };
         }
         even(&mut share);
     }
@@ -385,6 +424,10 @@ fn close(
     let mut columns: Vec<Vec<u32>> = feet.iter().map(|p| vec![*p]).collect();
     for level in &levels[1..] {
         for (c, p) in level.iter().enumerate() {
+            if points[feet[c] as usize] == *p {
+                columns[c].push(feet[c]);
+                continue;
+            }
             columns[c].push(points.len() as u32);
             points.push(*p);
         }

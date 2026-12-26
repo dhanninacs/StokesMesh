@@ -500,6 +500,17 @@ pub fn polyhedra(tets: &Tets, front: &Front, core: Option<&Core>, points: &mut V
         top.edge[j] = middles.edge[t];
     }
     levels.push(top);
+    // Where both ends of an edge stay on the wall, so does its middle
+    for (j, t) in w.triangles.iter().enumerate() {
+        for e in 0..3 {
+            let own = [t[e], t[(e + 1) % 3]].map(|c| &l.columns[c as usize]);
+            if own.iter().all(|c| c[0] == *c.last().unwrap()) {
+                for k in 0..count {
+                    levels[k].edge[j][e] = levels[count].edge[j][e];
+                }
+            }
+        }
+    }
     for c in 0..columns as u32 {
         let sectors = &r.sectors[c as usize];
         for (k, level) in levels.iter().enumerate().take(count) {
@@ -520,7 +531,7 @@ pub fn polyhedra(tets: &Tets, front: &Front, core: Option<&Core>, points: &mut V
                 }
             }
             let [(t0, k0), (t1, k1)] = ends.map(|e| if let End::Edge(t, k) = e { (t, k) } else { (u32::MAX, 0) });
-            let rim = |t: u32, k: usize| (t != u32::MAX && w.near[t as usize][k] == u32::MAX).then(|| {
+            let rim = |t: u32, k: usize| (t != u32::MAX && w.near[t as usize][k] == u32::MAX).then_some(()).and_then(|_| {
                 let q = w.triangles[t as usize];
                 let [a, b] = [q[k], q[(k + 1) % 3]].map(|c| *l.columns[c as usize].last().unwrap());
                 front.rim(a, b)
@@ -686,6 +697,10 @@ fn split(mut parts: Parts, cells: usize, points: &[V3], rounds: &Rounds, at: imp
                 let (c, a) = crate::mesh::face_geometry(points, f);
                 pieces[*g].push((c, a));
                 pieces[*h].push((c, mul(a, -1.0)));
+            }
+            // Three bent faces can close a volume, but OpenFOAM wants four
+            if pieces.iter().any(|s| s.len() < 4) {
+                continue;
             }
             let worth = pieces.iter().map(|s| depth(s)).fold(f64::MAX, f64::min);
             if worth > best.as_ref().map_or(whole, |b| b.0) {

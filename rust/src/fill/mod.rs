@@ -10,7 +10,9 @@ pub mod tets;
 
 use crate::improve::{improve, Limits};
 use crate::mesh::*;
+use crate::skin::folds;
 use crate::surface::*;
+use crate::vec3::*;
 use assemble::{Parts, PATCH};
 use layers::{From, Front};
 use std::path::Path;
@@ -78,6 +80,22 @@ fn volumes(front: &Front) -> Result<(Vec<gmsh::Shell>, Vec<gmsh::Volume>)> {
 
 pub fn fill(case: &Path, surface: &Surface, wish: &Wish) -> Result<(Mesh, String)> {
     let start = Instant::now();
+    let edges = surface.edges();
+    let open = edges.values().filter(|e| e.len() == 1).count();
+    if open > 0 {
+        return Err(format!("The surface mesh is not closed: {open} open edges. See surface-check and surface-wrap"));
+    }
+    drop(edges);
+    for (what, list) in [("pass through", crossing(surface)), ("lie folded onto", folds(surface))] {
+        if let Some((t, _)) = list.first() {
+            let p = mean(surface.corners(*t as usize));
+            return Err(format!(
+                "Triangles of the surface mesh {what} each other in {} places, first at ({:.6} {:.6} {:.6}). \
+                 surface-remesh with a shorter --length, or surface-pinch, can settle that",
+                list.len(), p[0], p[1], p[2]
+            ));
+        }
+    }
     let mut said = String::new();
     let mut lap = start;
     let mut time = |said: &mut String, what: &str| {
@@ -209,7 +227,7 @@ fn tetrahedra(tets: &Tets, front: &Front, core: Option<&core::Core>) -> (Parts, 
     }
     for ((a, b), (j, _)) in sides {
         let p = [a, b].map(|c| *l.columns[c as usize].last().unwrap());
-        let patch = front.rim(p[0], p[1]);
+        let Some(patch) = front.rim(p[0], p[1]) else { continue };
         for k in 0..count {
             parts.face(&quad(b, a, k), prism(j as usize, k), PATCH | patch);
         }

@@ -58,6 +58,12 @@ fn fault<I: Iterator<Item = V3>>(
     sum
 }
 
+/// How far a cell is on its way to being flat: its outside to its volume, a cube being one. checkMesh stops at 1000.
+fn flat(area: f64, volume: f64) -> f64 {
+    let ratio = area / (6.0 * volume.abs().max(1e-300).powf(2.0 / 3.0));
+    (ratio / 100.0 - 1.0).max(0.0).powi(2)
+}
+
 /// A cell's middle and volume from its faces, as checkMesh finds them.
 fn middle_of(faces: impl Iterator<Item = (V3, V3)> + Clone) -> (V3, f64) {
     let middle = mean(faces.clone().map(|x| x.0));
@@ -199,6 +205,9 @@ impl<'a> Near<'a> {
             }));
         }
         let (mut folds, mut sum) = (0, 0.0);
+        for (cell, middle) in self.cells.iter().zip(&self.middle) {
+            sum += flat(cell.iter().map(|(f, _)| norm(self.shape[*f as usize].1)).sum(), middle.1);
+        }
         for ((f, sides, _), shape) in self.faces.iter().zip(&self.shape) {
             let [own, other] = sides.map(|s| match s {
                 Side::Here(i) => Some(self.middle[i as usize]),

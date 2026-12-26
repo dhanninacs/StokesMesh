@@ -1,0 +1,145 @@
+//! How good a surface mesh is to fill a volume from, and triangles folded onto each other taken out of it.
+
+use crate::remesh::Work;
+use crate::surface::*;
+use crate::vec3::*;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Two triangles at an edge with less than six degrees between them: no volume mesh gets in there.
+const FOLD: f64 = -0.995;
+
+pub fn folds(surface: &Surface) -> Vec<(u32, u32)> {
+    surface
+        .edges()
+        .values()
+        .filter_map(|l| match l[..] {
+            [(s, _), (t, _)] => {
+                let n = [s, t].map(|t| unit(surface.area(t as usize)));
+                (dot(n[0], n[1]) < FOLD).then_some((s, t))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Close up edges at folds as long as that leaves fewer of them. Says how many are left.
+pub fn unfold(surface: &Surface) -> (Surface, usize) {
+    if folds(surface).is_empty() {
+        return (surface.clone(), 0);
+    }
+    let mut w = Work::new(surface, 30.0);
+    // Folds among some triangles, given as they would be
+    let count = |list: &BTreeMap<u32, [V3; 3]>, w: &Work, ids: &BTreeMap<u32, [u32; 3]>| -> (usize, bool) {
+        let normal = |t: u32| -> V3 {
+            let [a, b, c] = list.get(&t).copied().unwrap_or_else(|| w.triangles[t as usize].map(|p| w.points[p as usize]));
+            cross(sub(b, a), sub(c, a))
+        };
+        let mut edges: BTreeMap<(u32, u32), Vec<u32>> = BTreeMap::new();
+        for (t, tri) in ids {
+            for k in 0..3 {
+                let (a, b) = (tri[k], tri[(k + 1) % 3]);
+                edges.entry((a.min(b), a.max(b))).or_default().push(*t);
+            }
+        }
+        let folds = edges.values().filter(|l| l.len() == 2 && dot(unit(normal(l[0])), unit(normal(l[1]))) < FOLD).count();
+        let flat = list.values().any(|[a, b, c]| {
+            let long = dist(*a, *b).max(dist(*b, *c)).max(dist(*c, *a));
+            norm(cross(sub(*b, *a), sub(*c, *a))) < 1e-3 * long * long
+        });
+        (folds, flat)
+    };
+    for _ in 0..20 {
+        let mut changed = false;
+        for (a, b) in w.edges() {
+            let sides = w.on_edge(a, b);
+            let [s, t] = sides[..] else { continue };
+            if dot(unit(w.normal(w.triangles[s as usize])), unit(w.normal(w.triangles[t as usize]))) >= FOLD {
+                continue;
+            }
+            // Any edge of the two, closed onto either end
+            let mut best: Option<(usize, f64, u32, u32)> = None;
+            let edges: BTreeSet<(u32, u32)> = [s, t]
+                .iter()
+                .flat_map(|t| {
+                    let q = w.triangles[*t as usize];
+                    [(q[0], q[1]), (q[1], q[2]), (q[2], q[0]), (q[1], q[0]), (q[2], q[1]), (q[0], q[2])]
+                })
+                .collect();
+            for (stay, go) in edges {
+                if w.hold[go as usize] > w.hold[stay as usize] {
+                    continue;
+                }
+                let gone = w.on_edge(stay, go);
+                if w.neighbours(stay).intersection(&w.neighbours(go)).count() != gone.len() {
+                    continue;
+                }
+                let own: BTreeSet<u32> = w.around[stay as usize].union(&w.around[go as usize]).copied().collect();
+                let round: BTreeSet<u32> = own
+                    .iter()
+                    .flat_map(|t| w.triangles[*t as usize])
+                    .flat_map(|p| w.around[p as usize].iter().copied())
+                    .collect();
+                let ids = |to: Option<(u32, u32)>| -> BTreeMap<u32, [u32; 3]> {
+                    round
+                        .iter()
+                        .filter(|t| to.is_none() || !gone.contains(t))
+                        .map(|t| (*t, w.triangles[*t as usize].map(|p| if to.is_some_and(|x| x.0 == p) { stay } else { p })))
+                        .collect()
+                };
+                let before = count(&BTreeMap::new(), &w, &ids(None)).0;
+                let after = ids(Some((go, stay)));
+                let changed: BTreeMap<u32, [V3; 3]> = after
+                    .iter()
+                    .filter(|(t, _)| own.contains(t))
+                    .map(|(t, q)| (*t, q.map(|p| w.points[p as usize])))
+                    .collect();
+                let (folds, flat) = count(&changed, &w, &after);
+                let far = dist(w.points[stay as usize], w.points[go as usize]);
+                if !flat && folds < before && best.map_or(true, |b| (folds, far) < (b.0, b.1)) {
+                    best = Some((folds, far, stay, go));
+                }
+            }
+            if let Some((_, _, stay, go)) = best {
+                let gone = w.on_edge(stay, go);
+                w.merge(stay, go, &gone);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let out = w.surface(surface);
+    let left = folds(&out).len();
+    (out, left)
+}
+
+pub struct Quality {
+    /// Smallest angle of any triangle, in degrees, and how many are under ten.
+    pub angle: f64,
+    pub under_ten: usize,
+    pub shortest: f64,
+    pub longest: f64,
+    /// Where the worst triangle is.
+    pub at: V3,
+}
+
+pub fn quality(surface: &Surface) -> Quality {
+    let mut q = Quality { angle: 180.0, under_ten: 0, shortest: f64::MAX, longest: 0.0, at: [0.0; 3] };
+    for t in 0..surface.triangles.len() {
+        let c = surface.corners(t);
+        let mut least = 180.0f64;
+        for k in 0..3 {
+            let (u, v) = (sub(c[(k + 1) % 3], c[k]), sub(c[(k + 2) % 3], c[k]));
+            least = least.min(norm(cross(u, v)).atan2(dot(u, v)).to_degrees());
+            q.shortest = q.shortest.min(norm(u));
+            q.longest = q.longest.max(norm(u));
+        }
+        q.under_ten += usize::from(least < 10.0);
+        if least < q.angle {
+            q.angle = least;
+            q.at = mean(c);
+        }
+    }
+    q
+}
