@@ -19,7 +19,7 @@ In `boundaryLayers`, for all patches, or in `patchBoundaryLayers { "name" { ... 
 | `maxLayerStep 1;` | By how many layers neighbouring wall cells may differ |
 | `layerExitAngle 50;` | No layers where two walls meet at a narrower angle, in degrees |
 
-`cartesianMesh` takes them for all patches at once only with `boundaryLayerArchitecture classicCfMesh;` beside them.
+They count for one patch in `patchBoundaryLayers`, or for all walls straight in `boundaryLayers`.
 
 These need one process with threads; they are refused when meshing over MPI. They are read by the default layer method
 only, not by `legacyEnhanced` or `constraintPlanner`.
