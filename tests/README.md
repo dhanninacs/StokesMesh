@@ -36,3 +36,16 @@ a third to a tenth of the time. On the coarse lattice it left one badly skewed f
 The other two, `legacyEnhanced` and `constraintPlanner`, were tuned for blade passages, which these parts do not cover.
 
 Set `STOKESMESH_DIAGNOSTICS=1` to have the meshers write their own debug files into the case.
+
+## Large meshes
+
+`scale.py` times the meshers from a quarter of a million to 50 million cells and writes down the peak memory, on Windows or
+Linux, once OpenFOAM's environment is set:
+
+```bash
+python3 scale.py work                                               # everything, on all cores
+python3 scale.py work --millions 1 5 10 --threads 1 4 8 --meshers cartesianMesh
+```
+
+It leaves out a size that would need more than 80 % of the computer's memory, judged by the sizes before it, and keeps
+only the logs. The table is in `work/scale.csv` after every mesh, so it can be stopped at any time.
