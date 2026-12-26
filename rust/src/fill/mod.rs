@@ -1,6 +1,7 @@
 //! A volume mesh built up from a surface mesh that stays as it is: layers, then what fills the rest.
 
 pub mod assemble;
+pub mod bodies;
 pub mod core;
 pub mod dual;
 pub mod gmsh;
@@ -14,7 +15,8 @@ use crate::skin::folds;
 use crate::surface::*;
 use crate::vec3::*;
 use assemble::{Parts, PATCH};
-use layers::{From, Front};
+use layers::{Edge, From, Front};
+use std::collections::HashSet;
 use std::path::Path;
 use std::time::Instant;
 use tets::{Tets, FACE};
@@ -35,6 +37,8 @@ pub struct Wish {
     pub gmsh: String,
     /// The type each solid's patch gets.
     pub kinds: Vec<String>,
+    /// Solids another body is filled from as well: their faces have to come out the same from both sides.
+    pub shared: Vec<bool>,
     pub core: core::Wish,
     /// Move points where cells are worse than this.
     pub repair: Option<Limits>,
@@ -94,7 +98,11 @@ fn patches(surface: &Surface, kinds: &[String]) -> Vec<Patch> {
 }
 
 pub fn fill(case: &Path, surface: &Surface, wish: &Wish) -> Result<(Mesh, String)> {
-    let start = Instant::now();
+    fill_from(case, surface, grow(surface, wish)?, &HashSet::new(), wish)
+}
+
+/// What is left to fill once the layers are there.
+pub fn grow(surface: &Surface, wish: &Wish) -> Result<Front> {
     let edges = surface.edges();
     let open = edges.values().filter(|e| e.len() == 1).count();
     if open > 0 {
@@ -111,19 +119,22 @@ pub fn fill(case: &Path, surface: &Surface, wish: &Wish) -> Result<(Mesh, String
             ));
         }
     }
+    match &wish.layers {
+        Some(l) => layers::grow(surface, l),
+        None => Ok(layers::none(surface)),
+    }
+}
+
+/// `cut` are edges of shared walls where the layers of the body behind end, which divide its polyhedra there.
+fn fill_from(case: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>, wish: &Wish) -> Result<(Mesh, String)> {
+    let start = Instant::now();
     let mut said = String::new();
     let mut lap = start;
     let mut time = |said: &mut String, what: &str| {
         *said += &format!("  {what:<28} {:.2} s\n", lap.elapsed().as_secs_f64());
         lap = Instant::now();
     };
-    let front = match &wish.layers {
-        Some(l) => layers::grow(surface, l)?,
-        None => layers::none(surface),
-    };
-    time(&mut said, "layers");
     let cubes = matches!(wish.with, With::Hexcore | With::PolyHexcore);
-    let grown = front;
     // Where Gmsh cannot fill the space round the cubes, they get more room, and then there are none
     let mut tries = if cubes { vec![Some(wish.core.rows), Some(wish.core.rows + 1.5), None] } else { vec![None] }.into_iter();
     let (tets, front, core, mut points) = loop {
@@ -163,7 +174,7 @@ pub fn fill(case: &Path, surface: &Surface, wish: &Wish) -> Result<(Mesh, String
     let front = Front { layers: grown.layers, rims: grown.rims, ..front };
     let (mut parts, mut cells) = match wish.with {
         With::Tetrahedra | With::Hexcore => tetrahedra(&tets, &front, core.as_ref()),
-        With::Polyhedra | With::PolyHexcore => dual::polyhedra(&tets, &front, core.as_ref(), &mut points, 30.0),
+        With::Polyhedra | With::PolyHexcore => dual::polyhedra(&tets, &front, core.as_ref(), &mut points, 30.0, &wish.shared, cut),
     };
     if let Some(c) = core.filter(|_| wish.with == With::Hexcore) {
         let mut inner = c.inner;
@@ -180,7 +191,8 @@ pub fn fill(case: &Path, surface: &Surface, wish: &Wish) -> Result<(Mesh, String
             // Polyhedra have small faces that are as they should be
             let small = matches!(wish.with, With::Polyhedra | With::PolyHexcore);
             let limits = Limits { pyramid: if small { 1e-3 * limits.pyramid } else { limits.pyramid }, ..limits };
-            let done = improve(&mesh, limits, 12, |_| false);
+            let held: Vec<&String> = surface.names.iter().zip(&wish.shared).filter(|x| *x.1).map(|x| x.0).collect();
+            let done = improve(&mesh, limits, 12, |p| held.contains(&&p.name));
             time(&mut said, "repairs");
             said += &format!("  {} faces over the limits before, {} after\n", done.bad_before, done.bad_after);
             done.mesh

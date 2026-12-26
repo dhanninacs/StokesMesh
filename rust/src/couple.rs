@@ -91,6 +91,15 @@ pub fn layers_finish(case: &Path, name: &str, limits: Limits) -> Result<()> {
     mend(&b.finish()?, limits, |p| shared.contains(&p.name.as_str()))?.0.write_to(&to)
 }
 
+/// The region of every cell, as `constant/cellToRegion` has it.
+pub fn regions(case: &Path) -> Result<Vec<u32>> {
+    let path = case.join("constant/cellToRegion");
+    let text = fs::read_to_string(&path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+    let list = text.rfind('(').zip(text.rfind(')')).filter(|(a, b)| a < b).map(|(a, b)| &text[a + 1..b]);
+    let of: Option<Vec<u32>> = list.and_then(|l| l.split_whitespace().map(|w| w.parse().ok()).collect());
+    of.filter(|l| !l.is_empty()).ok_or(format!("{} has no list of regions", path.display()))
+}
+
 struct Side {
     area: f64,
     centres: Vec<V3>,
