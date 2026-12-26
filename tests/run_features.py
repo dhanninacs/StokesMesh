@@ -396,6 +396,70 @@ def cells_swept_with_layers(b):
     assert np.median([len(h) for h in found]) >= 5
 
 
+def blocks(b, name, part, size, *more):
+    """A structured mesh straight from the surface."""
+    case = b.work / name
+    shutil.rmtree(case, ignore_errors=True)
+    plain = b.mesh("blocks_plain", "cartesianMesh", "ell", "maxCellSize 0.2;", ok=False)["case"]
+    shutil.copytree(plain / "system", case / "system")
+    said = run_tool("blocks", case, "--surface", b.parts / f"{part}.stl", "--size", size, *more)
+    log = subprocess.run(["checkMesh"], cwd=case, capture_output=True, text=True).stdout
+    (case / "log.check").write_text(log)
+    assert "Mesh OK" in log, name + ": " + " ".join(re.findall(r"\*\*\*(.*)", log))[:300]
+    worst = [float(re.search(p, log).group(1)) for p in (r"non-orthogonality Max: ([0-9.]+)", r"skewness = ([0-9.e-]+)")]
+    kinds = {k: int(n) for k, n in re.findall(r"(hexahedra|prisms|polyhedra|tetrahedra): +([0-9]+)", log)}
+    assert not kinds["prisms"] + kinds["polyhedra"] + kinds["tetrahedra"], kinds
+    centres, volumes = cells(case)
+    print(f"    {name}: {len(volumes)} cells, {worst[0]:.1f} degrees, skewness {worst[1]:.2f}. {said.splitlines()[0]}")
+    return case, centres, volumes, worst
+
+
+@feature
+def blocks_between_square_faces(b):
+    """Exact, with cells growing from the walls: twelve corners, a hole, and one that touches itself along an edge."""
+    names = ",".join(["bottom", "top"] + [f"side{k}" for k in range(12)])
+    case, _, volumes, worst = blocks(b, "blocks_slot", "slot", 0.1, "--first", 0.01, "--ratio", 1.2, "--walls", names)
+    close(volumes.sum(), b.facts["slot"]["volume"], 1e-9)
+    assert max(worst) < 0.1
+    found = stacks(case, "side0")
+    close([h[0] for h in found], 0.01, 1e-6)
+    close([h[1] for h in found], 0.012, 1e-6)
+    for part in ("drilled", "ell", "checker"):
+        _, _, volumes, _ = blocks(b, f"blocks_{part}", part, 0.2)
+        close(volumes.sum(), b.facts[part]["volume"], 1e-6)
+
+
+@feature
+def blocks_with_a_zone_inside(b):
+    """The core of a drilled block as a zone of regular cells in one mesh with the rest."""
+    case, centres, volumes, _ = blocks(
+        b, "blocks_zone", "block_and_core", 0.25, "--zones", f"core={b.parts / 'core.stl'}"
+    )
+    close(volumes.sum(), 36, 1e-9)
+    inside = (np.abs(centres[:, :2]) < 0.5).all(1)
+    text = (case / "constant/polyMesh/cellZones").read_text()
+    assert f"\n{inside.sum()}\n(" in text and "core" in text
+    assert "core" in (case / "constant/polyMesh/faceZones").read_text()
+
+
+@feature
+def blocks_round_a_curve(b):
+    """A pipe, an oval, a pipe wall with its bore off the middle and a bend: layers on the round walls."""
+    layers = ("--first", 0.01, "--ratio", 1.2, "--walls")
+    for part, walls, wide in (("pipe", "wall", 22), ("oval", "wall", 36), ("bored", "outside,bore", 36), ("elbow", "wall", 5)):
+        case, _, volumes, worst = blocks(b, f"blocks_{part}", part, 0.1, *layers, walls)
+        close(volumes.sum(), b.facts[part]["volume"], 8e-3)
+        assert worst[0] < wide, worst
+        first = [h[0] for h in stacks(case, walls.split(",")[0])]
+        close(np.median(first), 0.01, 0.06)
+    done = subprocess.run(
+        ["stokesmesh", "blocks", b.work / "no", "--surface", b.parts / "gyroid.stl", "--size", "0.1"],
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode and "no single block" in done.stderr
+
+
 @feature
 def mesh_with_a_thin_plate(b):
     source = b.mesh("open", "cartesianMesh", "slot", SIZES % "cellsAcrossGaps 4; largestGap 0.2;")["case"]

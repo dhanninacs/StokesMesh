@@ -77,7 +77,7 @@ pub fn find(s: &Surface, wanted: Option<V3>, thin: bool) -> Result<Sweep> {
 }
 
 /// Turn the direction upright, and back.
-fn upright(d: V3) -> (V3, f64) {
+pub fn upright(d: V3) -> (V3, f64) {
     let z = [0.0, 0.0, 1.0];
     let axis = cross(d, z);
     if norm(axis) < 1e-12 {

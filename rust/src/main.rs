@@ -1,5 +1,6 @@
 //! stokesmesh: inspect, convert, edit and export finished OpenFOAM meshes.
 
+mod blocks;
 mod build;
 mod convert;
 mod couple;
@@ -54,6 +55,9 @@ Cells
 
 Swept meshes (cartesian2DMesh runs between the two)
   sweep-prepare   a.stl -o ribbon.stl --size h [--direction x,y,z | --thin]
+  blocks       <case> --surface a.stl --size h [--first h1 [--ratio r]] [--along h2] [--walls a,b]
+               [--zones name=b.stl,...] [--most cells]      structured hexahedra, for a body square to three directions
+                                                or one outline (four corners, round, or a ring) carried through
   sweep-finish    <case> --surface a.stl (--layers n | --size h) [--ratio r [--both-ends]] [--walls a,b]
 
 The whole mesh
@@ -117,7 +121,7 @@ fn words_after(option: &str) -> Option<usize> {
         | "--about" | "--by" | "--mirror" | "--count" | "--tolerance" | "--thickness" | "--ratio" | "--along"
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
         | "--fluent" | "--cgns" | "--non-orthogonality" | "--skewness" | "--pyramid" | "--passes" | "--around"
-        | "--hold" | "--within" | "--wall" | "--regions" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--radius" | "--to" => 1,
+        | "--hold" | "--within" | "--wall" | "--regions" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--radius" | "--to" | "--first" | "--zones" | "--most" => 1,
         _ => return None,
     })
 }
@@ -194,6 +198,37 @@ fn turned(mesh: &mut Mesh, (axis, angle, about): (V3, f64, V3), times: f64) {
     edit::map_points(mesh, |p| add(turn(sub(p, about), axis, angle * times), about));
 }
 
+/// `blocks`: a mesh straight from the surface.
+fn structured(case: &Path, args: &Args) -> Result<()> {
+    let surface = surface::Surface::read(Path::new(args.need("--surface")?))?;
+    let list = |name: &str| -> Vec<String> {
+        args.get(name).map_or(vec![], |w| w.split(',').map(String::from).collect())
+    };
+    let mut zones: blocks::Zones = vec![];
+    for zone in list("--zones") {
+        let (name, path) = zone.split_once('=').ok_or(format!("--zones: {zone} is not name=surface.stl"))?;
+        zones.push((name.into(), surface::Surface::read(Path::new(path))?));
+    }
+    let want = blocks::Want {
+        size: number("--size", args.need("--size")?)?,
+        first: args.number("--first", 0.0)?,
+        ratio: args.number("--ratio", 1.2)?,
+        along: args.number("--along", 0.0)?,
+        walls: list("--walls"),
+        most: args.count("--most", 50_000_000)?,
+    };
+    let (mut mesh, said) = blocks::build(&surface, &zones, &want)?;
+    for p in mesh.patches.iter_mut().filter(|p| want.walls.contains(&p.name)) {
+        p.kind = "wall".into();
+    }
+    mesh.write(case)?;
+    println!("{said}\n{} hexahedra", mesh.n_cells());
+    for p in &mesh.patches {
+        println!("  {} has {} faces", p.name, p.size);
+    }
+    Ok(())
+}
+
 /// How near two points are the same when meshes are joined: a tenth of the shortest edge on the boundary, because the two
 /// sides of one mesh differ by a little where they were smoothed.
 fn tolerance(args: &Args, mesh: &Mesh) -> Result<f64> {
@@ -230,6 +265,7 @@ fn run() -> Result<()> {
     }
     let case = PathBuf::from(args.plain(0, "The case folder")?);
     match command.as_str() {
+        "blocks" => return structured(&case, &args),
         "region-start" => return couple::start(&case, args.need("--name")?),
         "layers-start" => return couple::layers_start(&case, args.need("--name")?),
         "layers-finish" => return couple::layers_finish(&case, args.need("--name")?, limits(&args)?),
