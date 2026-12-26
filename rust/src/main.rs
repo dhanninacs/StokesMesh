@@ -58,6 +58,13 @@ Cells
               --tetrahedra | --all-hex
   keep        --cell-zone name | --box low high   [--patch name]
 
+From a surface mesh that stays as it is (Gmsh fills the space; it has to be on the PATH)
+  fill        <case> --surface a.stl [--with tetrahedra | hexcore | polyhedra | poly-hexcore] [--walls a,b]
+              [--layers n --first h1 [--ratio 1.2 | --thickness t]]   layers on the walls; they run out where they do not fit
+              [--largest h] [--growth 0.3] [--rows 2]   cubes: the largest, how fast they grow, cells between them and the walls
+              [--cores n] [--gmsh program] [--as-made]   all cores unless told; --as-made leaves out the repairs
+                                                make a.stl with surface-remesh and look at it with surface-check first
+
 Swept meshes (cartesian2DMesh runs between the two)
   sweep-prepare   a.stl -o ribbon.stl --size h [--direction x,y,z | --thin]
   blocks       <case> --surface a.stl --size h [--first h1 [--ratio r]] [--along h2] [--walls a,b]
@@ -103,12 +110,13 @@ Boundary
   open-faces  --zone name [--patches a,b] [--type wall] [--apart]   a wall of no thickness
 
 Surfaces (STL files instead of a case)
-  surface-check   a.stl [--json file]              holes, crossings, pieces
+  surface-check   a.stl [--json file]              holes, crossings, folds, pieces, and the worst triangle
   surface-orient  a.stl -o b.stl                  all triangles facing the right way
   surface-wrap    a.stl -o b.stl --size h [--gap g [--box low high]] [--inside point]
                                                 a closed surface, with gaps up to g covered
   surface-leak    a.stl --size h --inside point [--json file]   the widest way out, and how wide
   surface-remesh  a.stl -o b.stl --length l [--angle 30] [--bend degrees [--shortest s]] [--passes 6]
+                  [--on solid length ...] [--growth 0.3]   other lengths on some solids, growing away from them
   surface-pinch   a.stl -o b.stl --size s [--angle 30]   edges and faces narrower than s closed up
   surface-align   a.stl -o b.stl --patch name   turned so that this flat patch faces along an axis; then mesh, then
   align-back      <case> --surface b.stl        turns the mesh to where the part was

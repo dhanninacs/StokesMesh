@@ -21,6 +21,9 @@
   where they do not fit.
 - **Cell sizes.** By curvature, by the cells wanted across a gap, by patch, box, sphere, cone, line, surface or edge.
 - **Swept meshes.** Hexahedra carried through ducts, pipes and plates.
+- **From a surface mesh.** `stokesmesh fill` keeps the triangles you give it and fills the space with tetrahedra, cubes
+  and tetrahedra, polyhedra, or cubes and polyhedra, on all cores, with layers on the walls. See
+  [Filling from a surface mesh](docs/FILLING.md).
 - **`stokesmesh`.** A tool for finished meshes and STL surfaces: improve, convert, repeat, mirror, extrude,
   cut along a plane, thin plates, periodic sides, wrap, remesh, export.
 - **Bodies that share their faces.** `stokesmesh share` meshes a flow and its solids as one and cuts them apart, so both
@@ -40,7 +43,7 @@ source /opt/openfoam14/etc/bashrc
 ./Allwmake
 ```
 
-With [Rust](https://rustup.rs) installed, `Allwmake` also builds [stokesmesh](rust).
+With [Rust](https://rustup.rs) installed, `Allwmake` also builds [stokesmesh](rust). Its `fill` needs [Gmsh](https://gmsh.info).
 
 Then, in a case with a closed surface and a `system/meshDict` like those in [tutorials](tutorials):
 

@@ -355,22 +355,26 @@ pub fn crosses(a: V3, b: V3, t: &[V3; 3], inset: f64) -> Option<f64> {
 /// Pairs of triangles that pass through each other.
 pub fn crossing(surface: &Surface) -> Vec<(u32, u32)> {
     let tree = Tree::new(surface);
-    let mut out = vec![];
-    for t in 0..surface.triangles.len() {
-        let p = surface.corners(t);
-        let (low, high) = bounds(p.into_iter());
-        for u in tree.in_box(low, high) {
-            if u as usize <= t || surface.triangles[t].iter().any(|i| surface.triangles[u as usize].contains(i)) {
-                continue;
-            }
-            let q = surface.corners(u as usize);
-            let through = |a: &[V3; 3], b: &[V3; 3]| (0..3).any(|k| crosses(a[k], a[(k + 1) % 3], b, 1e-9).is_some());
-            if through(&p, &q) || through(&q, &p) {
-                out.push((t as u32, u));
+    let some = |range: std::ops::Range<usize>| {
+        let mut out = vec![];
+        for t in range {
+            let p = surface.corners(t);
+            let (low, high) = bounds(p.into_iter());
+            for u in tree.in_box(low, high) {
+                if u as usize <= t || surface.triangles[t].iter().any(|i| surface.triangles[u as usize].contains(i)) {
+                    continue;
+                }
+                let q = surface.corners(u as usize);
+                let through =
+                    |a: &[V3; 3], b: &[V3; 3]| (0..3).any(|k| crosses(a[k], a[(k + 1) % 3], b, 1e-9).is_some());
+                if through(&p, &q) || through(&q, &p) {
+                    out.push((t as u32, u));
+                }
             }
         }
-    }
-    out
+        out
+    };
+    crate::fill::par::ranges(surface.triangles.len(), 256, some).into_iter().flatten().collect()
 }
 
 pub struct Check {
