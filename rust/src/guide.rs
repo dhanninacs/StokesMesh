@@ -137,6 +137,43 @@ const TOOLS: &[Tool] = &[
             knob("--radius", "length", "needed", "three or four cells"),
         ],
     },
+    Tool {
+        name: "merge-cells",
+        does: "one bad cell made part of its best neighbour",
+        knobs: &[knob("--near", "x,y,z", "a list of numbers", "its place, as advise and quality give it")],
+    },
+    Tool {
+        name: "merge-points",
+        does: "a point brought together with the closest one it has an edge to: a short edge goes",
+        knobs: &[knob("--near", "x,y,z", "two numbers", "the place of the point")],
+    },
+    Tool {
+        name: "move-point",
+        does: "one point moved; refused where a face would turn the wrong way",
+        knobs: &[
+            knob("--near", "x,y,z", "a number", "the place of the point"),
+            knob("--by", "x,y,z", "none", "how far; or --to with the new place"),
+        ],
+    },
+    Tool {
+        name: "morph",
+        does: "a whole patch moved, turned or scaled, and the cells around it with it: a new shape without a new mesh",
+        knobs: &[
+            knob("--patch", "name", "needed", "the patch that moves"),
+            knob("--by", "x,y,z", "none", "how far; a few cells at a time keeps the quality"),
+            knob("--scale", "number or x,y,z", "1", "larger or smaller, from --about"),
+            knob("--turn", "axis degrees", "none", "turned, round --about"),
+            knob("--hold", "a,b", "patches not touching it", "patches that stay where they are"),
+        ],
+    },
+    Tool {
+        name: "split-patch",
+        does: "part of a patch given another name, or a patch divided at its edges",
+        knobs: &[
+            knob("--box", "low high", "none", "faces with their middle in it go to --name, a new patch or one that is there"),
+            knob("--angle", "degrees", "none", "divided where faces turn by more than this"),
+        ],
+    },
 ];
 
 fn text(s: &str) -> String {
@@ -290,7 +327,7 @@ fn faults(mesh: &Mesh, g: &Geometry, cells: &quality::Cells) -> Vec<Fault> {
             limit: 0.2 * usual,
             at: g.cell_centre[small],
             near: near(g.cell_centre[small]),
-            tries: &["merge-cells <case> with the numbers that quality names under volume", "surface-pinch before surface-remesh"],
+            tries: &["merge-cells <case> --near the place", "surface-pinch before surface-remesh"],
         });
     }
     out
@@ -344,7 +381,7 @@ mod tests {
                 let words = crate::words_after(k.name).unwrap_or_else(|| panic!("there is no {}", k.name));
                 let bare = k.takes.is_empty();
                 // `advise --json` prints, so it takes nothing there
-                let right = if k.name == "--on" { words == 2 } else { words == !bare as usize || k.name == "--json" && ["advise", "layers-seen"].contains(&t.name) };
+                let right = if ["--on", "--box", "--turn"].contains(&k.name) { words == 2 } else { words == !bare as usize || k.name == "--json" && ["advise", "layers-seen"].contains(&t.name) };
                 assert!(right, "{} {}", t.name, k.name);
             }
         }

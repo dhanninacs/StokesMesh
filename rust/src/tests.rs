@@ -5,7 +5,7 @@ use crate::mesh::*;
 use crate::vec3::*;
 use crate::surface::{self, Surface, Tree};
 use crate::fill::{self, layers};
-use crate::{blocks, convert, couple, cut, edit, export, fit, improve, quads, quality, periodic, remesh, share, skin as folded, sweep, wrap};
+use crate::{blocks, convert, couple, cut, edit, export, fit, improve, place, quads, quality, periodic, remesh, share, skin as folded, sweep, wrap};
 
 /// A unit box of n x n x n cells with patches x0, x1 and sides.
 pub fn block(n: usize) -> Mesh {
@@ -256,6 +256,22 @@ fn cells_and_points_are_merged() {
     assert!(new.n_cells() < tets.n_cells() && new.points.len() == tets.points.len() - 1);
     let volume: f64 = new.geometry().cell_volume.iter().sum();
     assert!((volume - 1.0).abs() < 1e-9);
+}
+
+#[test]
+fn points_and_cells_are_found_by_place() {
+    let m = block(3);
+    assert_eq!(place::cell(&m, [0.52, 0.49, 0.5]), 13);
+    let p = place::point(&m, [0.34, 0.33, 0.33]);
+    assert!(dist(m.points[p as usize], [1.0 / 3.0; 3]) < 1e-9);
+    // Of the six edges at it, the one made shortest
+    let mut near = m.clone();
+    let q = place::point(&m, [1.0 / 3.0, 1.0 / 3.0, 2.0 / 3.0]);
+    near.points[q as usize][2] -= 0.1;
+    assert_eq!(place::closest(&near, p), Some(q));
+    assert!(place::sound(&m, &near).is_ok());
+    near.points[q as usize][2] -= 1.0;
+    assert!(place::sound(&m, &near).unwrap_err().contains("wrong way"));
 }
 
 #[test]
