@@ -382,6 +382,24 @@ fn a_cracked_and_doubled_surface_is_made_one() {
     assert_eq!(sharp(&out, "cracks").len(), 1);
 }
 
+#[test]
+fn a_seam_of_long_and_short_edges_is_stitched() {
+    // The top of a block of 3 x 3 squares a side made of two triangles: each of its edges meets three
+    let mut s = without(&skin(3), |c| c[2] > 0.999);
+    let corner = |x: f64, y: f64| s.points.iter().position(|p| dist(*p, [x, y, 1.0]) < 1e-9).unwrap() as u32;
+    let [a, b, c, d] = [corner(0.0, 0.0), corner(1.0, 0.0), corner(1.0, 1.0), corner(0.0, 1.0)];
+    s.triangles.extend([[a, b, c], [a, c, d]]);
+    s.solid.extend([2; 2]);
+    let (new, said) = tidy::clean(&s, &tidy::Wish::default());
+    closed(&new);
+    assert_eq!((said.seams, said.closed, said.open), (4, 0, 0));
+    assert!((new.volume() - 1.0).abs() < 1e-12);
+    // Two points on each of the four edges, one triangle more for each
+    assert_eq!(new.triangles.len(), s.triangles.len() + 8);
+    let flat = (0..new.triangles.len()).filter(|t| norm(new.area(*t)) < 1e-9).count();
+    assert_eq!(flat, 0);
+}
+
 fn closed(s: &Surface) {
     let c = surface::check(s);
     assert_eq!((c.open_edges, c.crowded_edges, c.turned_edges), (0, 0, 0));

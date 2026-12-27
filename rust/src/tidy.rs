@@ -187,6 +187,7 @@ pub struct Said {
     pub doubled: usize,
     pub pieces: usize,
     pub inner: usize,
+    pub seams: usize,
     pub closed: usize,
     pub open: usize,
 }
@@ -218,6 +219,8 @@ pub fn clean(s: &Surface, wish: &Wish) -> (Surface, Said) {
     said.pieces = small.iter().filter(|x| **x).count();
     said.inner = (0..n).filter(|i| inner[*i] && !small[*i]).count();
     keep(&mut out, |t| !small[piece[t] as usize] && !inner[piece[t] as usize]);
+    let (low, high) = bounds(out.points.iter().copied());
+    said.seams = stitch(&mut out, wish.merge.max(1e-6 * dist(low, high)));
     for (rim, closes) in rims(&out) {
         if closes && rim.len() > 2 && width(&out, &rim) <= wish.holes {
             close(&mut out, &rim);
@@ -292,6 +295,74 @@ fn single(s: &mut Surface) {
         gone.extend(list.iter().map(|x| x.0).filter(|i| Some(*i) != stays.map(|x| x.0)));
     }
     keep(s, |t| !gone.contains(&t));
+}
+
+/// Seams where one long edge meets several short ones: the triangle at the long one is cut at the points on it, so that
+/// both sides have the same edges. Closing such a slit would leave triangles without width. Says how many were cut.
+fn stitch(s: &mut Surface, within: f64) -> usize {
+    // The open edges as their triangles run along them
+    let open: Vec<(u32, u32)> =
+        s.sides().chunk_by(same_edge).filter(|l| l.len() == 1).map(|l| if l[0].3 { (l[0].0, l[0].1) } else { (l[0].1, l[0].0) }).collect();
+    if open.is_empty() {
+        return 0;
+    }
+    let long = |e: &(u32, u32)| dist(s.points[e.0 as usize], s.points[e.1 as usize]);
+    let h = (open.iter().map(long).sum::<f64>() / open.len() as f64).max(4.0 * within);
+    let cell = |p: V3| p.map(|x| (x / h).floor() as i64);
+    let mut held: HashMap<[i64; 3], Vec<u32>> = HashMap::new();
+    let on: HashSet<u32> = open.iter().flat_map(|e| [e.0, e.1]).collect();
+    for p in &on {
+        held.entry(cell(s.points[*p as usize])).or_default().push(*p);
+    }
+    let mut at: HashMap<(u32, u32), usize> = HashMap::new();
+    for (i, t) in s.triangles.iter().enumerate().filter(|x| x.1.iter().any(|p| on.contains(p))) {
+        at.extend((0..3).map(|k| ((t[k], t[(k + 1) % 3]), i)));
+    }
+    let mut cut = 0;
+    for (a, b) in open {
+        let (p, along) = (s.points[a as usize], sub(s.points[b as usize], s.points[a as usize]));
+        let steps = (norm(along) / h).ceil().max(1.0) as usize;
+        let near: HashSet<u32> = (0..=steps)
+            .flat_map(|i| {
+                let c = cell(add(p, mul(along, i as f64 / steps as f64)));
+                (0..27).map(move |k| [c[0] + k % 3 - 1, c[1] + k / 3 % 3 - 1, c[2] + k / 9 - 1])
+            })
+            .filter_map(|c| held.get(&c))
+            .flatten()
+            .copied()
+            .filter(|c| *c != a && *c != b)
+            .collect();
+        let mut between: Vec<(f64, u32)> = near
+            .into_iter()
+            .filter_map(|c| {
+                let r = sub(s.points[c as usize], p);
+                let x = dot(r, along) / dot(along, along).max(1e-300);
+                (x > 0.0 && x < 1.0 && norm(sub(r, mul(along, x))) <= within).then_some((x, c))
+            })
+            .collect();
+        between.sort_by(|x, y| x.0.total_cmp(&y.0).then(x.1.cmp(&y.1)));
+        let Some(t) = at.get(&(a, b)).copied().filter(|_| !between.is_empty()) else { continue };
+        let far = *s.triangles[t].iter().find(|c| **c != a && **c != b).unwrap();
+        if between.iter().any(|x| x.1 == far) {
+            continue; // the triangle itself is a sliver along the edge
+        }
+        let line: Vec<u32> = [a].into_iter().chain(between.iter().map(|x| x.1)).chain([b]).collect();
+        let solid = s.solid[t];
+        at.remove(&(a, b));
+        for (k, w) in line.windows(2).enumerate() {
+            let new = [w[0], w[1], far];
+            let number = if k == 0 { t } else { s.triangles.len() };
+            if k == 0 {
+                s.triangles[t] = new;
+            } else {
+                s.triangles.push(new);
+                s.solid.push(solid);
+            }
+            at.extend((0..3).map(|k| ((new[k], new[(k + 1) % 3]), number)));
+        }
+        cut += 1;
+    }
+    cut
 }
 
 /// Close a rim with triangles between its own points, the best-shaped ears first.
