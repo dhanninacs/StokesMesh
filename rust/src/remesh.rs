@@ -228,7 +228,8 @@ pub struct Wish {
     pub turn: f64,
     pub shortest: f64,
     pub passes: usize,
-    /// Another length on these solids, by number, growing by `growth` times the distance away from them.
+    /// Another length on these solids, by number. A shorter one grows by `growth` times the distance away from them; a
+    /// longer one is reached that way too, from the length of the solids beside it.
     pub on: Vec<(u32, f64)>,
     pub growth: f64,
 }
@@ -276,25 +277,48 @@ fn along<'a>(lines: Vec<[V3; 2]>, reach: f64) -> Box<dyn Fn(V3) -> V3 + Sync + '
     })
 }
 
+fn trees(list: &[(Surface, f64)]) -> Vec<(Tree<'_>, f64)> {
+    list.iter().map(|(s, l)| (Tree::new(s), *l)).collect()
+}
+
 pub fn remesh(surface: &Surface, wish: &Wish) -> Surface {
     let tree = Tree::new(surface);
     let (mut w, bend) = Work::with_bends(surface, wish.angle);
     // Kept edges as they were, to slide along
     let lines: Vec<[V3; 2]> = w.kept.iter().map(|(a, b)| [*a, *b].map(|p| surface.points[p as usize])).collect();
-    let apart: Vec<(Surface, f64)> = wish
+    let only = |mine: &dyn Fn(usize) -> bool| {
+        let mut part = surface.clone();
+        part.triangles = (0..surface.triangles.len()).filter(|t| mine(*t)).map(|t| surface.triangles[t]).collect();
+        part.solid = vec![0; part.triangles.len()];
+        part
+    };
+    let length_of = |s: u32| wish.on.iter().rev().find(|x| x.0 == s).map_or(wish.length, |x| x.1);
+    let shorter: Vec<(Surface, f64)> = wish
         .on
         .iter()
+        .filter(|x| x.1 < wish.length)
+        .map(|(s, length)| (only(&|t| surface.solid[t] == *s), *length))
+        .collect();
+    // Those with longer edges, each with what touches it and has shorter ones
+    let longer: Vec<(Surface, f64, Vec<(Surface, f64)>)> = wish
+        .on
+        .iter()
+        .filter(|x| x.1 > wish.length)
         .map(|(s, length)| {
-            let mut part = surface.clone();
-            part.triangles = (0..surface.triangles.len())
-                .filter(|t| surface.solid[*t] == *s)
-                .map(|t| surface.triangles[t])
-                .collect();
-            part.solid = vec![0; part.triangles.len()];
-            (part, *length)
+            let mut mine = vec![false; surface.points.len()];
+            for t in (0..surface.triangles.len()).filter(|t| surface.solid[*t] == *s) {
+                surface.triangles[t].iter().for_each(|p| mine[*p as usize] = true);
+            }
+            let touches = |t: usize| surface.solid[t] != *s && surface.triangles[t].iter().any(|p| mine[*p as usize]);
+            let others: BTreeSet<u32> =
+                (0..surface.triangles.len()).filter(|t| touches(*t)).map(|t| surface.solid[t]).collect();
+            let beside = others.into_iter().filter(|o| length_of(*o) < *length);
+            let beside = beside.map(|o| (only(&|t| surface.solid[t] == o && touches(t)), length_of(o))).collect();
+            (only(&|t| surface.solid[t] == *s), *length, beside)
         })
         .collect();
-    let near: Vec<(Tree, f64)> = apart.iter().map(|(s, l)| (Tree::new(s), *l)).collect();
+    let near = trees(&shorter);
+    let far: Vec<(Tree, f64, Vec<(Tree, f64)>)> = longer.iter().map(|(s, l, b)| (Tree::new(s), *l, trees(b))).collect();
     // Length wanted at a place, from how the surface bends there, growing slowly away from tight bends
     let bends: Vec<(V3, f64)> = if wish.turn > 0.0 {
         surface
@@ -315,16 +339,17 @@ pub fn remesh(surface: &Surface, wish: &Wish) -> Surface {
     }
     let length_at = |p: V3| -> f64 {
         let c = bin(p);
-        let mut l = wish.length;
-        for (tree, on) in &near {
-            if *on < l {
-                let reach = (l - on) / wish.growth.max(1e-3);
-                l = tree.nearest(p, reach).map_or(l, |x| l.min(on + wish.growth * x.2));
-            } else if tree.nearest(p, 1e-6 * on).is_some() {
-                // Longer than elsewhere, but only on the solid itself
-                l = *on;
-            }
-        }
+        let growth = wish.growth.max(1e-3);
+        let grown = |list: &[(Tree, f64)], most: f64| {
+            list.iter().filter(|x| x.1 < most).fold(most, |l, (tree, on)| {
+                tree.nearest(p, (most - on) / growth).map_or(l, |x| l.min(on + growth * x.2))
+            })
+        };
+        // Longer edges only on the solid itself. A length that jumped at its rim would leave the triangles on the other
+        // side lying flat against it
+        let long = far.iter().filter(|(tree, on, _)| tree.nearest(p, 1e-6 * on).is_some());
+        let long = long.map(|(_, on, beside)| grown(beside, *on)).fold(f64::MAX, f64::min);
+        let mut l = grown(&near, if long < f64::MAX { long } else { wish.length });
         for x in -1..=1 {
             for y in -1..=1 {
                 for z in -1..=1 {
@@ -415,6 +440,7 @@ impl<'a> Guide<'a> {
     pub fn pass(&self, w: &mut Work, still: &BTreeSet<(u32, u32)>) {
         let (tree, to_line, length_at) = (self.tree, &self.to_line, &self.length_at);
         // Split long edges, the longest first
+        let (mut least, mut stuck) = (f64::MAX, 0);
         loop {
             let edges: Vec<(u32, u32)> = w.edges().into_iter().filter(|e| !still.contains(e)).collect();
             let now = &*w;
@@ -438,8 +464,12 @@ impl<'a> Guide<'a> {
                 }
                 w.split(a, b, mul(add(w.points[a as usize], w.points[b as usize]), 0.5));
             }
-            // Cutting long thin triangles shorter leaves many that are far too narrow, so those go as they come
-            if worst > 2.0 {
+            // Cutting long thin triangles shorter leaves many that are far too narrow, so those go as they come. Where the
+            // size changes faster than the triangles can follow, that makes the same long edges again without end: once
+            // the longest gets no shorter any more there is only splitting, which always ends
+            stuck = if worst < 0.95 * least { 0 } else { stuck + 1 };
+            least = least.min(worst);
+            if worst > 2.0 && stuck < 3 {
                 self.remove(w, still);
                 w.swap(still);
             }

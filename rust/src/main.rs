@@ -138,7 +138,7 @@ Surfaces (STL files instead of a case)
                                                 a closed surface, with gaps up to g covered
   surface-leak    a.stl --size h --inside point [--json file]   the widest way out, and how wide
   surface-remesh  a.stl -o b.stl --length l [--angle 30] [--bend degrees [--shortest s]] [--passes 6]
-                  [--on solid length ...] [--growth 0.3]   other lengths on some solids, growing away from them
+                  [--on solid length ...] [--growth 0.3]   other lengths on some solids, growing from where they meet the rest
                   [--quads]                    triangles in pairs as squares, for fill --with hexahedra
   surface-pinch   a.stl -o b.stl --size s [--angle 30]   edges and faces narrower than s closed up
   surface-align   a.stl -o b.stl --patch name   turned so that this flat patch faces along an axis; then mesh, then

@@ -1388,3 +1388,40 @@ fn touching_bodies_share_one_sheet() {
     };
     assert_eq!(wall(0), wall(1));
 }
+
+/// A pipe drawn with points along its length, its ends with edges far longer than the wall's. No triangle of the wall may
+/// lie flat against an end, and the remeshing has to come to an end.
+#[test]
+fn longer_edges_on_an_opening_grow_from_its_rim() {
+    let (n, rows) = (96u32, 20u32);
+    let mut s = Surface { names: ["wall", "inlet", "outlet"].map(String::from).to_vec(), ..Default::default() };
+    for k in 0..=rows {
+        for i in 0..n {
+            let a = std::f64::consts::TAU * i as f64 / n as f64;
+            s.points.push([0.01 * a.cos(), 0.01 * a.sin(), 0.08 * k as f64 / rows as f64]);
+        }
+    }
+    let (low, high) = (s.points.len() as u32, s.points.len() as u32 + 1);
+    s.points.extend([[0.0; 3], [0.0, 0.0, 0.08]]);
+    for i in 0..n {
+        let j = (i + 1) % n;
+        for k in 0..rows {
+            let (a, b, c, d) = (k * n + i, k * n + j, (k + 1) * n + j, (k + 1) * n + i);
+            s.triangles.extend([[a, b, c], [a, c, d]]);
+            s.solid.extend([0, 0]);
+        }
+        s.triangles.extend([[low, j, i], [high, rows * n + i, rows * n + j]]);
+        s.solid.extend([1, 2]);
+    }
+    for long in [2e-3, 3e-3, 6e-3] {
+        let on = vec![(1, long), (2, long)];
+        let wish = remesh::Wish { length: 1e-3, angle: 30.0, turn: 0.0, shortest: 1e-4, passes: 6, on, growth: 0.3 };
+        let new = remesh::remesh(&s, &wish);
+        assert!(new.edges().values().all(|l| l.len() == 2));
+        for t in (0..new.triangles.len()).filter(|t| new.solid[*t] == 0) {
+            assert!(unit(new.area(t))[2].abs() < 0.3, "{long}: a triangle of the wall faces along the pipe");
+        }
+        let ends = new.solid.iter().filter(|s| **s > 0).count();
+        assert!(ends < 700, "{long}: {ends} triangles on the ends");
+    }
+}
