@@ -15,11 +15,28 @@ In `boundaryLayers`, for all patches, or in `patchBoundaryLayers { "name" { ... 
 | `thicknessRatio 1.2;` | Growth from one layer to the next. Worked out when the first height and the total are both given |
 | `nOuterLayers 3;` `outerThicknessRatio 1.6;` | Another growth for the outer layers; `automatic` fills the row of cells they are cut from |
 | `keepFirstLayerThickness yes;` | Where the layers do not fit, leave the outer ones out instead of squeezing them all |
+| `exactFirstLayerThickness yes;` | Keep the first height everywhere it can be kept, see below |
 | `maxLayerStep 1;` | By how many layers neighbouring wall cells may differ |
 | `layerExitAngle 50;` | No layers where two walls meet at a narrower angle, in degrees |
 
+They count for one patch in `patchBoundaryLayers`, or for all walls straight in `boundaryLayers`.
+
 These need one process with threads; they are refused when meshing over MPI. They are read by the default layer method
 only, not by `legacyEnhanced` or `constraintPlanner`.
+
+### The first height exactly
+
+The layers are cut from one row of cells, about half a cell high. `maxFirstLayerThickness` is only an upper limit, and
+`firstLayerThickness` is squeezed where the row is too low. With `exactFirstLayerThickness yes;` beside
+`firstLayerThickness` or `firstLayerAspectRatio`
+
+1. the row is made as high as all layers together, and the cells above it move over, as far as they stay good;
+2. where that is not enough the layers grow less, down to equal heights;
+3. where that is not enough either the outer ones are left out. Two always stay, squeezed if they have to be.
+
+The log says at how many wall points the row was too low before and after. Layers together higher than about one cell seldom fit
+everywhere: ask for fewer, or for larger cells at the wall. Where walls meet at a sharp edge the height next to the edge
+is less exact.
 
 ### Smoothing the layers
 

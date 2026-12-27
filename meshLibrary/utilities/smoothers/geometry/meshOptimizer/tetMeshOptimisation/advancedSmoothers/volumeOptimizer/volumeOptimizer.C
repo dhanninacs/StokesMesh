@@ -51,11 +51,18 @@ const vector volumeOptimizer::dirVecs[8] =
         vector(1.0, 1.0, 1.0)
     };
 
+const scalar volumeOptimizer::estimateError = 1e-8;
+
+const scalar volumeOptimizer::largestEstimate = 1e15;
+
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
 volumeOptimizer::volumeOptimizer(partTetMeshSimplex& simplex)
 :
-    simplexSmoother(simplex)
+    simplexSmoother(simplex),
+    farSides_(),
+    volume_(),
+    lengthSqr_()
 {}
 
 volumeOptimizer::~volumeOptimizer()
@@ -77,14 +84,16 @@ void volumeOptimizer::optimizeNodePosition(const scalar tol)
     bb_.min() *= scale;
     bb_.max() *= scale;
 
+    calculateFarSides();
+
     //- find the optimum using divide and conquer
-    const scalar func = optimiseDivideAndConquer(tol);
+    const trial found = optimiseDivideAndConquer(tol);
     const point copyP = p;
 
     //- check if the location can be improved using the steepest descent
-    const scalar funcAfter = optimiseSteepestDescent(tol);
+    const trial improved = optimiseSteepestDescent(tol);
 
-    if( funcAfter > func )
+    if( isSmaller(found, improved) )
         p = copyP;
 
     //- scale back to the original size

@@ -61,6 +61,9 @@ void partTetMesh::createPointsAndTets
     labelList usedFace(faces.size(), 0);
 
     //- mark faces
+    # ifdef USE_OMP
+    # pragma omp parallel for schedule(static)
+    # endif
     forAll(faces, faceI)
     {
         if( useCell[owner[faceI]] )

@@ -33,6 +33,7 @@ Description
 #include "VRWGraphList.H"
 #include "meshSurfacePartitioner.H"
 #include "detectBoundaryLayers.H"
+#include "layerRoom.H"
 #include "mathematicalConstants.H"
 
 #include "labelledPair.H"
@@ -321,6 +322,92 @@ bool classicRefineBoundaryLayers::analyseLayers()
     return validLayer;
 }
 
+void classicRefineBoundaryLayers::makeRoom
+(
+    List<scalarList>& wanted,
+    scalarField& row,
+    const labelList& patchOfEdge,
+    const List<layerHeights>& atPatch
+)
+{
+    const pointFieldPMG& points = mesh_.points();
+    const meshSurfaceEngine& mse = surfaceEngine();
+    const faceList::subList& bFaces = mse.boundaryFaces();
+    const VRWGraph& pointFaces = mse.pointFaces();
+    const labelList& bp = mse.bp();
+
+    // Heights count square to the wall, and the edges can lean
+    forAll(wanted, seI)
+    {
+        if( wanted[seI].empty() || !atPatch[patchOfEdge[seI]].exactFirst )
+            continue;
+
+        const edge& e = splitEdges_[seI];
+        const vector dir = e.vec(points)/(row[seI] + VSMALL);
+        scalar area(0), upright(0);
+        forAllRow(pointFaces, bp[e.start()], pfI)
+        {
+            const face& f = bFaces[pointFaces(bp[e.start()], pfI)];
+            if( help::positionOfEdgeInFace(e, f) >= 0 )
+                continue;
+            const vector s = f.area(static_cast<const pointField&>(points));
+            area += mag(s);
+            upright -= s & dir;
+        }
+        upright = Foam::max(0.5, Foam::min(1.0, upright/(area + VSMALL)));
+        forAll(wanted[seI], i)
+            wanted[seI][i] /= upright;
+    }
+
+    // Where most of a patch has room for a cell above the layers, all of it
+    // should
+    labelList balance(atPatch.size(), 0);
+    label nShort(0), nExact(0);
+    forAll(wanted, seI)
+        if( wanted[seI].size() )
+            balance[patchOfEdge[seI]] +=
+                layerHeights::roomAbove(wanted[seI], row[seI]) ? 1 : -1;
+
+    scalarField height(wanted.size(), 0.0);
+    forAll(wanted, seI)
+    {
+        if( wanted[seI].empty() || !atPatch[patchOfEdge[seI]].exactFirst )
+            continue;
+
+        const scalarList& h = wanted[seI];
+        height[seI] = sum(h);
+        if
+        (
+            balance[patchOfEdge[seI]] > 0
+         && !atPatch[patchOfEdge[seI]].fillsRow()
+        )
+            height[seI] += h[h.size() - 1];
+
+        ++nExact;
+        if( height[seI] > 1.001*row[seI] )
+            ++nShort;
+    }
+    if( !nExact )
+        return;
+
+    layerRoom(mesh_, splitEdges_, height, holdWalls_).make();
+
+    label nStill(0);
+    forAll(wanted, seI)
+    {
+        row[seI] = splitEdges_[seI].mag(points);
+        if( height[seI] <= 0 )
+            continue;
+        if( sum(wanted[seI]) > 1.001*row[seI] )
+            ++nStill;
+        wanted[seI] = layerHeights::lowered(wanted[seI], row[seI]);
+    }
+
+    Info << "Room for the layers: too little at " << nShort << " of "
+         << nExact << " wall points, " << nStill
+         << " after moving the cells above" << endl;
+}
+
 void classicRefineBoundaryLayers::planHeights()
 {
     splitsAtEdge_.clear();
@@ -354,6 +441,16 @@ void classicRefineBoundaryLayers::planHeights()
         {
             atPatch[patchI] = it->second;
             given[patchI] = true;
+        }
+
+        layerHeights& asked = atPatch[patchI];
+        if( asked.exactFirst && asked.first <= 0 && asked.aspect <= 0 )
+        {
+            WarningInFunction
+                << "exactFirstLayerThickness does nothing on "
+                << boundaries[patchI].patchName() << " without "
+                << "firstLayerThickness or firstLayerAspectRatio" << endl;
+            asked.exactFirst = false;
         }
     }
 
@@ -414,6 +511,9 @@ void classicRefineBoundaryLayers::planHeights()
             }
         }
     }
+
+    if( !specialMode_ )
+        makeRoom(wanted, row, patchOfEdge, atPatch);
 
     splitsAtEdge_.setSize(splitEdges_.size());
 
@@ -476,7 +576,7 @@ void classicRefineBoundaryLayers::planHeights()
 
         planned[bfI] += nCells[patchI];
 
-        if( !atPatch[patchI].keepFirst )
+        if( !atPatch[patchI].keepFirst && !atPatch[patchI].exactFirst )
             continue;
 
         const face& bf = bFaces[bfI];
@@ -497,6 +597,10 @@ void classicRefineBoundaryLayers::planHeights()
                     planned[bfI],
                     layerHeights::fitting(wanted[seI], row[seI])
                 );
+
+                // A wall without any layers is worse than a thinner first one
+                if( atPatch[patchI].exactFirst )
+                    planned[bfI] = Foam::max(planned[bfI], 2);
             }
         }
     }

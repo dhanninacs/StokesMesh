@@ -29,6 +29,13 @@ Description
 #include "volumeOptimizer.H"
 #include "tetrahedron.H"
 
+#include <cstdint>
+#include <cstring>
+
+# ifdef __SSE2__
+#include <emmintrin.h>
+# endif
+
 //#define DEBUGSmooth
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
@@ -38,75 +45,287 @@ namespace Foam
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
-scalar volumeOptimizer::evaluateFunc() const
+//- x^(-2/3) of N numbers, within 5e-10 of the value. The bits of a number are
+//- close to its logarithm: they give a first guess of x^(-1/3), which Newton
+//- steps improve
+template<int N>
+static inline void estimateInverse23(const double (&x)[N], double (&result)[N])
 {
-    const scalar K = evaluateStabilisationFactor();
+    float xf[N], r[N];
+    uint32_t bits[N];
 
-    scalar func(0.0);
+    # ifdef USE_OMP
+    # pragma omp simd
+    # endif
+    for(int k=0;k<N;++k)
+        xf[k] = float(x[k] > 1e-30 ? x[k] : 1e-30);
+
+    std::memcpy(bits, xf, sizeof(bits));
+    # ifdef USE_OMP
+    # pragma omp simd
+    # endif
+    for(int k=0;k<N;++k)
+        bits[k] = 0x54a2148eu - bits[k] / 3u;
+    std::memcpy(r, bits, sizeof(r));
+
+    # ifdef USE_OMP
+    # pragma omp simd
+    # endif
+    for(int k=0;k<N;++k)
+    {
+        r[k] *= (4.0f - xf[k] * r[k] * r[k] * r[k]) * (1.0f/3.0f);
+        r[k] *= (4.0f - xf[k] * r[k] * r[k] * r[k]) * (1.0f/3.0f);
+    }
+
+    # ifdef USE_OMP
+    # pragma omp simd
+    # endif
+    for(int k=0;k<N;++k)
+    {
+        double d = r[k];
+        d *= (4.0 - x[k] * d * d * d) * (1.0/3.0);
+        result[k] = d * d;
+    }
+}
+
+//- square roots, two at a time where the processor can
+template<int N>
+static inline void squareRoots(double (&x)[N])
+{
+    int k = 0;
+
+    # ifdef __SSE2__
+    for(;k+1<N;k+=2)
+        _mm_storeu_pd(x + k, _mm_sqrt_pd(_mm_loadu_pd(x + k)));
+    # endif
+
+    for(;k<N;++k)
+        x[k] = sqrt(x[k]);
+}
+
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+void volumeOptimizer::calculateFarSides()
+{
+    farSides_.setSize(tets_.size());
+    volume_.setSize(8*tets_.size());
+    lengthSqr_.setSize(8*tets_.size());
 
     forAll(tets_, tetI)
     {
         const partTet& pt = tets_[tetI];
-        const tetrahedron<point, point> tet
-        (
-            points_[pt.a()],
-            points_[pt.b()],
-            points_[pt.c()],
-            points_[pt.d()]
-        );
+        farSide& side = farSides_[tetI];
 
-        const scalar LSqrTri
-        (
-            magSqr(tet.d() - tet.a()) +
-            magSqr(tet.d() - tet.b()) +
-            magSqr(tet.d() - tet.c())
-        );
+        side.a = points_[pt.a()];
+        side.b = points_[pt.b()];
+        side.c = points_[pt.c()];
+        side.normal = (side.b - side.a) ^ (side.c - side.a);
+    }
+}
 
-        const scalar Vtri = tet.mag();
-        const scalar stab = sqrt(sqr(Vtri) + K);
+template<int N>
+void volumeOptimizer::measureTets
+(
+    const trial (&places)[N],
+    scalar (&K)[N]
+) const
+{
+    //- the arithmetic is that of tetrahedron::mag() and magSqr(), term by term
+    double px[N], py[N], pz[N], Vmin[N], LSqMax[N];
+    # ifdef USE_OMP
+    # pragma omp simd
+    # endif
+    for(int k=0;k<N;++k)
+    {
+        px[k] = places[k].position.x();
+        py[k] = places[k].position.y();
+        pz[k] = places[k].position.z();
+        Vmin[k] = VGREAT;
+        LSqMax[k] = 0.0;
+    }
+
+    forAll(farSides_, tetI)
+    {
+        const farSide side = farSides_[tetI];
+        double V[N], L[N];
+
+        # ifdef USE_OMP
+        # pragma omp simd
+        # endif
+        for(int k=0;k<N;++k)
+        {
+            const double ax = px[k] - side.a.x();
+            const double ay = py[k] - side.a.y();
+            const double az = pz[k] - side.a.z();
+            const double bx = px[k] - side.b.x();
+            const double by = py[k] - side.b.y();
+            const double bz = pz[k] - side.b.z();
+            const double cx = px[k] - side.c.x();
+            const double cy = py[k] - side.c.y();
+            const double cz = pz[k] - side.c.z();
+
+            V[k] =
+                (1.0/6.0) *
+                (
+                    side.normal.x()*ax + side.normal.y()*ay + side.normal.z()*az
+                );
+            L[k] =
+                (ax*ax + ay*ay + az*az) +
+                (bx*bx + by*by + bz*bz) +
+                (cx*cx + cy*cy + cz*cz);
+        }
+
+        # ifdef USE_OMP
+        # pragma omp simd
+        # endif
+        for(int k=0;k<N;++k)
+        {
+            Vmin[k] = Vmin[k] < V[k] ? Vmin[k] : V[k];
+            LSqMax[k] = LSqMax[k] > L[k] ? LSqMax[k] : L[k];
+            volume_[N*tetI+k] = V[k];
+            lengthSqr_[N*tetI+k] = L[k];
+        }
+    }
+
+    # ifdef USE_OMP
+    # pragma omp simd
+    # endif
+    for(int k=0;k<N;++k)
+        K[k] = Vmin[k] < SMALL * LSqMax[k] ? SMALL * LSqMax[k] : 0.0;
+}
+
+template<int N>
+void volumeOptimizer::estimateFunc(trial (&places)[N]) const
+{
+    scalar K[N];
+    measureTets(places, K);
+
+    double func[N];
+    # ifdef USE_OMP
+    # pragma omp simd
+    # endif
+    for(int k=0;k<N;++k)
+        func[k] = 0.0;
+
+    forAll(farSides_, tetI)
+    {
+        double V[N], L[N], stab[N], inverse[N];
+        # ifdef USE_OMP
+        # pragma omp simd
+        # endif
+        for(int k=0;k<N;++k)
+        {
+            V[k] = volume_[N*tetI+k];
+            L[k] = lengthSqr_[N*tetI+k];
+            stab[k] = V[k] * V[k] + K[k];
+        }
+
+        squareRoots(stab);
+
+        # ifdef USE_OMP
+        # pragma omp simd
+        # endif
+        for(int k=0;k<N;++k)
+            stab[k] = 0.5 * (V[k] + stab[k]);
+
+        estimateInverse23(stab, inverse);
+
+        # ifdef USE_OMP
+        # pragma omp simd
+        # endif
+        for(int k=0;k<N;++k)
+            func[k] += L[k] * inverse[k];
+    }
+
+    # ifdef USE_OMP
+    # pragma omp simd
+    # endif
+    for(int k=0;k<N;++k)
+    {
+        places[k].estimate = func[k];
+        places[k].hasValue = false;
+    }
+}
+
+volumeOptimizer::trial volumeOptimizer::tryPlace(const point& p) const
+{
+    trial places[1];
+    places[0].position = p;
+    estimateFunc(places);
+
+    return places[0];
+}
+
+scalar volumeOptimizer::evaluateFunc(const trial& place) const
+{
+    if( place.hasValue )
+        return place.value;
+
+    const trial places[1] = {place};
+    scalar K[1];
+    measureTets(places, K);
+
+    scalar func(0.0);
+
+    forAll(farSides_, tetI)
+    {
+        const scalar Vtri = volume_[tetI];
+        const scalar stab = sqrt(sqr(Vtri) + K[0]);
         const scalar Vstab = 0.5 * (Vtri + stab);
 
-        func += LSqrTri / pow(Vstab, 2./3.);
+        func += lengthSqr_[tetI] / pow(Vstab, 2./3.);
     }
+
+    place.value = func;
+    place.hasValue = true;
 
     return func;
 }
 
-scalar volumeOptimizer::evaluateStabilisationFactor() const
+bool volumeOptimizer::isSmaller(const trial& first, const trial& second) const
 {
-    scalar K = 0.0;
+    const scalar low(1.0 - estimateError), high(1.0 + estimateError);
 
-    scalar Vmin(VGREAT), LSqMax(0.0);
+    if
+    (
+        first.estimate < largestEstimate &&
+        first.estimate * high < second.estimate * low
+    )
+        return true;
 
-    forAll(tets_, tetI)
+    if
+    (
+        second.estimate < largestEstimate &&
+        second.estimate * high < first.estimate * low
+    )
+        return false;
+
+    return evaluateFunc(first) < evaluateFunc(second);
+}
+
+bool volumeOptimizer::isConverged
+(
+    const trial& before,
+    const trial& after,
+    const trial& reference,
+    const scalar tol
+) const
+{
+    if( before.estimate < largestEstimate && after.estimate < largestEstimate )
     {
-        const partTet& pt = tets_[tetI];
-        const tetrahedron<point, point> tet
-        (
-            points_[pt.a()],
-            points_[pt.b()],
-            points_[pt.c()],
-            points_[pt.d()]
-        );
+        const scalar change =
+            mag(after.estimate - before.estimate) / reference.estimate;
+        const scalar error = 10.0 * estimateError;
 
-        const scalar Vtri = tet.mag();
-
-        Vmin = Foam::min(Vmin, Vtri);
-
-        const scalar LSqrTri
-        (
-            magSqr(tet.d() - tet.a()) +
-            magSqr(tet.d() - tet.b()) +
-            magSqr(tet.d() - tet.c())
-        );
-
-        LSqMax = Foam::max(LSqMax, LSqrTri);
+        if( change < tol - error )
+            return true;
+        if( change * (1.0 - error) > tol + error )
+            return false;
     }
 
-    if( Vmin < SMALL * LSqMax )
-        K = SMALL * LSqMax;
-
-    return K;
+    return
+        mag(evaluateFunc(after) - evaluateFunc(before))
+      / evaluateFunc(reference) < tol;
 }
 
 void volumeOptimizer::evaluateGradientsExact
@@ -119,7 +338,10 @@ void volumeOptimizer::evaluateGradientsExact
     gradGradF = tensor::zero;
     label nDegenerateTets = 0;
 
-    const scalar K = evaluateStabilisationFactor();
+    trial places[1];
+    places[0].position = points_[pointI_];
+    scalar K[1];
+    measureTets(places, K);
 
     tensor gradGradLsq(tensor::zero);
     gradGradLsq.xx() = 6.0;
@@ -164,7 +386,7 @@ void volumeOptimizer::evaluateGradientsExact
         const scalar Vtri = tet.mag();
 
         //- calculate the stabilisation factor for the volume
-        const scalar stab = sqrt(sqr(Vtri) + K);
+        const scalar stab = sqrt(sqr(Vtri) + K[0]);
 
         //- evaluate the stabilised volume
         const scalar Vs = 0.5 * (Vtri + stab);
@@ -215,7 +437,7 @@ void volumeOptimizer::evaluateGradientsExact
     // Suppressed per-call degenerate-tet spam. Re-enable locally if needed.
 }
 
-scalar volumeOptimizer::optimiseDivideAndConquer(const scalar tol)
+volumeOptimizer::trial volumeOptimizer::optimiseDivideAndConquer(const scalar tol)
 {
     point& pOpt = points_[pointI_];
 
@@ -228,58 +450,55 @@ scalar volumeOptimizer::optimiseDivideAndConquer(const scalar tol)
     label iter(0);
 
     //- find the value of the functional in the centre of the bnd box
-    scalar funcBefore, funcAfter(evaluateFunc());
+    trial before, after(tryPlace(pOpt));
 
     do
     {
-        funcBefore = funcAfter;
+        before = after;
 
-        funcAfter = VGREAT;
-        point minCentre(vector::zero);
-
+        trial parts[8];
         for(label i=0;i<8;++i)
         {
-            pOpt.x() = currCentre.x() + 0.5 * dirVecs[i].x() * dx;
-            pOpt.y() = currCentre.y() + 0.5 * dirVecs[i].y() * dy;
-            pOpt.z() = currCentre.z() + 0.5 * dirVecs[i].z() * dz;
-
-            const scalar func = evaluateFunc();
-
-            if( func < funcAfter )
-            {
-                minCentre = pOpt;
-                funcAfter = func;
-            }
+            point& centre = parts[i].position;
+            centre.x() = currCentre.x() + 0.5 * dirVecs[i].x() * dx;
+            centre.y() = currCentre.y() + 0.5 * dirVecs[i].y() * dy;
+            centre.z() = currCentre.z() + 0.5 * dirVecs[i].z() * dz;
         }
+
+        estimateFunc(parts);
+
+        after.position = vector::zero;
+        after.estimate = after.value = VGREAT;
+        after.hasValue = true;
+
+        for(label i=0;i<8;++i)
+            if( isSmaller(parts[i], after) )
+                after = parts[i];
 
         //- set the centre with the minimum value
         //- as the centre for future search
-        currCentre = minCentre;
-        pOpt = minCentre;
+        currCentre = after.position;
+        pOpt = after.position;
 
         //- halve the search range
         dx *= 0.5;
         dy *= 0.5;
         dz *= 0.5;
 
-        //- calculate the tolerence
-        const scalar t = mag(funcAfter - funcBefore) / funcAfter;
-
         # ifdef DEBUGSmooth
         Info << "Point position " << pOpt << endl;
-        Info << "Func before " << funcBefore << endl;
-        Info << "Func after " << funcAfter << endl;
-        Info << "Normalised difference " << t << endl;
+        Info << "Func before " << evaluateFunc(before) << endl;
+        Info << "Func after " << evaluateFunc(after) << endl;
         # endif
 
-        if( t < tol )
+        if( isConverged(before, after, after, tol) )
             break;
     } while( ++iter < 10 );
 
-    return funcAfter;
+    return after;
 }
 
-scalar volumeOptimizer::optimiseSteepestDescent(const scalar tol)
+volumeOptimizer::trial volumeOptimizer::optimiseSteepestDescent(const scalar tol)
 {
     label iter(0);
 
@@ -299,14 +518,14 @@ scalar volumeOptimizer::optimiseSteepestDescent(const scalar tol)
     tensor gradGradF;
     point pOrig;
 
-    scalar funcBefore, funcAfter(evaluateFunc());
+    trial before, after(tryPlace(p));
 
     bool finished;
     do
     {
         finished = false;
         pOrig = p;
-        funcBefore = funcAfter;
+        before = after;
 
         evaluateGradientsExact(gradF, gradGradF);
 
@@ -317,27 +536,27 @@ scalar volumeOptimizer::optimiseSteepestDescent(const scalar tol)
 
             p -= disp;
 
-            funcAfter = evaluateFunc();
+            after = tryPlace(p);
 
             # ifdef DEBUGSmooth
             Info << nl << "gradF " << gradF << endl;
             Info << "gradGradF " << gradGradF << endl;
             Info << "det(gradGradF) " << determinant << endl;
             Info << "disp " << disp << endl;
-            Info << "Func before " << funcBefore << endl;
-            Info << "Func after " << funcAfter << endl;
+            Info << "Func before " << evaluateFunc(before) << endl;
+            Info << "Func after " << evaluateFunc(after) << endl;
             # endif
 
             scalar relax(0.8);
             label nLoops(0);
 
-            while( funcAfter > funcBefore )
+            while( isSmaller(before, after) )
             {
                 p = pOrig - relax * disp;
                 relax *= 0.5;
-                funcAfter = evaluateFunc();
+                after = tryPlace(p);
 
-                if( funcAfter < funcBefore )
+                if( isSmaller(after, before) )
                     continue;
 
                 if( ++nLoops == 5 )
@@ -346,11 +565,11 @@ scalar volumeOptimizer::optimiseSteepestDescent(const scalar tol)
                     p = pOrig;
                     disp = vector::zero;
                     finished = true;
-                    funcAfter = funcBefore;
+                    after = before;
                 }
             }
 
-            if( mag(funcBefore - funcAfter) / funcBefore < tol )
+            if( isConverged(before, after, before, tol) )
                 finished = true;
         }
         else
@@ -381,7 +600,7 @@ scalar volumeOptimizer::optimiseSteepestDescent(const scalar tol)
             }
 
             p += disp;
-            funcAfter = evaluateFunc();
+            after = tryPlace(p);
         }
     } while( (++iter < 10) && !finished );
 
@@ -396,7 +615,7 @@ scalar volumeOptimizer::optimiseSteepestDescent(const scalar tol)
     Info << "Vmin " << Vmin << endl;
     # endif
 
-    return funcAfter;
+    return after;
 }
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
