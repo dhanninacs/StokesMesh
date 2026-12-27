@@ -233,6 +233,15 @@ impl Mesh {
     }
 
     pub fn write_to(&self, dir: &Path) -> Result<()> {
+        self.write_as(dir, false)
+    }
+
+    /// The long lists as the bytes a computer keeps, as OpenFOAM's binary format has them: a third of the size.
+    pub fn write_binary(&self, dir: &Path) -> Result<()> {
+        self.write_as(dir, true)
+    }
+
+    fn write_as(&self, dir: &Path, binary: bool) -> Result<()> {
         fs::create_dir_all(dir).map_err(|e| format!("Cannot make {}: {e}", dir.display()))?;
         for old in ["cellZones", "faceZones", "pointZones", "cellLevel", "pointLevel", "level0Edge", "surfaceIndex"] {
             let _ = fs::remove_file(dir.join(old));
@@ -240,22 +249,44 @@ impl Mesh {
         }
         let _ = fs::remove_dir_all(dir.join("sets"));
 
-        save_list(dir, "points", "vectorField", "", self.points.len(), |s, i| {
-            let p = self.points[i];
-            let _ = writeln!(s, "({} {} {})", p[0], p[1], p[2]);
-        })?;
-        save_list(dir, "faces", "faceList", "", self.faces.len(), |s, i| {
-            let f = &self.faces[i];
-            digits(s, f.len());
-            s.push(b'(');
-            for (i, p) in f.iter().enumerate() {
-                if i > 0 {
-                    s.push(b' ');
+        if binary {
+            save_raw(
+                dir,
+                "points",
+                "vectorField",
+                "",
+                &[(self.points.len(), &|s, i| {
+                    self.points[i].iter().for_each(|x| s.extend(x.to_le_bytes()));
+                })],
+            )?;
+            save_raw(
+                dir,
+                "faces",
+                "faceCompactList",
+                "",
+                &[
+                    (self.faces.offset.len(), &|s, i| s.extend((self.faces.offset[i] as u32).to_le_bytes())),
+                    (self.faces.points.len(), &|s, i| s.extend(self.faces.points[i].to_le_bytes())),
+                ],
+            )?;
+        } else {
+            save_list(dir, "points", "vectorField", "", self.points.len(), |s, i| {
+                let p = self.points[i];
+                let _ = writeln!(s, "({} {} {})", p[0], p[1], p[2]);
+            })?;
+            save_list(dir, "faces", "faceList", "", self.faces.len(), |s, i| {
+                let f = &self.faces[i];
+                digits(s, f.len());
+                s.push(b'(');
+                for (i, p) in f.iter().enumerate() {
+                    if i > 0 {
+                        s.push(b' ');
+                    }
+                    digits(s, *p as usize);
                 }
-                digits(s, *p as usize);
-            }
-            s.extend(b")\n");
-        })?;
+                s.extend(b")\n");
+            })?;
+        }
 
         let note = format!(
             "    note        \"nPoints: {} nCells: {} nFaces: {} nInternalFaces: {}\";\n",
@@ -265,6 +296,10 @@ impl Mesh {
             self.n_internal()
         );
         for (name, list) in [("owner", &self.owner), ("neighbour", &self.neighbour)] {
+            if binary {
+                save_raw(dir, name, "labelList", &note, &[(list.len(), &|s, i| s.extend(list[i].to_le_bytes()))])?;
+                continue;
+            }
             save_list(dir, name, "labelList", &note, list.len(), |s, i| {
                 digits(s, list[i] as usize);
                 s.push(b'\n');
@@ -348,13 +383,49 @@ fn save_list(dir: &Path, name: &str, class: &str, note: &str, n: usize, one: imp
     })
 }
 
+/// Writes one thing of a list as bytes.
+type Raw<'a> = &'a (dyn Fn(&mut Vec<u8>, usize) + Sync);
+
+/// Lists one after the other in binary: how many, and their bytes between brackets.
+fn save_raw(dir: &Path, name: &str, class: &str, note: &str, lists: &[(usize, Raw)]) -> Result<()> {
+    const SOME: usize = 1 << 20;
+    let note = format!("    arch        \"LSB;label=32;scalar=64\";\n{note}");
+    save_as("binary", dir, name, class, &note, &mut |file| {
+        for (n, one) in lists {
+            write!(file, "{n}\n")?;
+            // An empty list has no brackets in this format
+            if *n == 0 {
+                continue;
+            }
+            file.write_all(b"(")?;
+            for from in (0..*n).step_by(SOME) {
+                for bytes in par::ranges(SOME.min(n - from), 1 << 15, |r| {
+                    let mut s = vec![];
+                    r.for_each(|i| one(&mut s, from + i));
+                    s
+                }) {
+                    file.write_all(&bytes)?;
+                }
+            }
+            file.write_all(b")\n")?;
+        }
+        Ok(())
+    })
+}
+
 fn save(dir: &Path, name: &str, class: &str, note: &str, body: &str) -> Result<()> {
     save_parts(dir, name, class, note, &mut |file| file.write_all(body.as_bytes()))
 }
 
-fn save_parts(dir: &Path, name: &str, class: &str, note: &str, body: &mut dyn FnMut(&mut fs::File) -> std::io::Result<()>) -> Result<()> {
+type Body<'a> = &'a mut dyn FnMut(&mut fs::File) -> std::io::Result<()>;
+
+fn save_parts(dir: &Path, name: &str, class: &str, note: &str, body: Body) -> Result<()> {
+    save_as("ascii", dir, name, class, note, body)
+}
+
+fn save_as(format: &str, dir: &Path, name: &str, class: &str, note: &str, body: Body) -> Result<()> {
     let head = format!(
-        "FoamFile\n{{\n    version     2.0;\n    format      ascii;\n    class       {class};\n{note}    \
+        "FoamFile\n{{\n    version     2.0;\n    format      {format};\n    class       {class};\n{note}    \
          location    \"constant/polyMesh\";\n    object      {name};\n}}\n\n"
     );
     let mut write = || {

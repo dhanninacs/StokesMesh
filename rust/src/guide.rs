@@ -123,6 +123,16 @@ const TOOLS: &[Tool] = &[
         ],
     },
     Tool {
+        name: "multiply",
+        does: "every cell split at its corners, a cube into eight: a very large mesh, or a finer one to compare with",
+        knobs: &[
+            knob("--levels", "whole number", "1", "how many times over; each makes about eight times the cells"),
+            knob("--check", "", "off", "check every piece, and that the pieces of a decomposed mesh fit"),
+            knob("--dry", "", "off", "make and check, and write nothing"),
+            knob("--ascii", "", "off", "text instead of OpenFOAM's binary format, three times the size"),
+        ],
+    },
+    Tool {
         name: "fill-bodies",
         does: "several bodies that touch, with the same faces on both sides of the walls between them",
         knobs: &[knob("--regions", "a,b,c", "needed", "the bodies; the rest as for surface-remesh and fill, a solid of one body as body/solid")],
