@@ -29,6 +29,7 @@ mod share;
 mod skin;
 mod surface;
 mod sweep;
+mod tidy;
 mod together;
 #[cfg(test)]
 mod tests;
@@ -137,6 +138,12 @@ Boundary
 
 Surfaces (STL files instead of a case)
   surface-check   a.stl [--json file]              holes, crossings, folds, pieces, and the worst triangle
+  surface-details a.stl [--size s] [--angle 20] [--most 20] [--json file]   what is small, sharp or loose, how large and
+                                                where: open holes, loose pieces, short edges, knife edges, cracks,
+                                                thin walls and narrow gaps. s is a hundredth of the part unless told
+  surface-clean   a.stl -o b.stl [--merge t] [--holes w] [--pieces d] [--outer-only]
+                                                points within t made one, doubled triangles gone, openings up to w wide
+                                                closed, pieces up to d across gone, and what lies inside others
   surface-orient  a.stl -o b.stl                  all triangles facing the right way
   surface-wrap    a.stl -o b.stl --size h [--gap g [--box low high]] [--inside point]
                                                 a closed surface, with gaps up to g covered
@@ -162,13 +169,13 @@ struct Args {
 fn words_after(option: &str) -> Option<usize> {
     Some(match option {
         "--box" | "--turn" | "--body" | "--improve" | "--on" => 2,
-        "--hold-boundary" | "--join" | "--times" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" | "--quads" | "--only-surface" | "--regions-apart" => 0,
+        "--hold-boundary" | "--join" | "--times" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" | "--quads" | "--only-surface" | "--regions-apart" | "--outer-only" => 0,
         "-o" | "--worst" | "--json" | "--walls" | "--rows" | "--layers" | "--cell-zone" | "--patch" | "--scale"
         | "--about" | "--by" | "--mirror" | "--count" | "--tolerance" | "--thickness" | "--ratio" | "--along"
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
         | "--fluent" | "--cgns" | "--non-orthogonality" | "--skewness" | "--pyramid" | "--passes" | "--around"
         | "--hold" | "--within" | "--wall" | "--regions" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--radius" | "--to" | "--first" | "--zones" | "--most" | "--symmetry" | "--cores" | "--mark" | "--flat"
-        | "--with" | "--bare" | "--cover" | "--gmsh" | "--growth" | "--largest" | "--near" => 1,
+        | "--with" | "--bare" | "--cover" | "--gmsh" | "--growth" | "--largest" | "--near" | "--merge" | "--holes" | "--pieces" => 1,
         _ => return None,
     })
 }
@@ -949,6 +956,55 @@ fn on_surface(command: &str, args: &Args) -> Result<()> {
                 q.longest,
                 list(q.at)
             )
+        }
+        "surface-details" => {
+            let (low, high) = surface::bounds(s.points.iter().copied());
+            let limits = tidy::Limits { size: args.number("--size", 0.01 * dist(low, high))?, angle: args.number("--angle", 20.0)? };
+            let most = args.count("--most", 20)?;
+            let rows: Vec<String> = tidy::details(&s, &limits)
+                .iter()
+                .map(|f| {
+                    let some = tidy::apart(&f.list, most, limits.size);
+                    let places: Vec<String> = some.iter().map(|d| format!("{{\"size\": {:.6e}, \"at\": {}}}", d.size, list(d.at))).collect();
+                    let ends = |d: Option<&tidy::Detail>| d.map_or("null".into(), |d| format!("{:.6e}", d.size));
+                    format!(
+                        "{{\"kind\": \"{}\", \"count\": {}, \"smallest\": {}, \"largest\": {}, \"size_is\": \"{}\", \"try\": \"{}\", \"list\": [\n{}]}}",
+                        f.kind,
+                        f.list.len(),
+                        ends(f.list.first()),
+                        ends(f.list.last()),
+                        f.means,
+                        f.cure,
+                        places.join(",\n")
+                    )
+                })
+                .collect();
+            format!(
+                "{{\"size\": {}, \"angle\": {}, \"part_size\": {}, \"details\": [\n{}]}}\n",
+                limits.size,
+                limits.angle,
+                dist(low, high),
+                rows.join(",\n")
+            )
+        }
+        "surface-clean" => {
+            let wish = tidy::Wish {
+                merge: args.number("--merge", 0.0)?,
+                holes: args.number("--holes", 0.0)?,
+                pieces: args.number("--pieces", 0.0)?,
+                outer_only: args.has("--outer-only"),
+            };
+            let (mut new, said) = tidy::clean(&s, &wish);
+            if new.triangles.is_empty() {
+                return Err("Nothing would be left; nothing is written".into());
+            }
+            let turned = surface::orient(&mut new);
+            println!(
+                "{} points merged, {} doubled triangles, {} small pieces and {} inside others gone, {} holes closed, {} left open, {turned} triangles turned round",
+                said.merged, said.doubled, said.pieces, said.inner, said.closed, said.open
+            );
+            println!("The volume was {} and is {}", s.volume(), new.volume());
+            return write(&new);
         }
         "surface-leak" => {
             let h = size("--size")?;

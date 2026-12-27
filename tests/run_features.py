@@ -1019,6 +1019,47 @@ def bodies_filled_together(b):
 
 
 @feature
+def dirty_surface_cleaned_and_filled(b):
+    """An elbow torn: every triangle by itself and a little off, some missing, and specks beside it. What is wrong is
+    told with its size, and after cleaning by those sizes it is meshed like the whole one."""
+    whole = filled(b, "clean_elbow", "elbow", 0.08, "--with", "polyhedra")
+    text = (whole["case"] / "s.stl").read_text()
+    solids = re.findall(r"solid (\S+)\n(.*?)endsolid", text, re.S)
+    points = {name: np.array(re.findall(r"vertex (\S+) (\S+) (\S+)", body), float).reshape(-1, 3, 3) for name, body in solids}
+    rng = np.random.default_rng(1)
+    wall = max((n for n in points if n not in ("inlet", "outlet")), key=lambda n: len(points[n]))
+    gone = np.zeros(len(points[wall]), bool)
+    gone[rng.choice(len(gone), 5, replace=False)] = True
+    points[wall] = points[wall][~gone]
+    speck = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]], float) * 0.01
+    away = np.concatenate(list(points.values())).max((0, 1)) + 0.3
+    specks = [speck[list(f)] + away + [0.05 * i, 0, 0] for i in range(4) for f in ((0, 2, 1), (0, 1, 3), (1, 2, 3), (0, 3, 2))]
+    points[wall] = np.concatenate([points[wall], specks])
+    dirty = b.work / "dirty.stl"
+    with dirty.open("w") as out:
+        for name, triangles in points.items():
+            out.write(f"solid {name}\n")
+            for t in triangles + rng.uniform(-1e-5, 1e-5, triangles.shape):
+                corners = "".join(f"   vertex {x:.9e} {y:.9e} {z:.9e}\n" for x, y, z in t)
+                out.write(f" facet normal 0 0 0\n  outer loop\n{corners}  endloop\n endfacet\n")
+            out.write(f"endsolid {name}\n")
+    run_tool("surface-clean", dirty, "--merge", 1e-4, "-o", b.work / "merged.stl")
+    found = {k["kind"]: k for k in json.loads(run_tool("surface-details", b.work / "merged.stl", "--size", 0.02))["details"]}
+    assert 1 <= found["open_holes"]["count"] <= 5 and found["loose_pieces"]["count"] == 4, found
+    assert all(len(d["at"]) == 3 for d in found["open_holes"]["list"])
+    words = ("--merge", 1e-4, "--holes", 1.01 * found["open_holes"]["largest"], "--pieces", 1.01 * found["loose_pieces"]["largest"])
+    run_tool("surface-clean", dirty, *words, "-o", b.work / "cleaned.stl")
+    check = json.loads(run_tool("surface-check", b.work / "cleaned.stl"))
+    assert check["closed"] and check["pieces"] == 1 and check["doubled"] == check["crossings"] == 0, check
+    case = b.work / "dirty_filled"
+    run_parts.prepare(case)
+    run_tool("fill", case, "--surface", b.work / "cleaned.stl", "--with", "polyhedra")
+    r = run_parts.check(case)
+    assert r["ok"], r["faults"]
+    close(r["volume"], whole["volume"], 2e-3)
+
+
+@feature
 def cells_mended_by_place(b):
     """A cell and a short edge taken out where they are, a point moved, and a move too far refused."""
     source = filled(b, "to_mend", "elbow", 0.08, "--with", "tetrahedra")["case"]
