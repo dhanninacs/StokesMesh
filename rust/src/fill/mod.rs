@@ -199,7 +199,7 @@ fn fill_from(case: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>, 
                 names: vec![String::new()],
             };
             let square = square.as_ref().filter(|_| up_to_it);
-            core = core::fill(&inside, &core::Wish { rows, ..wish.core }, square, &mut front.points);
+            core = core::fill(&inside, &core::Wish { rows, ..wish.core }, square, wish.with == With::PolyHexcore, &mut front.points);
             if up_to_it && core.is_none() {
                 said += "  the surface is too near the box for cubes up to its sides\n";
                 time(&mut said, "cubes");

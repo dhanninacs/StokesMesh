@@ -131,9 +131,9 @@ def mesh(mesher, part, folder, case, size, threads, limit):
     if mesher == "blocks":
         words = ["stokesmesh", "blocks", ".", "--surface", "part.stl", "--size", f"{size:.9g}", "--most", 10**9]
     elif mesher in FILLS:
-        # The sizes cartesianMesh is given: the whole one far out, an eighth of it on the body
+        # An eighth of the size on the body, as cartesianMesh is given it. The box's own triangles are not used
         words = ["stokesmesh", "surface-remesh", "part.stl", "-o", "even.stl", "--length", f"{size / 8:.9g}"]
-        _, before, _ = run([*words, "--on", "far", f"{size:.9g}"], case, "log.edges", threads, limit)
+        _, before, _ = run([*words, "--on", "far", 4], case, "log.edges", threads, limit)
         words = ["stokesmesh", "fill", ".", "--surface", "even.stl", "--with", mesher, "--walls", "body"]
         words += ["--square", "far", "--largest", f"{size:.9g}", "--cores", threads]
     else:

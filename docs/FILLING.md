@@ -67,6 +67,17 @@ and have one name at most on each of its six sides. Its own triangles are not us
 cubes are stretched by a few per cent where that makes a whole number of them fit. When the body is too near a side, the box
 is filled the usual way and the output says so.
 
+A ball in a box 16 times as long as it is wide, cells on the ball an eighth of those far out, on four cores of an Intel N95,
+the surface mesh included ([`tests/scale.py`](../tests/scale.py)). All pass `checkMesh`:
+
+| | Cells | Time | Memory | Largest angle | Average |
+|---|---|---|---|---|---|
+| `fill --with hexcore --square` | 3.87 million | 24 s | 2.5 GB | 65 | 7.5 |
+| `fill --with poly-hexcore --square` | 3.96 million | 36 s | 2.7 GB | 58 | 3.9 |
+| `cartesianMesh` | 3.89 million | 137 s | 3.6 GB | 22 | 2.8 |
+
+Gmsh's own memory is not in it. `cartesianMesh` keeps the squarer cells beside the body.
+
 ## Several bodies
 
 Bodies that touch are filled together, each into its own region, and the walls between them have the same faces on both

@@ -29,6 +29,9 @@ impl Hasher for Quick {
 /// Cubes are at least this long, in edges of the triangles nearest to them: finer ones would only add cells.
 const SHORTEST: f64 = 0.7;
 
+/// The largest cubes are looked at this many at a time, each way.
+const BLOCK: i64 = 8;
+
 type Places<T> = HashMap<u64, T, BuildHasherDefault<Quick>>;
 
 #[derive(Clone, Copy)]
@@ -136,8 +139,9 @@ impl Leaves {
 }
 
 /// Cubes inside `front`, which points out of the volume. Points are added to `points`. With `square` the front is what
-/// lies in that box, and there is no answer when it is too near a side for cubes to cover all of them.
-pub fn fill(front: &Surface, wish: &Wish, square: Option<&Square>, points: &mut Vec<V3>) -> Option<Core> {
+/// lies in that box, and there is no answer when it is too near a side for cubes to cover all of them. `edges` asks for
+/// what only a mesh of cells round the points needs: `Core::edges` and `Core::rim`.
+pub fn fill(front: &Surface, wish: &Wish, square: Option<&Square>, edges: bool, points: &mut Vec<V3>) -> Option<Core> {
     let tree = Tree::new(front);
     let length: Vec<f64> = par::map(front.triangles.len(), |t| {
         let [a, b, c] = front.corners(t);
@@ -243,17 +247,49 @@ pub fn fill(front: &Surface, wish: &Wish, square: Option<&Square>, points: &mut 
         }
     }
     let of = (&tree, &length[..], wish, unit_size, largest, &place as &(dyn Fn(V3) -> V3 + Sync), &short[..], square.is_some());
-    let roots = (count[0] * count[1] * count[2]) as usize;
-    let found = par::map_each(roots, |i| {
+    // The largest cubes in blocks. Far from the surface one look settles a whole block of them
+    let blocks = count.map(|n| (n + BLOCK - 1) / BLOCK);
+    let (least, longest) = (sorted[0], *sorted.last().unwrap());
+    let found = par::map_each((blocks[0] * blocks[1] * blocks[2]) as usize, |i| {
         let i = i as i64;
-        let at = [i % count[0], i / count[0] % count[1], i / count[0] / count[1]].map(|x| x * most);
+        let from = [i % blocks[0], i / blocks[0] % blocks[1], i / blocks[0] / blocks[1]].map(|x| x * BLOCK);
+        let to = [0, 1, 2].map(|k| (from[k] + BLOCK).min(count[k]));
+        let cubes = (from[2]..to[2])
+            .flat_map(|z| (from[1]..to[1]).flat_map(move |y| (from[0]..to[0]).map(move |x| [x, y, z].map(|x| x * most))));
+        let [a, b] = [from, to].map(|p| place(p.map(|x| (x * most) as f64)));
+        let (p, half) = (mul(add(a, b), 0.5), 0.5 * dist(a, b));
+        let mut known = Known::default();
         let mut out = vec![];
-        visit(at, most, false, 0, &of, &mut Known::default(), &mut out);
-        out
+        let Some((t, _, d)) = tree.nearest(p, f64::MAX) else { return (out, false) };
+        let nearest = d - 1.0001 * half;
+        let plain = nearest > 0.0
+            && largest >= SHORTEST * longest
+            && largest <= 1.05 * (least + wish.growth * nearest)
+            && nearest >= 0.8 * wish.rows * longest.max(0.5 * largest);
+        if plain {
+            if known.inside(&tree, p, d, square.is_some()) {
+                out.extend(cubes.map(|at| (pack(at), most as u32)));
+            }
+        } else {
+            for at in cubes {
+                visit(at, most, false, t, &of, &mut known, &mut out);
+            }
+        }
+        (out, plain)
     });
-    let mut leaves = Leaves(found.into_iter().flatten().collect());
+    let full: Vec<bool> = found.iter().map(|(out, plain)| *plain && !out.is_empty()).collect();
+    let mut leaves = Leaves(Places::with_capacity_and_hasher(found.iter().map(|x| x.0.len()).sum(), Default::default()));
+    leaves.0.extend(found.into_iter().flat_map(|x| x.0));
     halve(&mut leaves, most);
-    unpinch(&mut leaves, most);
+    // Whether a place is inside a block of nothing but cubes, whatever has become of them since
+    let wide = BLOCK * most;
+    let amid = |p: P| {
+        (0..3).all(|k| p[k] % wide != 0 && p[k] < end[k]) && {
+            let b = p.map(|x| x / wide);
+            full[(b[0] + blocks[0] * (b[1] + blocks[1] * b[2])) as usize]
+        }
+    };
+    unpinch(&mut leaves, most, &amid);
     if leaves.0.is_empty() {
         return None;
     }
@@ -338,6 +374,15 @@ pub fn fill(front: &Surface, wish: &Wish, square: Option<&Square>, points: &mut 
                     out.push((square_face(base, c), i as u32, Some(PATCH | square.unwrap().patch[side])));
                     continue;
                 }
+                // One alike is the usual case, and then there is nothing finer
+                let alike = step(at, axis, if up { c } else { -c });
+                if has(alike, c) {
+                    let j = number[&pack(alike)];
+                    if j > i as u32 {
+                        out.push((square_face(base, c), i as u32, Some(j)));
+                    }
+                    continue;
+                }
                 let split = finer(at, c, axis, up);
                 if split.contains(&true) {
                     // Finer cubes on part of the side have those faces; the rest stays as large as it can be
@@ -359,12 +404,7 @@ pub fn fill(front: &Surface, wish: &Wish, square: Option<&Square>, points: &mut 
                 let behind = step(at, axis, if up { c } else { -1 });
                 match leaves.over(behind, c, most) {
                     // One of two alike has the face, and the finer of two that differ
-                    Some((q, s)) => {
-                        let j = number[&pack(q)];
-                        if s > c || j > i as u32 {
-                            out.push((square_face(base, c), i as u32, Some(j)));
-                        }
-                    }
+                    Some((q, _)) => out.push((square_face(base, c), i as u32, Some(number[&pack(q)]))),
                     None => out.push((square_face(base, c), i as u32, None)),
                 }
             }
@@ -427,6 +467,9 @@ pub fn fill(front: &Surface, wish: &Wish, square: Option<&Square>, points: &mut 
         .filter(|x| x.1 != [0.0; 3])
         .collect();
     core.nudge.sort_unstable_by_key(|x| x.0);
+    if !edges {
+        return Some(core);
+    }
     // Edges, in two where a finer cube has a corner on them
     let mut lines: Vec<(u64, u64)> = par::ranges(list.len(), 1024, |r| {
         let mut out = vec![];
@@ -606,7 +649,8 @@ fn halve(leaves: &mut Leaves, most: i64) {
 }
 
 /// Take cubes away where the outside touches itself in an edge or a point.
-fn unpinch(leaves: &mut Leaves, most: i64) {
+/// Nothing can be missing round a point that is `amid` cubes from the start.
+fn unpinch(leaves: &mut Leaves, most: i64, amid: &(dyn Fn(P) -> bool + Sync)) {
     let one = |set: u8| -> bool {
         // The eight places round a point in one piece, going through faces
         if set == 0 {
@@ -633,8 +677,11 @@ fn unpinch(leaves: &mut Leaves, most: i64) {
     };
     let cubes: Vec<(u64, u32)> = leaves.0.iter().map(|(k, c)| (*k, *c)).collect();
     let mut corners: Vec<u64> =
-        par::ranges(cubes.len(), 1024, |r| cubes[r].iter().flat_map(|(k, c)| grid(unpack(*k), *c as i64, 2)).collect::<Vec<u64>>())
-            .concat();
+        par::ranges(cubes.len(), 1024, |r| {
+            let all = cubes[r].iter().flat_map(|(k, c)| grid(unpack(*k), *c as i64, 2));
+            all.filter(|k| !amid(unpack(*k))).collect::<Vec<u64>>()
+        })
+        .concat();
     drop(cubes);
     while !corners.is_empty() {
         par::sort(&mut corners);
