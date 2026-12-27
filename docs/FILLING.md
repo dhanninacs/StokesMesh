@@ -53,6 +53,20 @@ It is not a replacement for `cartesianMesh`, which cuts its hexahedra from a gri
 Take it where cells should stand square on curved walls and the part's shape has to be kept. Not for several bodies: the
 body behind a wall cannot have the same squares.
 
+## A large box of air or water
+
+For the flow round a body far from any wall, name the box's sides:
+
+```bash
+stokesmesh fill . --surface surface.stl --with poly-hexcore --walls body --layers 8 --first 1e-4 --square inlet,outlet,sides
+```
+
+The cubes then go right up to the box, instead of ending a few rows before it, and only the space round the body is filled
+with anything else. The box has to be square to the axes, whole (nothing may touch it, not even a ground the body stands on)
+and have one name at most on each of its six sides. Its own triangles are not used, so they may be as large as you like. The
+cubes are stretched by a few per cent where that makes a whole number of them fit. When the body is too near a side, the box
+is filled the usual way and the output says so.
+
 ## Several bodies
 
 Bodies that touch are filled together, each into its own region, and the walls between them have the same faces on both

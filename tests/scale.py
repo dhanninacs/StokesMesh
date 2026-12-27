@@ -3,6 +3,7 @@
 
     python3 scale.py work                                  # 0.25, 1, 5, 10, 25 and 50 million cells, all cores
     python3 scale.py work --millions 1 5 --meshers cartesianMesh --threads 1 4 8
+    python3 scale.py work --millions 1 2 4 --meshers cartesianMesh poly-hexcore hexcore    # one open flow, three ways
 
 A size is left out when it would need more than --memory of what the computer has, judged by the sizes before it, and a
 mesher stops at its first failure. Results go to work/scale.csv after every mesh, so nothing is lost by stopping.
@@ -27,7 +28,10 @@ from run_parts import HEAD
 
 WINDOWS = os.name == "nt"
 #: Each mesher's part, and its cells for one cube of the size asked for: only the first mesh is guessed with it.
-MESHERS = {"cartesianMesh": ("flow", 1.4), "tetMesh": ("pipe", 12.4), "pMesh": ("pipe", 3.0), "blocks": ("duct", 1.1)}
+MESHERS = {"cartesianMesh": ("flow", 1.4), "tetMesh": ("pipe", 12.4), "pMesh": ("pipe", 3.0), "blocks": ("duct", 1.1),
+           "poly-hexcore": ("flow", 1.2), "hexcore": ("flow", 1.4)}
+#: The ones that fill the space from a surface mesh, made first (its time is counted; Gmsh's memory is not).
+FILLS = ("poly-hexcore", "hexcore")
 
 
 def parts(folder):
@@ -123,21 +127,31 @@ def set_up(case, part, folder, size):
 def mesh(mesher, part, folder, case, size, threads, limit):
     """One mesh: what there is to write down of it."""
     set_up(case, part, folder, size)
+    before = 0.0
     if mesher == "blocks":
         words = ["stokesmesh", "blocks", ".", "--surface", "part.stl", "--size", f"{size:.9g}", "--most", 10**9]
+    elif mesher in FILLS:
+        # The sizes cartesianMesh is given: the whole one far out, an eighth of it on the body
+        words = ["stokesmesh", "surface-remesh", "part.stl", "-o", "even.stl", "--length", f"{size / 8:.9g}"]
+        _, before, _ = run([*words, "--on", "far", f"{size:.9g}"], case, "log.edges", threads, limit)
+        words = ["stokesmesh", "fill", ".", "--surface", "even.stl", "--with", mesher, "--walls", "body"]
+        words += ["--square", "far", "--largest", f"{size:.9g}", "--cores", threads]
     else:
         run(["surfaceFeatureEdges", "part.stl", "part.fms", "-angle", 30], case, "log.edges", 1, limit)
         words = [mesher]
     code, seconds, held = run(words, case, "log.mesh", threads, limit)
+    seconds += before
     row = {"size": f"{size:.6g}", "exit": code, "seconds": round(seconds, 1), "memory_GB": round(held / 1e9, 2)}
     if code == 0:
-        checked, took, _ = run(["checkMesh"], case, "log.check", 1, limit)
+        checked, took, _ = run(["stokesmesh", "check", "."], case, "log.check", threads, limit)
         log = (case / "log.check").read_text(errors="replace")
         cells = re.search(r"\n\s+cells:\s+(\d+)", log)
-        worst = re.search(r"non-orthogonality Max: ([\d.]+)", log)
+        worst = re.search(r"non-orthogonality Max: ([\d.]+) average: ([\d.]+)", log)
+        skew = re.search(r"[Ss]kewness = ([\d.]+)", log)
         row["cells"] = int(cells.group(1)) if cells else 0
         row["check"] = "OK" if "Mesh OK" in log else checked or "; ".join(re.findall(r"\*\*\*(.*)", log))[:160]
-        row["non_ortho"] = worst.group(1) if worst else ""
+        row["non_ortho"], row["average"] = worst.groups() if worst else ("", "")
+        row["skewness"] = skew.group(1) if skew else ""
         row["check_seconds"] = round(took, 1)
     else:
         row["check"] = " ".join((case / "log.mesh").read_text(errors="replace")[-300:].split())
@@ -159,7 +173,7 @@ def main():
     has = memory()
     host = f"{platform.system()} {platform.machine()}, {os.cpu_count()} threads, {has / 1e9:.0f} GB"
     print(host, flush=True)
-    names = "mesher threads wanted cells seconds memory_GB cells_per_second check non_ortho check_seconds size exit host".split()
+    names = "mesher threads wanted cells seconds memory_GB cells_per_second check non_ortho average skewness check_seconds size exit host".split()
     results = a.work / "scale.csv"
     new = not results.exists()
     with open(results, "a", newline="") as out:
@@ -187,7 +201,7 @@ def main():
                     out.flush()
                     print(
                         f"{mesher}, {threads} threads: {row.get('cells', 0):,} cells in {row['seconds']} s, "
-                        f"{row['memory_GB']} GB, {row['check']}",
+                        f"{row['memory_GB']} GB, {row['check']}, {row.get('non_ortho', '')} degrees at most",
                         flush=True,
                     )
                     if not a.keep:
