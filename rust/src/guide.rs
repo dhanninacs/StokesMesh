@@ -110,6 +110,11 @@ const TOOLS: &[Tool] = &[
         knobs: &[knob("--json", "", "lines to read", "as JSON")],
     },
     Tool {
+        name: "layers-seen",
+        does: "how many layers each wall has, how high the first is, and on how much of the wall",
+        knobs: &[knob("--json", "", "lines to read", "as JSON")],
+    },
+    Tool {
         name: "quality",
         does: "17 measures, their spread, and where each is worst",
         knobs: &[knob("--worst", "whole number", "5", "places for each"), knob("--json", "file", "printed", "where it goes")],
@@ -306,7 +311,7 @@ pub fn advise(mesh: &Mesh, json: bool) -> String {
             )
         };
         let rows: Vec<String> = list.iter().map(one).collect();
-        let _ = writeln!(s, "{{\"cells\": {}, \"sound\": {sound}, \"problems\": [{}{}]}}", mesh.n_cells(), if rows.is_empty() { "" } else { "\n" }, rows.join(",\n"));
+        let _ = writeln!(s, "{{\"cells\": {}, \"sound\": {sound}, \"walls\": {}, \"problems\": [{}{}]}}", mesh.n_cells(), crate::layered::report(mesh, true), if rows.is_empty() { "" } else { "\n" }, rows.join(",\n"));
         return s;
     }
     if list.is_empty() {
@@ -339,7 +344,7 @@ mod tests {
                 let words = crate::words_after(k.name).unwrap_or_else(|| panic!("there is no {}", k.name));
                 let bare = k.takes.is_empty();
                 // `advise --json` prints, so it takes nothing there
-                let right = if k.name == "--on" { words == 2 } else { words == !bare as usize || (t.name, k.name) == ("advise", "--json") };
+                let right = if k.name == "--on" { words == 2 } else { words == !bare as usize || k.name == "--json" && ["advise", "layers-seen"].contains(&t.name) };
                 assert!(right, "{} {}", t.name, k.name);
             }
         }

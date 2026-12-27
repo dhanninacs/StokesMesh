@@ -16,6 +16,7 @@ mod guide;
 mod gz;
 mod hdf5;
 mod improve;
+mod layered;
 mod lists;
 mod mesh;
 mod periodic;
@@ -50,6 +51,7 @@ Looking
                                                 face between two of constant/cellToRegion is a wall, as it is to the solver
   quality     [--worst n] [--json file]        17 measures, and where each is worst
   advise      [--json]                         what is wrong, where, and what to try
+  layers-seen [--json]                         how many layers each wall has, how high, and on how much of it
   commands    [name] [--json]                  the commands and options, what each does, for people and programs
   fit-check   --surface a.stl [--angle 30] [--within 0.1] [--stop]
                                                 whether the mesh follows the part's sharp edges, to a share of a cell
@@ -420,7 +422,7 @@ fn run() -> Result<()> {
     }
     let command = words.remove(0);
     // Bare --json prints: `advise` and `commands` have nothing else to say
-    let json = matches!(command.as_str(), "advise" | "commands") && words.iter().any(|w| w == "--json");
+    let json = matches!(command.as_str(), "advise" | "commands" | "layers-seen") && words.iter().any(|w| w == "--json");
     if json {
         words.retain(|w| w != "--json");
     }
@@ -506,6 +508,10 @@ fn run() -> Result<()> {
             // Handing back a large mesh piece by piece takes longer than leaving it to the system
             std::io::Write::flush(&mut std::io::stdout()).map_err(|e| e.to_string())?;
             std::process::exit(0)
+        }
+        "layers-seen" => {
+            println!("{}", layered::report(&mesh, json).trim_end());
+            Ok(())
         }
         "advise" => {
             print!("{}", guide::advise(&mesh, json));
