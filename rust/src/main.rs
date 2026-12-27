@@ -142,8 +142,9 @@ Surfaces (STL files instead of a case)
                                                 where: open holes, loose pieces, short edges, knife edges, cracks,
                                                 thin walls and narrow gaps. s is a hundredth of the part unless told
   surface-clean   a.stl -o b.stl [--merge t] [--holes w] [--pieces d] [--outer-only]
-                                                points within t made one, doubled triangles gone, openings up to w wide
-                                                closed, pieces up to d across gone, and what lies inside others
+                                                points within t made one, doubled triangles gone, seams whose edges do
+                                                not match stitched, openings up to w wide closed,
+                                                pieces up to d across gone, and what lies inside others
   surface-orient  a.stl -o b.stl                  all triangles facing the right way
   surface-wrap    a.stl -o b.stl --size h [--gap g [--box low high]] [--inside point]
                                                 a closed surface, with gaps up to g covered
@@ -1000,8 +1001,8 @@ fn on_surface(command: &str, args: &Args) -> Result<()> {
             }
             let turned = surface::orient(&mut new);
             println!(
-                "{} points merged, {} doubled triangles, {} small pieces and {} inside others gone, {} holes closed, {} left open, {turned} triangles turned round",
-                said.merged, said.doubled, said.pieces, said.inner, said.closed, said.open
+                "{} points merged, {} doubled triangles, {} small pieces and {} inside others gone, {} seams stitched, {} holes closed, {} left open, {turned} triangles turned round",
+                said.merged, said.doubled, said.pieces, said.inner, said.seams, said.closed, said.open
             );
             println!("The volume was {} and is {}", s.volume(), new.volume());
             return write(&new);
