@@ -400,6 +400,9 @@ fn fill_volume(case: &Path, args: &Args) -> Result<()> {
         println!("{turned} triangles faced the wrong way and were turned round");
     }
     fill::par::use_threads(args.count("--cores", 0)?);
+    if let Some(say) = skin::narrow(&surface) {
+        println!("{say}");
+    }
     let mut covered = None;
     if let (Some(name), Some(i)) = (args.get("--cover"), surface.names.iter().position(|n| n == "cover")) {
         if surface.names.iter().any(|n| n == name) {
@@ -1116,7 +1119,18 @@ fn on_surface(command: &str, args: &Args) -> Result<()> {
         }
         "surface-pinch" => {
             let (new, said) = pinch::pinch(&s, size("--size")?, args.number("--angle", 30.0)?);
-            println!("{} short edges and {} narrow faces closed, {} left", said.edges, said.narrow, said.left);
+            println!("{} short edges and {} narrow faces closed", said.edges, said.narrow);
+            println!("Under the size still: {} edges, {} narrow faces", said.short, said.thin);
+            if let Some(at) = said.crossings.first() {
+                return Err(format!(
+                    "The surface would pass through itself in {} places, first at {} {} {}. Try another --size, or surface-wrap",
+                    said.crossings.len(),
+                    at[0],
+                    at[1],
+                    at[2]
+                )
+                .into());
+            }
             println!("The volume was {} and is {}", s.volume(), new.volume());
             return write(&new);
         }
@@ -1157,6 +1171,9 @@ fn on_surface(command: &str, args: &Args) -> Result<()> {
             }
             if left > 0 {
                 println!("{left} pairs of triangles are folded onto each other");
+            }
+            if let Some(say) = skin::narrow(&new) {
+                println!("{say}");
             }
             return write(&new);
         }

@@ -187,6 +187,11 @@ stokesmesh surface-pinch part.stl -o part.stl --size 0.0002
 ```
 
 Closes up edges, steps and slivers smaller than the size and leaves the rest where it is; nothing moves further than the size.
+A move after which the surface would pass through itself or wrinkle is not made, so a few small edges can stay; it says how many.
+
+Before `fill`, use it twice: on the part, and on what `surface-remesh` made of it, with a quarter of its `--length`. On a made-up
+heat exchanger block with steps of 0.008 to 0.12 mm and a `--length` of 0.4 mm, 17 to 22 inside-out faces became none, and
+`fill` took 22 to 50 s instead of 4 to 7 minutes.
 Gaps between separate pieces are for `surface-wrap`.
 
 ## Cells along a tilted face

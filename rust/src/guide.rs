@@ -321,7 +321,7 @@ const RULES: &[Rule] = &[
         4.0,
         true,
         "skewed faces",
-        &["improve <case>", "improve <case> --join", "surface-pinch before surface-remesh: a tiny edge of the CAD model is a usual cause", "a shorter --on length there"],
+        &["improve <case>", "improve <case> --join", "surface-pinch before and after surface-remesh: a tiny edge of the CAD model is a usual cause", "a shorter --on length there"],
     ),
     (
         "non-orthogonality",
@@ -375,7 +375,7 @@ fn faults(mesh: &Mesh, g: &Geometry, cells: &quality::Cells) -> Vec<Fault> {
             limit: 0.2 * usual,
             at: g.cell_centre[small],
             near: near(g.cell_centre[small]),
-            tries: &["merge-cells <case> --near the place", "surface-pinch before surface-remesh"],
+            tries: &["merge-cells <case> --near the place", "surface-pinch before and after surface-remesh"],
         });
     }
     out
