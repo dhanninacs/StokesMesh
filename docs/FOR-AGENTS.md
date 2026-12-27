@@ -34,6 +34,7 @@ what was asked for.
 | A narrow place with one cell across | `--on` with a third of its width on the walls there |
 | Curves with corners | `--bend 15 --shortest l/5` |
 | Skewed faces at one spot | `surface-pinch` first; then `refill --around` that spot |
+| A dirty surface: holes, specks, cracks | `surface-details` says what is there, how large and where; `surface-clean --merge --holes --pieces` takes it away by size. Keep `--holes` below the inlets' width |
 | One bad cell left | `merge-cells --near` its place, or `merge-points --near` for a short edge; `check` again after each |
 | The same part, slightly different | `morph` moves, turns or scales one patch; the cells follow |
 | Slanted faces in corners | fewer `--layers`, or a smaller `--thickness` |

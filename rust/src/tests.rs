@@ -5,7 +5,7 @@ use crate::mesh::*;
 use crate::vec3::*;
 use crate::surface::{self, Surface, Tree};
 use crate::fill::{self, layers};
-use crate::{blocks, convert, couple, cut, edit, export, fit, improve, place, quads, quality, periodic, remesh, share, skin as folded, sweep, wrap};
+use crate::{blocks, convert, couple, cut, edit, export, fit, improve, place, quads, quality, periodic, remesh, share, skin as folded, sweep, tidy, wrap};
 
 /// A unit box of n x n x n cells with patches x0, x1 and sides.
 pub fn block(n: usize) -> Mesh {
@@ -311,6 +311,75 @@ fn together(a: &Surface, b: &Surface) -> Surface {
     out.triangles.extend(b.triangles.iter().map(|t| t.map(|p| p + n)));
     out.solid.extend(&b.solid);
     out
+}
+
+fn without(s: &Surface, gone: impl Fn(V3) -> bool) -> Surface {
+    let mut out = s.clone();
+    let stay: Vec<bool> = (0..s.triangles.len()).map(|t| !gone(mean(s.corners(t)))).collect();
+    out.triangles = s.triangles.iter().zip(&stay).filter(|x| *x.1).map(|x| *x.0).collect();
+    out.solid = s.solid.iter().zip(&stay).filter(|x| *x.1).map(|x| *x.0).collect();
+    out
+}
+
+#[test]
+fn holes_and_loose_pieces_are_found_and_cleaned() {
+    let mut speck = shifted(&skin(1), [0.0; 3]);
+    speck.points = speck.points.iter().map(|p| add(mul(*p, 0.05), [2.0, 0.0, 0.0])).collect();
+    let mut inside = skin(1);
+    inside.points = inside.points.iter().map(|p| add(mul(*p, 0.2), [0.4; 3])).collect();
+    // One square of the top open, 0.25 wide, and the whole of the side at x = 0, which is an inlet
+    let top = |c: V3| c[2] > 0.999 && c[0] > 0.25 && c[0] < 0.5 && c[1] > 0.25 && c[1] < 0.5;
+    let open = without(&skin(4), |c| top(c) || c[0] < 0.001);
+    let dirty = together(&together(&open, &speck), &inside);
+    let found = tidy::details(&dirty, &tidy::Limits { size: 0.1, angle: 20.0 });
+    let of = |kind: &str| found.iter().find(|f| f.kind == kind).unwrap().list.iter().map(|d| d.size).collect::<Vec<_>>();
+    let holes = of("open_holes");
+    assert!(holes.len() == 2 && (holes[0] - 0.25).abs() < 1e-9 && (holes[1] - 1.0).abs() < 1e-9, "{holes:?}");
+    assert_eq!((of("loose_pieces").len(), of("short_edges").len() >= 12, of("knife_edges").len()), (2, true, 0));
+    assert!((of("thin_walls")[0] - 0.05).abs() < 1e-3 && of("narrow_gaps").is_empty());
+
+    let wish = tidy::Wish { holes: 0.3, pieces: 0.1, outer_only: true, ..Default::default() };
+    let (new, said) = tidy::clean(&dirty, &wish);
+    assert_eq!((said.closed, said.open, said.pieces, said.inner), (1, 1, 1, 1));
+    assert_eq!(surface::check(&new).open_edges, 16);
+    let (new, _) = tidy::clean(&dirty, &tidy::Wish { holes: 2.0, ..wish });
+    closed(&new);
+    assert!((new.volume() - 1.0).abs() < 1e-12);
+    // The new triangles belong to the side round the hole
+    assert_eq!(new.triangles.len(), skin(4).triangles.len() - 32 + 14);
+}
+
+#[test]
+fn a_cracked_and_doubled_surface_is_made_one() {
+    // Every triangle by itself, its corners moved a little, and some of them there twice
+    let whole = skin(2);
+    let mut torn = Surface { names: whole.names.clone(), ..Default::default() };
+    for t in (0..whole.triangles.len()).chain(0..6) {
+        let n = torn.points.len() as u32;
+        for (k, p) in whole.corners(t).into_iter().enumerate() {
+            let x = ((t * 7 + k * 3) % 5) as f64 * 1e-4;
+            torn.points.push(if t < 6 { p } else { add(p, [x, -x, x]) });
+        }
+        torn.triangles.push([n, n + 1, n + 2]);
+        torn.solid.push(whole.solid[t]);
+    }
+    let (new, said) = tidy::clean(&torn, &tidy::Wish { merge: 0.01, ..Default::default() });
+    closed(&new);
+    assert_eq!((new.points.len(), new.triangles.len(), said.doubled, said.open), (26, 48, 6, 0));
+    assert!((new.volume() - 1.0).abs() < 0.01);
+    // A wedge of ten degrees is sharp, and what is cut out of a block by one is a crack
+    let y = 10f64.to_radians().tan();
+    let mut wedge = skin(1);
+    for p in &mut wedge.points {
+        p[1] *= p[0] * y;
+    }
+    let (wedge, _) = tidy::clean(&wedge, &tidy::Wish { merge: 1e-9, ..Default::default() });
+    let sharp = |s: &Surface, kind| tidy::details(s, &tidy::Limits { size: 0.01, angle: 20.0 }).into_iter().find(|f| f.kind == kind).unwrap().list;
+    let knives = sharp(&wedge, "knife_edges");
+    assert!(knives.len() == 1 && (knives[0].size - 10.0).abs() < 1e-6 && knives[0].at[0].abs() < 1e-12, "{knives:?}");
+    let mut out = wedge.clone();
+    out.triangles.iter_mut().for_each(|t| t.swap(0, 1));
+    assert_eq!(sharp(&out, "cracks").len(), 1);
 }
 
 fn closed(s: &Surface) {

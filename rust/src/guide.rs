@@ -37,6 +37,25 @@ const TOOLS: &[Tool] = &[
         knobs: &[knob("--json", "file", "printed", "where the result goes")],
     },
     Tool {
+        name: "surface-details",
+        does: "what is small, sharp or loose on a surface, how large and where, and what takes it away",
+        knobs: &[
+            knob("--size", "length", "a hundredth of the part", "edges, walls and gaps below it are listed"),
+            knob("--angle", "degrees", "20", "edges sharper than this are listed"),
+            knob("--most", "whole number", "20", "places of each kind"),
+        ],
+    },
+    Tool {
+        name: "surface-clean",
+        does: "points merged, doubled triangles dropped, small holes closed and small pieces gone, each by size",
+        knobs: &[
+            knob("--merge", "length", "off", "points nearer than this become one: closes cracks between faces"),
+            knob("--holes", "length", "off", "openings up to this wide are closed; inlets are wider"),
+            knob("--pieces", "length", "off", "pieces up to this large go: bolts, burrs, leftovers"),
+            knob("--outer-only", "", "off", "pieces inside others go, for flow round the outside"),
+        ],
+    },
+    Tool {
         name: "surface-wrap",
         does: "a closed surface round a leaky or overlapping one",
         knobs: &[
