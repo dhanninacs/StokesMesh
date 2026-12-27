@@ -400,7 +400,7 @@ pub struct Wish<'a> {
     pub check: Option<&'a Limits>,
     /// Make and check, but write nothing.
     pub dry: bool,
-    pub ascii: bool,
+    pub format: Format,
 }
 
 /// The pieces of a decomposed case, in order; none for a mesh in one piece.
@@ -414,7 +414,7 @@ pub fn multiply(case: &Path, out: &Path, wish: &Wish, say: &mut dyn FnMut(String
     let one = all.is_empty();
     let all = if one { vec![case.to_path_buf()] } else { all };
     // As long as numbers can be: more cells than one piece may hold is the point of it
-    let (mut cells, mut faults, mut volume) = (0u64, 0, 0.0);
+    let (mut cells, mut faces, mut faults, mut volume) = (0u64, 0u64, 0, 0.0);
     let mut open: BTreeMap<(i64, i64), Vec<(bool, Seam)>> = BTreeMap::new();
     for (i, piece) in all.iter().enumerate() {
         let mut mesh = Mesh::read(piece)?;
@@ -424,6 +424,7 @@ pub fn multiply(case: &Path, out: &Path, wish: &Wish, say: &mut dyn FnMut(String
         }
         let n = mesh.n_cells();
         cells += n as u64;
+        faces += mesh.faces.len() as u64;
         let mut told = format!("{n} cells, {} faces, {} points", mesh.faces.len(), mesh.points.len());
         if turned > 0 {
             told += &format!(", {turned} of them flat or turned over in a corner");
@@ -449,11 +450,7 @@ pub fn multiply(case: &Path, out: &Path, wish: &Wish, say: &mut dyn FnMut(String
         if !wish.dry {
             let to = if one { out.to_path_buf() } else { out.join(piece.file_name().unwrap()) };
             let dir = to.join("constant/polyMesh");
-            if wish.ascii {
-                mesh.write_to(&dir)?
-            } else {
-                mesh.write_binary(&dir)?
-            }
+            mesh.write_as(&dir, wish.format)?;
             // They say which cell of the whole each one was, and no longer do
             for old in ["cellProcAddressing", "faceProcAddressing", "pointProcAddressing", "boundaryProcAddressing"] {
                 let _ = std::fs::remove_file(dir.join(old));
@@ -476,8 +473,8 @@ pub fn multiply(case: &Path, out: &Path, wish: &Wish, say: &mut dyn FnMut(String
     }
     let sizes = if wish.check.is_some() { format!(", volume {volume:.9e}") } else { String::new() };
     say(format!("{cells} cells in all{sizes}"));
-    if cells > i32::MAX as u64 {
-        say("OpenFOAM needs 64-bit labels for this many (WM_LABEL_SIZE=64)".into());
+    if faces > i32::MAX as u64 {
+        say(format!("{faces} faces are more than OpenFOAM counts with 32-bit labels: build it with WM_LABEL_SIZE=64, and write with --labels 64"));
     }
     Ok(faults)
 }

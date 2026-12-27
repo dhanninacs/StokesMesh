@@ -130,6 +130,7 @@ const TOOLS: &[Tool] = &[
             knob("--check", "", "off", "check every piece, and that the pieces of a decomposed mesh fit"),
             knob("--dry", "", "off", "make and check, and write nothing"),
             knob("--ascii", "", "off", "text instead of OpenFOAM's binary format, three times the size"),
+            knob("--labels", "32 or 64", "32", "how long whole numbers are in the binary format: as OpenFOAM was built"),
         ],
     },
     Tool {

@@ -107,7 +107,7 @@ Swept meshes (cartesian2DMesh runs between the two)
 The whole mesh
   move        [--scale s|x,y,z] [--turn axis degrees [--about point]] [--by x,y,z]
               [--mirror normal [--about point]]
-  multiply    [--levels 1] [--check] [--dry] [--ascii]
+  multiply    [--levels 1] [--check] [--dry] [--ascii | --labels 32|64]
                                                 every cell split at its corners, a cube into eight: a very large mesh from
                                                 a small one. After decomposePar the pieces are done one at a time, so
                                                 only one has to fit in memory. --dry makes and checks, and writes nothing
@@ -189,7 +189,7 @@ fn words_after(option: &str) -> Option<usize> {
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
         | "--fluent" | "--cgns" | "--non-orthogonality" | "--skewness" | "--pyramid" | "--passes" | "--around"
         | "--hold" | "--within" | "--wall" | "--regions" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--radius" | "--to" | "--first" | "--zones" | "--most" | "--symmetry" | "--cores" | "--mark" | "--flat"
-        | "--with" | "--bare" | "--cover" | "--gmsh" | "--growth" | "--largest" | "--near" | "--merge" | "--holes" | "--pieces" | "--levels" => 1,
+        | "--with" | "--bare" | "--cover" | "--gmsh" | "--growth" | "--largest" | "--near" | "--merge" | "--holes" | "--pieces" | "--levels" | "--labels" => 1,
         _ => return None,
     })
 }
@@ -525,7 +525,12 @@ fn run() -> Result<()> {
             times: args.count("--levels", 1)?,
             check: (args.has("--check") || args.has("--dry")).then_some(&limits),
             dry: args.has("--dry"),
-            ascii: args.has("--ascii"),
+            format: match (args.has("--ascii"), args.count("--labels", 32)?) {
+                (true, _) => mesh::Format::Text,
+                (_, 32) => mesh::Format::Binary,
+                (_, 64) => mesh::Format::Wide,
+                _ => return Err("--labels is 32 or 64, as OpenFOAM was built".into()),
+            },
         };
         let to = args.get("-o").map_or(case.clone(), PathBuf::from);
         return match multiply::multiply(&case, &to, &wish, &mut |line| println!("{line}"))? {

@@ -233,15 +233,16 @@ impl Mesh {
     }
 
     pub fn write_to(&self, dir: &Path) -> Result<()> {
-        self.write_as(dir, false)
+        self.write_as(dir, Format::Text)
     }
 
-    /// The long lists as the bytes a computer keeps, as OpenFOAM's binary format has them: a third of the size.
-    pub fn write_binary(&self, dir: &Path) -> Result<()> {
-        self.write_as(dir, true)
-    }
-
-    fn write_as(&self, dir: &Path, binary: bool) -> Result<()> {
+    pub fn write_as(&self, dir: &Path, format: Format) -> Result<()> {
+        let binary = format != Format::Text;
+        let bits = if format == Format::Wide { 64 } else { 32 };
+        let label = |s: &mut Vec<u8>, x: u32| match format {
+            Format::Wide => s.extend((x as u64).to_le_bytes()),
+            _ => s.extend(x.to_le_bytes()),
+        };
         fs::create_dir_all(dir).map_err(|e| format!("Cannot make {}: {e}", dir.display()))?;
         for old in ["cellZones", "faceZones", "pointZones", "cellLevel", "pointLevel", "level0Edge", "surfaceIndex"] {
             let _ = fs::remove_file(dir.join(old));
@@ -252,6 +253,7 @@ impl Mesh {
         if binary {
             save_raw(
                 dir,
+                bits,
                 "points",
                 "vectorField",
                 "",
@@ -261,12 +263,13 @@ impl Mesh {
             )?;
             save_raw(
                 dir,
+                bits,
                 "faces",
                 "faceCompactList",
                 "",
                 &[
-                    (self.faces.offset.len(), &|s, i| s.extend((self.faces.offset[i] as u32).to_le_bytes())),
-                    (self.faces.points.len(), &|s, i| s.extend(self.faces.points[i].to_le_bytes())),
+                    (self.faces.offset.len(), &|s, i| label(s, self.faces.offset[i] as u32)),
+                    (self.faces.points.len(), &|s, i| label(s, self.faces.points[i])),
                 ],
             )?;
         } else {
@@ -297,7 +300,7 @@ impl Mesh {
         );
         for (name, list) in [("owner", &self.owner), ("neighbour", &self.neighbour)] {
             if binary {
-                save_raw(dir, name, "labelList", &note, &[(list.len(), &|s, i| s.extend(list[i].to_le_bytes()))])?;
+                save_raw(dir, bits, name, "labelList", &note, &[(list.len(), &|s, i| label(s, list[i]))])?;
                 continue;
             }
             save_list(dir, name, "labelList", &note, list.len(), |s, i| {
@@ -386,10 +389,19 @@ fn save_list(dir: &Path, name: &str, class: &str, note: &str, n: usize, one: imp
 /// Writes one thing of a list as bytes.
 type Raw<'a> = &'a (dyn Fn(&mut Vec<u8>, usize) + Sync);
 
+/// How the long lists of a mesh are written. In binary they take a third of the size, and OpenFOAM reads labels only as
+/// long as those it was built with: 32 bits unless built with WM_LABEL_SIZE=64, which is what `Wide` is for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Format {
+    Text,
+    Binary,
+    Wide,
+}
+
 /// Lists one after the other in binary: how many, and their bytes between brackets.
-fn save_raw(dir: &Path, name: &str, class: &str, note: &str, lists: &[(usize, Raw)]) -> Result<()> {
+fn save_raw(dir: &Path, bits: usize, name: &str, class: &str, note: &str, lists: &[(usize, Raw)]) -> Result<()> {
     const SOME: usize = 1 << 20;
-    let note = format!("    arch        \"LSB;label=32;scalar=64\";\n{note}");
+    let note = format!("    arch        \"LSB;label={bits};scalar=64\";\n{note}");
     save_as("binary", dir, name, class, &note, &mut |file| {
         for (n, one) in lists {
             write!(file, "{n}\n")?;

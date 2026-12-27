@@ -76,6 +76,13 @@ fn files_come_back_the_same() {
     m.face_zones.insert("cut".into(), vec![(1, false), (3, true)]);
     m.write(&dir).unwrap();
     let back = Mesh::read(&dir).unwrap();
+    for format in [Format::Binary, Format::Wide] {
+        m.write_as(&dir.join("constant/polyMesh"), format).unwrap();
+        let back = Mesh::read(&dir).unwrap();
+        assert_eq!((&back.points, &back.faces.points, &back.faces.offset), (&m.points, &m.faces.points, &m.faces.offset));
+        assert_eq!((&back.owner, &back.neighbour, &back.patches), (&m.owner, &m.neighbour, &m.patches));
+        assert_eq!((&back.cell_zones, &back.face_zones), (&m.cell_zones, &m.face_zones));
+    }
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!((back.points, back.faces.points, back.owner, back.neighbour), (m.points, m.faces.points, m.owner, m.neighbour));
     assert_eq!((back.patches, back.cell_zones, back.face_zones), (m.patches, m.cell_zones, m.face_zones));
@@ -1615,7 +1622,7 @@ fn pieces_split_one_at_a_time_fit() {
         half(&m, me).write(&dir.join(format!("processor{me}"))).unwrap();
     }
     let limits = crate::check::Limits { non_orthogonality: 70.0, skewness: 4.0, regions: vec![] };
-    let wish = multiply::Wish { times: 2, check: Some(&limits), dry: false, ascii: false };
+    let wish = multiply::Wish { times: 2, check: Some(&limits), dry: false, format: Format::Binary };
     let mut said = vec![];
     assert_eq!(multiply::multiply(&dir, &dir.join("new"), &wish, &mut |l| said.push(l)).unwrap(), 0, "{said:?}");
     assert!(said.iter().any(|l| l == "All 1 boundaries between pieces match, face by face"), "{said:?}");
