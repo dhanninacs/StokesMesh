@@ -12,9 +12,11 @@ mod edit;
 mod export;
 mod fill;
 mod fit;
+mod guide;
 mod gz;
 mod hdf5;
 mod improve;
+mod layered;
 mod lists;
 mod mesh;
 mod periodic;
@@ -48,6 +50,9 @@ Looking
                                                 what checkMesh checks without options, in its words, on all cores. With --regions-apart a
                                                 face between two of constant/cellToRegion is a wall, as it is to the solver
   quality     [--worst n] [--json file]        17 measures, and where each is worst
+  advise      [--json]                         what is wrong, where, and what to try
+  layers-seen [--json]                         how many layers each wall has, how high, and on how much of it
+  commands    [name] [--json]                  the commands and options, what each does, for people and programs
   fit-check   --surface a.stl [--angle 30] [--within 0.1] [--stop]
                                                 whether the mesh follows the part's sharp edges, to a share of a cell
 
@@ -67,8 +72,8 @@ Cells
   keep        --cell-zone name | --box low high   [--patch name]
 
 From a surface mesh that stays as it is (Gmsh fills the space; it has to be on the PATH)
-  fill        <case> --surface a.stl [--with tetrahedra | hexcore | polyhedra | poly-hexcore] [--walls a,b]
-              [--symmetry c,d] [--only-surface]   the second writes the surface mesh alone, to look at
+  fill        <case> --surface a.stl [--with tetrahedra | hexcore | polyhedra | poly-hexcore | hexahedra]
+              [--walls a,b] [--symmetry c,d] [--only-surface]   the second writes the surface mesh alone, to look at
               [--bare e,f] [--cover name]   walls without layers; the name for openings that surface-wrap covered
               [--layers n --first h1 [--ratio 1.2 | --thickness t]]   layers on the walls; they run out where they do not fit
               [--largest h] [--growth 0.3] [--rows 2]   cubes: the largest, how fast they grow, cells between them and the walls
@@ -132,6 +137,7 @@ Surfaces (STL files instead of a case)
   surface-leak    a.stl --size h --inside point [--json file]   the widest way out, and how wide
   surface-remesh  a.stl -o b.stl --length l [--angle 30] [--bend degrees [--shortest s]] [--passes 6]
                   [--on solid length ...] [--growth 0.3]   other lengths on some solids, growing away from them
+                  [--quads]                    triangles in pairs as squares, for fill --with hexahedra
   surface-pinch   a.stl -o b.stl --size s [--angle 30]   edges and faces narrower than s closed up
   surface-align   a.stl -o b.stl --patch name   turned so that this flat patch faces along an axis; then mesh, then
   align-back      <case> --surface b.stl        turns the mesh to where the part was
@@ -415,7 +421,16 @@ fn run() -> Result<()> {
         return Ok(());
     }
     let command = words.remove(0);
+    // Bare --json prints: `advise` and `commands` have nothing else to say
+    let json = matches!(command.as_str(), "advise" | "commands" | "layers-seen") && words.iter().any(|w| w == "--json");
+    if json {
+        words.retain(|w| w != "--json");
+    }
     let args = Args::parse(words)?;
+    if command == "commands" {
+        print!("{}", guide::commands(HELP, args.plain.first().map(String::as_str), json)?);
+        return Ok(());
+    }
     if command.starts_with("surface-") || command == "sweep-prepare" {
         return on_surface(&command, &args);
     }
@@ -493,6 +508,14 @@ fn run() -> Result<()> {
             // Handing back a large mesh piece by piece takes longer than leaving it to the system
             std::io::Write::flush(&mut std::io::stdout()).map_err(|e| e.to_string())?;
             std::process::exit(0)
+        }
+        "layers-seen" => {
+            println!("{}", layered::report(&mesh, json).trim_end());
+            Ok(())
+        }
+        "advise" => {
+            print!("{}", guide::advise(&mesh, json));
+            Ok(())
         }
         "quality" => {
             let text = quality::report(&mesh, args.count("--worst", 5)?);
@@ -890,10 +913,10 @@ fn on_surface(command: &str, args: &Args) -> Result<()> {
             match wrap::leak(&grid, inside)? {
                 None => format!("{{\"open\": false, \"none_wider_than\": {h}}}\n"),
                 Some(l) => format!(
-                    "{{\"open\": true, \"width\": {}, \"narrowest\": {}, \"way\": [{}]}}\n",
+                    "{{\"open\": true, \"width\": {}, \"narrowest\": {}, \"way\": [\n{}]}}\n",
                     l.width,
                     list(l.narrowest),
-                    l.way.iter().map(|p| list(*p)).collect::<Vec<_>>().join(", ")
+                    l.way.iter().map(|p| list(*p)).collect::<Vec<_>>().join(",\n")
                 ),
             }
         }

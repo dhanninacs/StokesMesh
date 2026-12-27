@@ -26,6 +26,8 @@
   touch share the faces between them. See [Filling from a surface mesh](docs/FILLING.md).
 - **`stokesmesh`.** A tool for finished meshes and STL surfaces: improve, convert, repeat, mirror, extrude,
   cut along a plane, thin plates, periodic sides, wrap, remesh, export.
+- **Steered by programs.** `stokesmesh commands --json` says what there is to change, `stokesmesh advise --json` what is
+  wrong, where, and what to try. See [For agents and scripts](docs/FOR-AGENTS.md).
 - **A quick mesh check.** `stokesmesh check` makes the checks `checkMesh` makes without options, in the same words, on all
   cores: seconds for a mesh of twenty million cells.
 - **Bodies that share their faces.** `stokesmesh share` meshes a flow and its solids as one and cuts them apart, so both
@@ -57,7 +59,8 @@ stokesmesh improve .                              # moves points where the mesh 
 checkMesh
 ```
 
-[docs/SETTINGS.md](docs/SETTINGS.md) lists what is new in `meshDict`.
+[docs/SETTINGS.md](docs/SETTINGS.md) lists what is new in `meshDict`. [docs/SCALING.md](docs/SCALING.md) has
+times and memory up to 50 million cells.
 
 ## What differs from cfMesh-OpenFOAM13
 
