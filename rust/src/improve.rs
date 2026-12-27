@@ -1,9 +1,11 @@
 //! Making a finished mesh better by moving points, only where it is bad.
 
 use crate::build::*;
+use crate::fill::assemble::{Parts, PATCH};
+use crate::fill::par;
 use crate::mesh::*;
 use crate::vec3::*;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
@@ -76,17 +78,79 @@ fn middle_of(faces: impl Iterator<Item = (V3, V3)> + Clone) -> (V3, f64) {
     (if v.abs() > 1e-300 { mul(m, 1.0 / v) } else { middle }, v)
 }
 
+/// The cells round every point, one list after the other.
+#[derive(Default)]
+struct Around {
+    start: Vec<usize>,
+    list: Vec<u32>,
+}
+
+impl Around {
+    fn new(mesh: &Mesh, cells: &[Vec<(u32, bool)>]) -> Around {
+        let points: Vec<(Vec<u32>, Vec<usize>)> = par::ranges(cells.len(), 1024, |r| {
+            let (mut all, mut many, mut own) = (vec![], vec![], vec![]);
+            for cell in &cells[r] {
+                own.clear();
+                own.extend(cell.iter().flat_map(|(f, _)| &mesh.faces[*f as usize]));
+                own.sort_unstable();
+                own.dedup();
+                all.extend(&own);
+                many.push(own.len());
+            }
+            (all, many)
+        });
+        let mut start = vec![0; mesh.points.len() + 1];
+        for p in points.iter().flat_map(|x| &x.0) {
+            start[*p as usize + 1] += 1;
+        }
+        for p in 0..mesh.points.len() {
+            start[p + 1] += start[p];
+        }
+        let mut next = start.clone();
+        let mut list = vec![0; start[mesh.points.len()]];
+        let mut c = 0;
+        for (all, many) in points {
+            let mut all = all.into_iter();
+            for n in many {
+                for p in all.by_ref().take(n) {
+                    list[next[p as usize]] = c;
+                    next[p as usize] += 1;
+                }
+                c += 1;
+            }
+        }
+        Around { start, list }
+    }
+
+    fn of(&self, p: u32) -> &[u32] {
+        &self.list[self.start[p as usize]..self.start[p as usize + 1]]
+    }
+}
+
 struct Work<'a> {
     mesh: &'a Mesh,
     points: Vec<V3>,
     cells: Vec<Vec<(u32, bool)>>,
-    around: Vec<Vec<u32>>,
+    around: Around,
     centre: Vec<V3>,
     volume: Vec<f64>,
     limits: Limits,
 }
 
-impl Work<'_> {
+impl<'a> Work<'a> {
+    /// Enough to look at faces; `cells` and `around` are for later.
+    fn new(mesh: &'a Mesh, g: &Geometry, limits: Limits) -> Work<'a> {
+        Work {
+            mesh,
+            points: mesh.points.clone(),
+            cells: vec![],
+            around: Around::default(),
+            centre: g.cell_centre.clone(),
+            volume: g.cell_volume.clone(),
+            limits,
+        }
+    }
+
     fn cell(&self, c: u32) -> (V3, f64) {
         let faces: Vec<(V3, V3)> = self.cells[c as usize]
             .iter()
@@ -96,6 +160,12 @@ impl Work<'_> {
             })
             .collect();
         middle_of(faces.iter().copied())
+    }
+
+    /// All faces that are over the limits.
+    fn bad(&self) -> Vec<u32> {
+        let over = |r: std::ops::Range<usize>| r.filter(|f| self.fault(*f) > 0.0).map(|f| f as u32).collect::<Vec<u32>>();
+        par::ranges(self.mesh.faces.len(), 1024, over).concat()
     }
 
     /// How far a face is over the limits. Zero is good.
@@ -109,15 +179,15 @@ impl Work<'_> {
 
     fn faces_near(&self, p: u32) -> Vec<u32> {
         let mut faces: Vec<u32> =
-            self.around[p as usize].iter().flat_map(|c| self.cells[*c as usize].iter().map(|f| f.0)).collect();
+            self.around.of(p).iter().flat_map(|c| self.cells[*c as usize].iter().map(|f| f.0)).collect();
         faces.sort_unstable();
         faces.dedup();
         faces
     }
 
     fn refresh(&mut self, p: u32) {
-        for i in 0..self.around[p as usize].len() {
-            let c = self.around[p as usize][i];
+        for i in 0..self.around.of(p).len() {
+            let c = self.around.of(p)[i];
             (self.centre[c as usize], self.volume[c as usize]) = self.cell(c);
         }
     }
@@ -164,7 +234,7 @@ enum Side {
 
 impl<'a> Near<'a> {
     fn new(work: &'a Work<'a>, point: u32) -> Near<'a> {
-        let own = &work.around[point as usize];
+        let own = work.around.of(point);
         let list = work.faces_near(point);
         let side = |c: Option<&u32>| match c {
             None => Side::None,
@@ -250,6 +320,19 @@ impl<'a> Near<'a> {
         n
     }
 
+    /// How narrow the narrowest face at the point is, by its area and its way round, with the point at `q`: 0.06 for a
+    /// square, nothing for one that is flattened to a line. `cost` has to have been asked for the same place before.
+    fn narrowest(&self, q: V3) -> f64 {
+        let at = |p: u32| if p == self.point { q } else { self.work.points[p as usize] };
+        let own = self.faces.iter().zip(&self.shape).filter(|(f, _)| f.2);
+        own.map(|((f, _, _), shape)| {
+            let k = &self.work.mesh.faces[*f as usize];
+            let round: f64 = (0..k.len()).map(|i| dist(at(k[i]), at(k[(i + 1) % k.len()]))).sum();
+            norm(shape.1) / (round * round).max(1e-300)
+        })
+        .fold(f64::MAX, f64::min)
+    }
+
     /// A better place for the point, looked for in steps that get smaller.
     fn settle(&mut self, hold: &Hold, pass: usize) -> Option<V3> {
         let start = self.work.points[self.point as usize];
@@ -259,13 +342,15 @@ impl<'a> Near<'a> {
         }
         // Faces that are turned over and parts of faces that are, in one number: it may only go down
         let mut cost = (folds + self.turned(start), sum);
-        let reach = self
-            .faces
-            .iter()
-            .flat_map(|f| self.work.mesh.faces[f.0 as usize].iter())
-            .filter(|q| **q != self.point)
-            .map(|q| dist(self.work.points[*q as usize], start))
-            .fold(f64::MAX, f64::min);
+        let others: BTreeSet<u32> =
+            self.faces.iter().flat_map(|f| &self.work.mesh.faces[f.0 as usize]).copied().filter(|q| *q != self.point).collect();
+        let others: Vec<V3> = others.iter().map(|q| self.work.points[*q as usize]).collect();
+        let nearest = |p: V3| others.iter().map(|q| dist(*q, p)).fold(f64::MAX, f64::min);
+        let reach = nearest(start);
+        // No nearer to another point than this, or faces and cells shrink to nothing, which no angle shows
+        let least = reach.min(0.02 * others.iter().map(|q| dist(*q, start)).sum::<f64>() / others.len() as f64);
+        // Nor may a face become a line: on a wall all its corners could slide onto the same edge
+        let narrow = self.narrowest(start).min(1e-5);
         let mut step = 0.3 * reach / (1.0 + pass as f64 * 0.3);
         let mut here = start;
         // A step has to be worth it, or a point creeps along a flat stretch of the cost for ever
@@ -282,7 +367,7 @@ impl<'a> Near<'a> {
                 let less = |c: Cost, than: Cost| c.0 < than.0 || (c.0 == than.0 && c.1 < than.1 * (1.0 - 1e-3));
                 let c = self.cost(q, best.0);
                 // The parts take longer to count, so only where they decide
-                if less(c, best.0) {
+                if less(c, best.0) && nearest(q) >= least && self.narrowest(q) >= narrow {
                     let c = (c.0 + self.turned(q), c.1);
                     if less(c, best.0) {
                         best = (c, q);
@@ -350,21 +435,31 @@ pub struct Outcome {
     pub bad_before: usize,
     pub bad_after: usize,
     pub moved: usize,
+    /// Cells that went into a neighbour or were divided.
+    pub changed: usize,
+    /// Faces still turned over.
+    pub folded: usize,
 }
 
 /// Move points near faces that are over the limits until they are not, or until nothing helps. Points on the boundary
 /// slide along it; those on edges, corners and between patches stay where they are, and so do those on a patch that
 /// `held` says to leave.
 pub fn improve(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch) -> bool) -> Outcome {
+    improve_at(mesh, limits, limits, passes, held)
+}
+
+/// The same with limits of their own for the faces to look for.
+fn improve_at(mesh: &Mesh, start: Limits, limits: Limits, passes: usize, held: impl Fn(&Patch) -> bool) -> Outcome {
     let g = mesh.geometry();
-    let cells = mesh.cells();
-    let mut around: Vec<Vec<u32>> = vec![vec![]; mesh.points.len()];
-    for (c, cell) in cells.iter().enumerate() {
-        let points: BTreeSet<u32> = cell.iter().flat_map(|(f, _)| mesh.faces[*f as usize].iter().copied()).collect();
-        for p in points {
-            around[p as usize].push(c as u32);
-        }
+    let mut w = Work::new(mesh, &g, start);
+    let mut bad = w.bad();
+    let bad_before = bad.len();
+    if bad.is_empty() {
+        return Outcome { mesh: mesh.clone(), bad_before, bad_after: 0, moved: 0, changed: 0, folded: 0 };
     }
+    w.limits = limits;
+    w.cells = mesh.cells();
+    w.around = Around::new(mesh, &w.cells);
     let mut on: HashMap<u32, Vec<u32>> = HashMap::new();
     for f in mesh.n_internal()..mesh.faces.len() {
         for p in &mesh.faces[f] {
@@ -401,17 +496,6 @@ pub fn improve(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch)
         Hold::Slides(triangles)
     };
 
-    let mut w = Work {
-        mesh,
-        points: mesh.points.clone(),
-        cells,
-        around,
-        centre: g.cell_centre.clone(),
-        volume: g.cell_volume.clone(),
-        limits,
-    };
-    let mut bad: Vec<u32> = (0..mesh.faces.len() as u32).filter(|f| w.fault(*f as usize) > 0.0).collect();
-    let bad_before = bad.len();
     let mut moved: HashSet<u32> = HashSet::new();
     let mut holds: HashMap<u32, Hold> = HashMap::new();
     for pass in 0..passes {
@@ -438,8 +522,8 @@ pub fn improve(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch)
             if matches!(holds[&p], Hold::Fixed) {
                 continue;
             }
-            let own = &w.around[p as usize];
-            let mut wide: Vec<u32> = own.clone();
+            let own = w.around.of(p);
+            let mut wide: Vec<u32> = own.to_vec();
             for c in own {
                 for (f, _) in &w.cells[*c as usize] {
                     wide.push(mesh.owner[*f as usize]);
@@ -468,7 +552,7 @@ pub fn improve(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch)
         for turn in turns {
             let new = {
                 let (w, holds) = (&w, &holds);
-                crate::fill::par::ranges(turn.len(), 4, |r| {
+                par::ranges(turn.len(), 4, |r| {
                     r.map(|i| Near::new(w, turn[i]).settle(&holds[&turn[i]], pass)).collect::<Vec<_>>()
                 })
             };
@@ -486,14 +570,352 @@ pub fn improve(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch)
         for p in &moved {
             look.extend(w.faces_near(*p));
         }
+        w.limits = start;
         bad = look.into_iter().filter(|f| w.fault(*f as usize) > 0.0).collect();
+        w.limits = limits;
         if !any {
             break;
         }
     }
+    let folded = bad.iter().filter(|f| w.folded(&[**f]) > 0).count();
     let mut new = mesh.clone();
     new.points = std::mem::take(&mut w.points);
-    Outcome { mesh: new, bad_before, bad_after: bad.len(), moved: moved.len() }
+    Outcome { mesh: new, bad_before, bad_after: bad.len(), moved: moved.len(), changed: 0, folded }
+}
+
+/// For cells at these faces, the worst first, the neighbours that may go into them because the two together are better
+/// than they were apart: by neighbour the cell it goes into.
+fn partners(w: &mut Work, bad: impl Iterator<Item = u32>) -> Vec<Option<u32>> {
+    let mut with: Vec<Option<u32>> = vec![None; w.cells.len()];
+    let mut taken = vec![false; w.cells.len()];
+    for f in bad {
+        let sides = [Some(w.mesh.owner[f as usize]), w.mesh.neighbour.get(f as usize).copied()];
+        let mut best: Option<((usize, f64), u32, u32)> = None;
+        for c in sides.into_iter().flatten().filter(|c| !taken[*c as usize]) {
+            let next: BTreeSet<u32> = w.cells[c as usize]
+                .iter()
+                .filter_map(|(f, out)| w.mesh.neighbour.get(*f as usize).map(|n| if *out { *n } else { w.mesh.owner[*f as usize] }))
+                .filter(|n| !taken[*n as usize])
+                .collect();
+            for n in next {
+                let mine: BTreeSet<u32> = w.cells[c as usize].iter().map(|x| x.0).collect();
+                let theirs: BTreeSet<u32> = w.cells[n as usize].iter().map(|x| x.0).collect();
+                let all: Vec<u32> = mine.union(&theirs).copied().collect();
+                let before = w.cost(&all);
+                let kept = [w.centre[c as usize], w.centre[n as usize]];
+                let sizes = [w.volume[c as usize], w.volume[n as usize]];
+                let whole = std::mem::take(&mut w.cells[c as usize]);
+                w.cells[c as usize] =
+                    whole.iter().chain(&w.cells[n as usize]).filter(|x| !(mine.contains(&x.0) && theirs.contains(&x.0))).copied().collect();
+                let (centre, volume) = w.cell(c);
+                w.cells[c as usize] = whole;
+                (w.centre[c as usize], w.centre[n as usize]) = (centre, centre);
+                (w.volume[c as usize], w.volume[n as usize]) = (volume, volume);
+                let left: Vec<u32> = mine.symmetric_difference(&theirs).copied().collect();
+                let after = w.cost(&left);
+                [w.centre[c as usize], w.centre[n as usize]] = kept;
+                [w.volume[c as usize], w.volume[n as usize]] = sizes;
+                let less = |a: (usize, f64), b: (usize, f64)| a.0 < b.0 || (a.0 == b.0 && a.1 < b.1);
+                if less(after, (before.0, 0.8 * before.1)) && best.map_or(true, |b| less(after, b.0)) {
+                    best = Some((after, c, n));
+                }
+            }
+        }
+        if let Some((_, c, n)) = best {
+            with[n as usize] = Some(c);
+            // What was weighed holds only while the cells round the two stay as they are
+            for x in [c, n] {
+                for (f, _) in &w.cells[x as usize] {
+                    taken[w.mesh.owner[*f as usize] as usize] = true;
+                    if let Some(o) = w.mesh.neighbour.get(*f as usize) {
+                        taken[*o as usize] = true;
+                    }
+                }
+            }
+        }
+    }
+    with
+}
+
+/// As `improve`, and where moving points leaves faces that no solver should get, turned over or skewed, their cells go
+/// into a neighbour, or are divided if that does not help. Faces on the boundary stay as they are. For meshes without
+/// named sets of cells or faces.
+pub fn repair(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch) -> bool) -> Outcome {
+    let unfit = Limits { non_orthogonality: 85.0, pyramid: 1e-300, ..limits };
+    let mut done = improve(mesh, limits, passes, &held);
+    if done.bad_after == 0 {
+        return done;
+    }
+    let mut best = (usize::MAX, usize::MAX);
+    let mut now = done.mesh.clone();
+    let (mut changed, mut idle) = (0, 0);
+    while idle < 4 {
+        let Some((mesh, many)) = join_unfit(&now, unfit, limits).or_else(|| divide_folded(&now, unfit, &held)) else { break };
+        changed += many;
+        let next = improve_at(&mesh, unfit, limits, passes, &held);
+        now = next.mesh;
+        idle += 1;
+        if (next.folded, next.bad_after) < best {
+            best = (next.folded, next.bad_after);
+            (done.mesh, done.changed, done.folded, idle) = (now.clone(), changed, next.folded, 0);
+        }
+    }
+    if done.changed > 0 {
+        done.bad_after = Work::new(&done.mesh, &done.mesh.geometry(), limits).bad().len();
+    }
+    done
+}
+
+/// The point that sees all these planes, each a point and the unit normal out of the cell, from as far inside as can be
+/// found, and how far that is.
+fn inmost(planes: &[(V3, V3)], start: V3) -> (V3, f64) {
+    let nearest = |p: V3| planes.iter().map(|(c, n)| (dot(*n, sub(*c, p)), *n)).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+    let mut step = planes.iter().map(|(c, _)| dist(*c, start)).fold(0.0, f64::max);
+    let (mut p, mut best) = (start, (start, nearest(start).0));
+    // Away from the nearest plane every time, better or not: in a narrow corner no single step is
+    for _ in 0..4000 {
+        p = sub(p, mul(nearest(p).1, step));
+        let depth = nearest(p).0;
+        if depth > best.1 {
+            best = (p, depth);
+        }
+        step *= 0.996;
+    }
+    best
+}
+
+/// A face of a cell or of several taken as one: its number, whether it points out as it is, its corners looking out.
+type Outer = (u32, bool, Vec<u32>);
+
+/// Some cells divided into pieces that all meet in one point.
+#[derive(Default)]
+struct Pieces {
+    /// Faces as they were, and the piece each belongs to now.
+    kept: Vec<(u32, bool, usize)>,
+    /// Between two pieces, pointing out of the first.
+    between: Vec<([u32; 3], usize, usize)>,
+    /// Parts of faces on the boundary.
+    cut: Vec<(u32, [u32; 3], usize)>,
+    many: usize,
+}
+
+impl Pieces {
+    /// One piece for every face without the point `top`. Faces that have it are cut there if `cut` allows it; otherwise
+    /// the pieces along them become one.
+    fn new(faces: &[Outer], top: u32, cut: impl Fn(u32) -> bool) -> Pieces {
+        let ends = |k: &[u32]| (0..k.len()).map(|i| (k[i], k[(i + 1) % k.len()])).collect::<Vec<_>>();
+        let (at_top, others): (Vec<&Outer>, Vec<&Outer>) = faces.iter().partition(|x| x.2.contains(&top));
+        let mut own: HashMap<(u32, u32), usize> = HashMap::new();
+        for (i, x) in others.iter().enumerate() {
+            own.extend(ends(&x.2).into_iter().map(|e| (e, i)));
+        }
+        // The pieces beyond the edges of a face at the point
+        let beyond = |k: &[u32]| -> Vec<([u32; 3], usize)> {
+            let far = ends(k).into_iter().filter(|(a, b)| *a != top && *b != top);
+            far.filter_map(|(a, b)| own.get(&(b, a)).map(|i| ([top, a, b], *i))).collect()
+        };
+        let mut group: Vec<usize> = (0..others.len()).collect();
+        for (_, _, k) in at_top.iter().filter(|x| x.2.len() > 3 && !cut(x.0)) {
+            for pair in beyond(k).windows(2) {
+                let (from, into) = (group[pair[0].1], group[pair[1].1]);
+                group.iter_mut().filter(|g| **g == from).for_each(|g| *g = into);
+            }
+        }
+        let mut names = group.clone();
+        names.sort_unstable();
+        names.dedup();
+        let of = |i: usize| names.binary_search(&group[i]).unwrap();
+        let mut out = Pieces { many: names.len(), ..Default::default() };
+        for (i, (f, way, k)) in others.iter().enumerate() {
+            out.kept.push((*f, *way, of(i)));
+            for (a, b) in ends(k) {
+                match own.get(&(b, a)) {
+                    Some(o) if *o < i && of(*o) != of(i) => out.between.push(([top, b, a], of(i), of(*o))),
+                    _ => {}
+                }
+            }
+        }
+        for (f, way, k) in at_top {
+            let parts = beyond(k);
+            if k.len() > 3 && cut(*f) {
+                out.cut.extend(parts.into_iter().map(|(t, i)| (*f, t, of(i))));
+            } else if let Some((_, i)) = parts.first() {
+                out.kept.push((*f, *way, of(*i)));
+            }
+        }
+        out
+    }
+
+    /// How far the middle of every piece is in front of its nearest face, to the piece's size.
+    fn depth(&self, mesh: &Mesh, g: &Geometry) -> f64 {
+        let turn = |a: V3, out: bool| if out { a } else { mul(a, -1.0) };
+        let mut shape: Vec<Vec<(V3, V3)>> = vec![vec![]; self.many];
+        for (f, out, i) in &self.kept {
+            shape[*i].push((g.face_centre[*f as usize], turn(g.face_area[*f as usize], *out)));
+        }
+        for (_, t, i) in &self.cut {
+            shape[*i].push(face_geometry(&mesh.points, t));
+        }
+        for (t, i, o) in &self.between {
+            let (c, a) = face_geometry(&mesh.points, t);
+            shape[*i].push((c, a));
+            shape[*o].push((c, turn(a, false)));
+        }
+        shape.iter().map(|s| if s.len() < 4 { f64::MIN } else { crate::fill::dual::depth(s) }).fold(f64::MAX, f64::min)
+    }
+}
+
+/// The faces round some cells taken as one, looking out.
+fn outside_of(w: &Work, list: &[u32]) -> Vec<Outer> {
+    let mut faces: BTreeMap<u32, Outer> = BTreeMap::new();
+    for c in list {
+        let cell = &w.cells[*c as usize];
+        for ((f, out), corners) in cell.iter().zip(outward(w.mesh, cell)) {
+            if faces.remove(f).is_none() {
+                faces.insert(*f, (*f, *out, corners));
+            }
+        }
+    }
+    faces.into_values().collect()
+}
+
+/// The best place inside to divide what these faces enclose from, and how deep it is to their size.
+fn inside_of(g: &Geometry, faces: &[Outer], start: V3) -> (f64, V3) {
+    let mut edges: HashSet<(u32, u32)> = HashSet::new();
+    // An outside that touches itself along an edge cannot be closed off piece by piece
+    let once = faces.iter().flat_map(|(_, _, k)| (0..k.len()).map(|i| (k[i], k[(i + 1) % k.len()]))).all(|e| edges.insert(e));
+    if !once {
+        return (f64::MIN, start);
+    }
+    let planes: Vec<(V3, V3)> = faces
+        .iter()
+        .map(|(f, out, _)| (g.face_centre[*f as usize], mul(unit(g.face_area[*f as usize]), if *out { 1.0 } else { -1.0 })))
+        .collect();
+    let volume: f64 = faces
+        .iter()
+        .map(|(f, out, _)| dot(g.face_area[*f as usize], sub(g.face_centre[*f as usize], start)) * if *out { 1.0 } else { -1.0 } / 3.0)
+        .sum();
+    let (apex, depth) = inmost(&planes, start);
+    (depth / volume.abs().cbrt(), apex)
+}
+
+/// Cells whose middle is behind one of their faces, divided into pieces that meet where all faces are seen from, and how
+/// many. That is a corner of the cell on the boundary or a new point inside; if there is neither, the cell takes
+/// neighbours with it. The boundary keeps its shape: only flat faces are cut there, and none that is held. None if
+/// nothing was divided.
+fn divide_folded(mesh: &Mesh, unfit: Limits, held: impl Fn(&Patch) -> bool) -> Option<(Mesh, usize)> {
+    let g = mesh.geometry();
+    let mut w = Work::new(mesh, &g, unfit);
+    let mut folded: BTreeSet<u32> = BTreeSet::new();
+    for f in w.bad() {
+        let (c, a) = (g.face_centre[f as usize], g.face_area[f as usize]);
+        let sides = [Some((mesh.owner[f as usize], 1.0)), mesh.neighbour.get(f as usize).map(|c| (*c, -1.0))];
+        folded.extend(sides.into_iter().flatten().filter(|(i, s)| s * dot(a, sub(c, w.centre[*i as usize])) <= 0.0).map(|x| x.0));
+    }
+    if folded.is_empty() {
+        return None;
+    }
+    w.cells = mesh.cells();
+    let boundary = |f: u32| f as usize >= mesh.n_internal();
+    let may_cut = |f: u32| {
+        let (c, a) = (g.face_centre[f as usize], g.face_area[f as usize]);
+        let off = |p: &u32| dot(unit(a), sub(mesh.points[*p as usize], c)).abs();
+        boundary(f) && !held(&mesh.patches[mesh.patch_of(f as usize)]) && mesh.faces[f as usize].iter().all(|p| off(p) < 1e-3 * norm(a).sqrt())
+    };
+    let mut points = mesh.points.clone();
+    let mut parts = Parts::default();
+    // By face and side the cell there now
+    let mut now: HashMap<(u32, bool), u32> = HashMap::new();
+    let mut gone: HashSet<u32> = HashSet::new();
+    let mut used: HashSet<u32> = HashSet::new();
+    let (mut count, mut many) = (mesh.n_cells() as u32, 0);
+    for c in folded {
+        if used.contains(&c) {
+            continue;
+        }
+        let start = w.centre[c as usize];
+        let mut list = vec![c];
+        let mut faces = outside_of(&w, &list);
+        let (mut depth, mut apex) = inside_of(&g, &faces, start);
+        let mut pieces = None;
+        if depth < 0.03 {
+            let on: BTreeSet<u32> = faces.iter().filter(|x| boundary(x.0)).flat_map(|x| x.2.iter().copied()).collect();
+            let from = on.into_iter().map(|p| Pieces::new(&faces, p, may_cut)).filter(|p| p.many > 1);
+            let best = from.map(|p| (p.depth(mesh, &g), p)).max_by(|a, b| a.0.total_cmp(&b.0));
+            pieces = best.filter(|b| b.0 > 0.01).map(|b| b.1);
+        }
+        while pieces.is_none() && depth < 0.03 && list.len() < 6 {
+            let next = faces.iter().filter(|x| !boundary(x.0)).map(|(f, out, _)| if *out { mesh.neighbour[*f as usize] } else { mesh.owner[*f as usize] });
+            let next: BTreeSet<u32> = next.filter(|n| !used.contains(n)).collect();
+            let with = |n: u32| {
+                let list = [&list[..], &[n]].concat();
+                let faces = outside_of(&w, &list);
+                (inside_of(&g, &faces, start), faces, list)
+            };
+            match next.into_iter().map(with).max_by(|a, b| a.0 .0.total_cmp(&b.0 .0)) {
+                Some(more) if more.0 .0 > depth => ((depth, apex), faces, list) = more,
+                _ => break,
+            }
+        }
+        if pieces.is_none() && depth <= 0.0 {
+            continue;
+        }
+        let pieces = pieces.unwrap_or_else(|| {
+            points.push(apex);
+            Pieces::new(&faces, points.len() as u32 - 1, |_| false)
+        });
+        let number = |i: usize| if i == 0 { c } else { count + i as u32 - 1 };
+        let round: HashSet<u32> = faces.iter().map(|x| x.0).collect();
+        gone.extend(list.iter().flat_map(|c| w.cells[*c as usize].iter().map(|x| x.0)).filter(|f| !round.contains(f)));
+        gone.extend(pieces.cut.iter().map(|x| x.0));
+        now.extend(pieces.kept.iter().map(|(f, out, i)| ((*f, *out), number(*i))));
+        for (t, i, o) in &pieces.between {
+            parts.face(t, number(*i), number(*o));
+        }
+        for (f, t, i) in &pieces.cut {
+            parts.face(t, number(*i), PATCH | mesh.patch_of(*f as usize) as u32);
+        }
+        used.extend(&list);
+        count += pieces.many as u32 - 1;
+        many += 1;
+    }
+    if many == 0 {
+        return None;
+    }
+    for (f, own) in mesh.owner.iter().enumerate().filter(|x| !gone.contains(&(x.0 as u32))) {
+        let at = |c: u32, out: bool| now.get(&(f as u32, out)).copied().unwrap_or(c);
+        let other = mesh.neighbour.get(f).map_or_else(|| PATCH | mesh.patch_of(f) as u32, |n| at(*n, false));
+        parts.face(&mesh.faces[f], at(*own, true), other);
+    }
+    Some((parts.finish(points, count as usize, mesh.patches.clone()), many))
+}
+
+/// Cells at faces over the first limits joined with a neighbour, and how many. None if there is nothing to join.
+fn join_unfit(mesh: &Mesh, unfit: Limits, limits: Limits) -> Option<(Mesh, usize)> {
+    let g = mesh.geometry();
+    let mut w = Work::new(mesh, &g, unfit);
+    let bad = w.bad();
+    if bad.is_empty() {
+        return None;
+    }
+    w.limits = limits;
+    w.cells = mesh.cells();
+    let mut worst: Vec<(Cost, u32)> = bad.into_iter().map(|f| (w.cost(&[f]), f)).collect();
+    worst.sort_by(|a, b| b.0 .0.cmp(&a.0 .0).then(b.0 .1.total_cmp(&a.0 .1)).then(a.1.cmp(&b.1)));
+    let with = partners(&mut w, worst.into_iter().map(|x| x.1));
+    let many = with.iter().flatten().count();
+    if many == 0 {
+        return None;
+    }
+    let into = |c: u32| with[c as usize].unwrap_or(c);
+    let mut parts = Parts::default();
+    for (f, own) in mesh.owner.iter().enumerate() {
+        let other = mesh.neighbour.get(f).map_or_else(|| PATCH | mesh.patch_of(f) as u32, |n| into(*n));
+        if into(*own) != other {
+            parts.face(&mesh.faces[f], into(*own), other);
+        }
+    }
+    Some((parts.finish(mesh.points.clone(), mesh.n_cells(), mesh.patches.clone()), many))
 }
 
 /// Move points and join cells in turn, until every cell is within the limits or neither helps. Returns how many cells
@@ -523,15 +945,8 @@ fn join_bad(mesh: &Mesh, limits: Limits, passes: usize) -> Result<(Mesh, usize)>
     }
     for _ in 0..passes {
         let g = mesh.geometry();
-        let mut w = Work {
-            mesh: &mesh,
-            points: mesh.points.clone(),
-            cells: mesh.cells(),
-            around: vec![],
-            centre: g.cell_centre.clone(),
-            volume: g.cell_volume.clone(),
-            limits,
-        };
+        let mut w = Work::new(&mesh, &g, limits);
+        w.cells = mesh.cells();
         // checkMesh's own middles, the same way as everywhere here
         for c in 0..w.cells.len() as u32 {
             (w.centre[c as usize], w.volume[c as usize]) = w.cell(c);
@@ -541,54 +956,7 @@ fn join_bad(mesh: &Mesh, limits: Limits, passes: usize) -> Result<(Mesh, usize)>
             .filter(|(cost, _)| cost.0 > 0 || cost.1 > 0.0)
             .collect();
         bad.sort_by(|a, b| b.0 .0.cmp(&a.0 .0).then(b.0 .1.total_cmp(&a.0 .1)).then(a.1.cmp(&b.1)));
-        let mut with: Vec<Option<u32>> = vec![None; w.cells.len()];
-        let mut taken = vec![false; w.cells.len()];
-        for (_, f) in bad {
-            let sides = [Some(mesh.owner[f as usize]), mesh.neighbour.get(f as usize).copied()];
-            let mut best: Option<((usize, f64), u32, u32)> = None;
-            for c in sides.into_iter().flatten().filter(|c| !taken[*c as usize]) {
-                let next: BTreeSet<u32> = w.cells[c as usize]
-                    .iter()
-                    .filter_map(|(f, out)| mesh.neighbour.get(*f as usize).map(|n| if *out { *n } else { mesh.owner[*f as usize] }))
-                    .filter(|n| !taken[*n as usize])
-                    .collect();
-                for n in next {
-                    let mine: BTreeSet<u32> = w.cells[c as usize].iter().map(|x| x.0).collect();
-                    let theirs: BTreeSet<u32> = w.cells[n as usize].iter().map(|x| x.0).collect();
-                    let all: Vec<u32> = mine.union(&theirs).copied().collect();
-                    let before = w.cost(&all);
-                    let kept = [w.centre[c as usize], w.centre[n as usize]];
-                    let sizes = [w.volume[c as usize], w.volume[n as usize]];
-                    let whole = std::mem::take(&mut w.cells[c as usize]);
-                    w.cells[c as usize] =
-                        whole.iter().chain(&w.cells[n as usize]).filter(|x| !(mine.contains(&x.0) && theirs.contains(&x.0))).copied().collect();
-                    let (centre, volume) = w.cell(c);
-                    w.cells[c as usize] = whole;
-                    (w.centre[c as usize], w.centre[n as usize]) = (centre, centre);
-                    (w.volume[c as usize], w.volume[n as usize]) = (volume, volume);
-                    let left: Vec<u32> = mine.symmetric_difference(&theirs).copied().collect();
-                    let after = w.cost(&left);
-                    [w.centre[c as usize], w.centre[n as usize]] = kept;
-                    [w.volume[c as usize], w.volume[n as usize]] = sizes;
-                    let less = |a: (usize, f64), b: (usize, f64)| a.0 < b.0 || (a.0 == b.0 && a.1 < b.1);
-                    if less(after, (before.0, 0.8 * before.1)) && best.map_or(true, |b| less(after, b.0)) {
-                        best = Some((after, c, n));
-                    }
-                }
-            }
-            if let Some((_, c, n)) = best {
-                with[n as usize] = Some(c);
-                // What was weighed holds only while the cells round the two stay as they are
-                for x in [c, n] {
-                    for (f, _) in &w.cells[x as usize] {
-                        taken[mesh.owner[*f as usize] as usize] = true;
-                        if let Some(o) = mesh.neighbour.get(*f as usize) {
-                            taken[*o as usize] = true;
-                        }
-                    }
-                }
-            }
-        }
+        let with = partners(&mut w, bad.into_iter().map(|x| x.1));
         let joined = with.iter().flatten().count();
         if joined == 0 {
             break;

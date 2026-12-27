@@ -69,6 +69,32 @@ fn unpack(k: u64) -> P {
     [0, 21, 42].map(|s| (k >> s & 0x1f_ffff) as i64 - 1)
 }
 
+/// Places that are known to be inside or outside, with their distance from the surface. Two whose distances together are
+/// more than what lies between them are on the same side, as the surface does not pass through either ball.
+#[derive(Default)]
+struct Known {
+    places: Vec<(V3, f64, bool)>,
+    last: usize,
+}
+
+impl Known {
+    fn inside(&mut self, tree: &Tree, p: V3, d: f64) -> bool {
+        const MANY: usize = 32;
+        let near = |x: &&(V3, f64, bool)| dist(x.0, p) < 0.999 * (x.1 + d);
+        if let Some(x) = self.places.iter().find(near) {
+            return x.2;
+        }
+        let new = (p, d, tree.winding(p) >= 0.5);
+        if self.places.len() < MANY {
+            self.places.push(new);
+        } else {
+            self.places[self.last] = new;
+            self.last = (self.last + 1) % MANY;
+        }
+        new.2
+    }
+}
+
 struct Leaves(Places<u32>);
 
 impl Leaves {
@@ -112,7 +138,7 @@ pub fn fill(front: &Surface, wish: &Wish, points: &mut Vec<V3>) -> Option<Core> 
     let place = |p: [f64; 3]| [0, 1, 2].map(|k| origin[k] + unit_size * p[k]);
     // For cubes of 1, 2, 4 ... units the triangles short enough to have cubes of that size beside them. Without any
     // of these in reach it is no use to go on halving, as along a far wall of large triangles.
-    let short: Vec<Surface> = (0..=most.trailing_zeros())
+    let few: Vec<Surface> = (0..=most.trailing_zeros())
         .map(|k| {
             let chosen: Vec<usize> =
                 (0..length.len()).filter(|t| (1i64 << k) as f64 * unit_size >= SHORTEST * length[*t]).collect();
@@ -124,23 +150,29 @@ pub fn fill(front: &Surface, wish: &Wish, points: &mut Vec<V3>) -> Option<Core> 
             }
         })
         .collect();
-    let short: Vec<Option<Tree>> = short.iter().map(|s| (!s.triangles.is_empty()).then(|| Tree::new(s))).collect();
+    let all = |s: &Surface| s.triangles.len() == length.len();
+    let trees: Vec<Option<Tree>> = few.iter().map(|s| (!s.triangles.is_empty() && !all(s)).then(|| Tree::new(s))).collect();
+    let short: Vec<Option<&Tree>> = few.iter().zip(&trees).map(|(s, t)| if all(s) { Some(&tree) } else { t.as_ref() }).collect();
 
     fn visit(
         at: P,
         c: i64,
         inside: bool,
-        of: &(Tree, &[f64], &Wish, f64, f64, &(dyn Fn(V3) -> V3 + Sync), &[Option<Tree>]),
+        // A triangle not far away
+        near: u32,
+        of: &(&Tree, &[f64], &Wish, f64, f64, &(dyn Fn(V3) -> V3 + Sync), &[Option<&Tree>]),
+        known: &mut Known,
         out: &mut Vec<(u64, u32)>,
     ) {
         let (tree, length, wish, unit_size, largest, place, short) = of;
         let size = c as f64 * unit_size;
         let half = 0.8661 * size;
         let p = place(at.map(|x| x as f64 + 0.5 * c as f64));
-        let Some((t, _, d)) = tree.nearest(p, f64::MAX) else { return };
+        let reach = 1.000001 * dist(p, crate::improve::nearest_on(&tree.surface.corners(near as usize), p));
+        let Some((t, _, d)) = tree.nearest(p, reach) else { return };
         let mut inside = inside;
         if d > half && !inside {
-            if tree.winding(p) < 0.5 {
+            if !known.inside(tree, p, d) {
                 return;
             }
             inside = true;
@@ -159,27 +191,27 @@ pub fn fill(front: &Surface, wish: &Wish, points: &mut Vec<V3>) -> Option<Core> 
             if (h as f64 * unit_size) < SHORTEST * l {
                 // What is nearest to a point of this cube is no further from its middle than this
                 let reach = 1.0001 * (d + 2.0 * half);
-                if short[h.trailing_zeros() as usize].as_ref().and_then(|s| s.nearest(p, reach)).is_none() {
+                if !short[h.trailing_zeros() as usize].is_some_and(|s| s.any_within(p, reach)) {
                     return;
                 }
             }
             for i in 0..8i64 {
-                visit([at[0] + h * (i & 1), at[1] + h * (i >> 1 & 1), at[2] + h * (i >> 2)], h, inside, of, out);
+                visit([at[0] + h * (i & 1), at[1] + h * (i >> 1 & 1), at[2] + h * (i >> 2)], h, inside, t, of, known, out);
             }
         }
     }
-    let of = (tree, &length[..], wish, unit_size, largest, &place as &(dyn Fn(V3) -> V3 + Sync), &short[..]);
+    let of = (&tree, &length[..], wish, unit_size, largest, &place as &(dyn Fn(V3) -> V3 + Sync), &short[..]);
     let roots = (count[0] * count[1] * count[2]) as usize;
     let found = par::map_each(roots, |i| {
         let i = i as i64;
         let at = [i % count[0], i / count[0] % count[1], i / count[0] / count[1]].map(|x| x * most);
         let mut out = vec![];
-        visit(at, most, false, &of, &mut out);
+        visit(at, most, false, 0, &of, &mut Known::default(), &mut out);
         out
     });
     let mut leaves = Leaves(found.into_iter().flatten().collect());
     halve(&mut leaves, most);
-    while unpinch(&mut leaves, most) {}
+    unpinch(&mut leaves, most);
     if leaves.0.is_empty() {
         return None;
     }
@@ -352,7 +384,7 @@ pub fn fill(front: &Surface, wish: &Wish, points: &mut Vec<V3>) -> Option<Core> 
     .into_iter()
     .flatten()
     .collect();
-    lines.sort_unstable();
+    par::sort(&mut lines);
     lines.dedup();
     core.edges = par::map(lines.len(), |i| {
         let (a, b) = (unpack(lines[i].0), unpack(lines[i].1));
@@ -432,9 +464,8 @@ fn halve(leaves: &mut Leaves, most: i64) {
     }
 }
 
-/// Take cubes away where the outside touches itself in an edge or a point. Says whether there were any.
-fn unpinch(leaves: &mut Leaves, most: i64) -> bool {
-    let list: Vec<(u64, u32)> = leaves.0.iter().map(|(k, c)| (*k, *c)).collect();
+/// Take cubes away where the outside touches itself in an edge or a point.
+fn unpinch(leaves: &mut Leaves, most: i64) {
     let one = |set: u8| -> bool {
         // The eight places round a point in one piece, going through faces
         if set == 0 {
@@ -456,39 +487,57 @@ fn unpinch(leaves: &mut Leaves, most: i64) -> bool {
             seen = next;
         }
     };
-    let mut gone: Vec<u64> = par::ranges(list.len(), 512, |r| {
-        let mut out = vec![];
-        for (k, c) in &list[r] {
-            let (at, c) = (unpack(*k), *c as i64);
-            for i in 0..8i64 {
-                let corner = [at[0] + c * (i & 1), at[1] + c * (i >> 1 & 1), at[2] + c * (i >> 2)];
+    let grid = |at: P, step: i64, n: i64| {
+        (0..n * n * n).map(move |i| pack([at[0] + step * (i % n), at[1] + step * (i / n % n), at[2] + step * (i / n / n)]))
+    };
+    let cubes: Vec<(u64, u32)> = leaves.0.iter().map(|(k, c)| (*k, *c)).collect();
+    let mut corners: Vec<u64> =
+        par::ranges(cubes.len(), 1024, |r| cubes[r].iter().flat_map(|(k, c)| grid(unpack(*k), *c as i64, 2)).collect::<Vec<u64>>())
+            .concat();
+    drop(cubes);
+    while !corners.is_empty() {
+        par::sort(&mut corners);
+        corners.dedup();
+        let mut gone: Vec<u64> = par::ranges(corners.len(), 1024, |r| {
+            let mut out = vec![];
+            for k in &corners[r] {
+                let corner = unpack(*k);
                 let mut set = 0u8;
-                let mut round = vec![];
+                let mut round = [(0i64, 0u64); 8];
+                let mut n = 0;
+                let mut is_corner = false;
                 for j in 0..8i64 {
                     let unit = [corner[0] - 1 + (j & 1), corner[1] - 1 + (j >> 1 & 1), corner[2] - 1 + (j >> 2)];
                     if let Some((q, s)) = leaves.over(unit, 1, most) {
                         set |= 1 << j;
-                        round.push((s, pack(q)));
+                        round[n] = (s, pack(q));
+                        n += 1;
+                        is_corner |= (0..3).all(|k| (corner[k] - q[k]) % s == 0);
                     }
                 }
-                if !(one(set) && one(!set)) {
-                    round.sort_unstable();
+                if is_corner && !(one(set) && one(!set)) {
                     // The finest of them; taking all would eat into large cubes
-                    out.extend(round.iter().filter(|x| x.0 == round[0].0).map(|x| x.1));
+                    let finest = round[..n].iter().map(|x| x.0).min();
+                    out.extend(round[..n].iter().filter(|x| Some(x.0) == finest).map(|x| x.1));
                 }
             }
+            out
+        })
+        .concat();
+        gone.sort_unstable();
+        gone.dedup();
+        // Only corners on the outside of what goes can be different the next time. Those of neighbours half as large
+        // are halfway along its edges and sides
+        corners.clear();
+        for k in &gone {
+            let c = leaves.0.remove(k).unwrap() as i64;
+            if c > 1 {
+                corners.extend(grid(unpack(*k), c / 2, 3));
+            } else {
+                corners.extend(grid(unpack(*k), 1, 2));
+            }
         }
-        out
-    })
-    .into_iter()
-    .flatten()
-    .collect();
-    gone.sort_unstable();
-    gone.dedup();
-    for k in &gone {
-        leaves.0.remove(k);
     }
-    !gone.is_empty()
 }
 
 /// How far a corner of the grid stands out: of every square, whatever its size, one diagonal's ends more than the others.

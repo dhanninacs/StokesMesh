@@ -1,5 +1,6 @@
 //! Triangulated surfaces: reading and writing STL, finding what is near or in the way, and what is wrong with them.
 
+use crate::fill::par;
 use crate::mesh::Result;
 use crate::vec3::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -128,45 +129,57 @@ impl Surface {
 
     /// Every edge with the triangles on it, and whether each runs along it from the lower to the higher point.
     pub fn edges(&self) -> BTreeMap<(u32, u32), Vec<(u32, bool)>> {
-        let mut e: BTreeMap<(u32, u32), Vec<(u32, bool)>> = BTreeMap::new();
+        let sides = self.sides();
+        sides.chunk_by(same_edge).map(|l| ((l[0].0, l[0].1), l.iter().map(|s| (s.2, s.3)).collect())).collect()
+    }
+
+    /// The same as one sorted list, which takes much less time: lower point, higher point, triangle, way.
+    pub fn sides(&self) -> Vec<Side> {
+        let mut out: Vec<Side> = Vec::with_capacity(3 * self.triangles.len());
         for (i, t) in self.triangles.iter().enumerate() {
             for k in 0..3 {
                 let (a, b) = (t[k], t[(k + 1) % 3]);
-                e.entry((a.min(b), a.max(b))).or_default().push((i as u32, a < b));
+                out.push((a.min(b), a.max(b), i as u32, a < b));
             }
         }
-        e
+        par::sort(&mut out);
+        out
     }
 
     /// Pieces joined along edges, by triangle.
     pub fn pieces(&self) -> (usize, Vec<u32>) {
-        let mut next = vec![vec![]; self.triangles.len()];
-        for list in self.edges().values() {
-            for w in list.windows(2) {
-                next[w[0].0 as usize].push(w[1].0);
-                next[w[1].0 as usize].push(w[0].0);
+        // Each triangle points to one with a lower number in its piece, the lowest to itself
+        let mut up: Vec<u32> = (0..self.triangles.len() as u32).collect();
+        let first = |up: &mut Vec<u32>, mut t: u32| {
+            while up[t as usize] != t {
+                up[t as usize] = up[up[t as usize] as usize];
+                t = up[t as usize];
             }
+            t
+        };
+        for w in self.sides().windows(2).filter(|w| same_edge(&w[0], &w[1])) {
+            let (a, b) = (first(&mut up, w[0].2), first(&mut up, w[1].2));
+            up[a.max(b) as usize] = a.min(b);
         }
-        let mut piece = vec![u32::MAX; self.triangles.len()];
+        let mut piece = vec![u32::MAX; up.len()];
         let mut n = 0;
-        for seed in 0..piece.len() {
-            if piece[seed] != u32::MAX {
-                continue;
+        for t in 0..up.len() {
+            let lowest = first(&mut up, t as u32) as usize;
+            if lowest == t {
+                piece[t] = n;
+                n += 1;
             }
-            piece[seed] = n;
-            let mut front = vec![seed];
-            while let Some(t) = front.pop() {
-                for u in &next[t] {
-                    if piece[*u as usize] == u32::MAX {
-                        piece[*u as usize] = n;
-                        front.push(*u as usize);
-                    }
-                }
-            }
-            n += 1;
+            piece[t] = piece[lowest];
         }
         (n as usize, piece)
     }
+}
+
+/// A triangle's side: its lower and its higher point, the triangle, and whether it runs from the lower to the higher.
+pub type Side = (u32, u32, u32, bool);
+
+pub fn same_edge(a: &Side, b: &Side) -> bool {
+    (a.0, a.1) == (b.0, b.1)
 }
 
 pub fn bounds(points: impl Iterator<Item = V3>) -> (V3, V3) {
@@ -179,8 +192,13 @@ pub fn bounds(points: impl Iterator<Item = V3>) -> (V3, V3) {
 pub struct Tree<'a> {
     pub surface: &'a Surface,
     order: Vec<u32>,
+    /// The triangles' corners in the same order.
+    corners: Vec<[V3; 3]>,
     nodes: Vec<Node>,
 }
+
+/// More than a tree of any number of triangles is deep.
+const DEEP: usize = 64;
 
 struct Node {
     low: V3,
@@ -195,72 +213,96 @@ struct Node {
     reach: f64,
 }
 
+/// The node for the triangles in `list`, which starts at `from` in the order of all, and those below it.
+fn split(surface: &Surface, centres: &[V3], list: &mut [u32], from: usize, nodes: &mut Vec<Node>, threads: usize) {
+    let size = list.len();
+    let (low, high) = bounds(list.iter().flat_map(|t| surface.corners(*t as usize)));
+    let (mut area, mut middle, mut total) = ([0.0; 3], [0.0; 3], 0.0);
+    for t in list.iter() {
+        let a = surface.area(*t as usize);
+        area = add(area, a);
+        middle = add(middle, mul(centres[*t as usize], norm(a)));
+        total += norm(a);
+    }
+    let middle = if total > 0.0 { mul(middle, 1.0 / total) } else { mul(add(low, high), 0.5) };
+    let reach = (0..8)
+        .map(|k| dist(middle, [[low[0], high[0]][k & 1], [low[1], high[1]][k >> 1 & 1], [low[2], high[2]][k >> 2]]))
+        .fold(0.0, f64::max);
+    let me = nodes.len();
+    let (a, b) = bounds(list.iter().map(|t| centres[*t as usize]));
+    nodes.push(Node { low, high, first: from as u32, size: size as u32, area, middle, reach });
+    let d = sub(b, a);
+    let axis = if d[0] >= d[1] && d[0] >= d[2] { 0 } else if d[1] >= d[2] { 1 } else { 2 };
+    if size <= 6 || d[axis] <= 0.0 {
+        return;
+    }
+    let half = size / 2;
+    list.select_nth_unstable_by(half, |a, b| {
+        centres[*a as usize][axis].total_cmp(&centres[*b as usize][axis]).then(a.cmp(b))
+    });
+    let (left, right) = list.split_at_mut(half);
+    nodes[me].size = 0;
+    if threads < 2 || size < 4096 {
+        split(surface, centres, left, from, nodes, 1);
+        nodes[me].first = nodes.len() as u32;
+        split(surface, centres, right, from + half, nodes, 1);
+        return;
+    }
+    let below = |list: &mut [u32], from: usize, threads: usize| {
+        let mut nodes = vec![];
+        split(surface, centres, list, from, &mut nodes, threads);
+        nodes
+    };
+    let (left, right) = par::both(|| below(left, from, threads / 2), || below(right, from + half, threads.div_ceil(2)));
+    for part in [left, right] {
+        let shift = nodes.len() as u32;
+        nodes[me].first = shift;
+        nodes.extend(part.into_iter().map(|n| if n.size == 0 { Node { first: n.first + shift, ..n } } else { n }));
+    }
+}
+
 impl<'a> Tree<'a> {
     pub fn new(surface: &'a Surface) -> Tree<'a> {
-        let centres: Vec<V3> = (0..surface.triangles.len()).map(|t| mean(surface.corners(t))).collect();
-        let mut tree = Tree { surface, order: (0..centres.len() as u32).collect(), nodes: vec![] };
-        tree.split(0, centres.len(), &centres);
-        tree
+        let centres: Vec<V3> = par::map(surface.triangles.len(), |t| mean(surface.corners(t)));
+        let mut order: Vec<u32> = (0..centres.len() as u32).collect();
+        let mut nodes = vec![];
+        split(surface, &centres, &mut order, 0, &mut nodes, par::threads());
+        let corners = par::map(order.len(), |i| surface.corners(order[i] as usize));
+        Tree { surface, order, corners, nodes }
     }
 
-    fn split(&mut self, first: usize, size: usize, centres: &[V3]) -> u32 {
-        let list = &self.order[first..first + size];
-        let (low, high) = bounds(list.iter().flat_map(|t| self.surface.corners(*t as usize)));
-        let (mut area, mut middle, mut total) = ([0.0; 3], [0.0; 3], 0.0);
-        for t in list {
-            let a = self.surface.area(*t as usize);
-            area = add(area, a);
-            middle = add(middle, mul(centres[*t as usize], norm(a)));
-            total += norm(a);
-        }
-        let middle = if total > 0.0 { mul(middle, 1.0 / total) } else { mul(add(low, high), 0.5) };
-        let reach = (0..8)
-            .map(|k| dist(middle, [[low[0], high[0]][k & 1], [low[1], high[1]][k >> 1 & 1], [low[2], high[2]][k >> 2]]))
-            .fold(0.0, f64::max);
-        let me = self.nodes.len();
-        let (a, b) = bounds(list.iter().map(|t| centres[*t as usize]));
-        self.nodes.push(Node { low, high, first: first as u32, size: size as u32, area, middle, reach });
-        let d = sub(b, a);
-        let axis = if d[0] >= d[1] && d[0] >= d[2] { 0 } else if d[1] >= d[2] { 1 } else { 2 };
-        if size > 6 && d[axis] > 0.0 {
-            let half = size / 2;
-            self.order[first..first + size].select_nth_unstable_by(half, |a, b| {
-                centres[*a as usize][axis].total_cmp(&centres[*b as usize][axis]).then(a.cmp(b))
-            });
-            self.split(first, half, centres);
-            let right = self.split(first + half, size - half, centres);
-            self.nodes[me].first = right;
-            self.nodes[me].size = 0;
-        }
-        me as u32
-    }
-
-    fn list(&self, n: &Node) -> &[u32] {
-        &self.order[n.first as usize..(n.first + n.size) as usize]
+    fn list(&self, n: &Node) -> impl Iterator<Item = (&u32, &[V3; 3])> {
+        let r = n.first as usize..(n.first + n.size) as usize;
+        self.order[r.clone()].iter().zip(&self.corners[r])
     }
 
     /// The nearest point on the surface within a distance: triangle, point, distance.
     pub fn nearest(&self, p: V3, within: f64) -> Option<(u32, V3, f64)> {
         let mut best: Option<(u32, V3, f64)> = None;
         let mut limit = within;
-        let mut todo = vec![0u32];
         let away = |n: &Node| norm([0, 1, 2].map(|k| (n.low[k] - p[k]).max(p[k] - n.high[k]).max(0.0)));
-        while let Some(i) = todo.pop() {
-            let n = &self.nodes[i as usize];
-            if away(n) > limit {
+        // Nodes to look at, and how far away they are
+        let mut todo = [(0u32, 0.0f64); DEEP];
+        todo[0].1 = away(&self.nodes[0]);
+        let mut left = 1;
+        while left > 0 {
+            left -= 1;
+            let (i, far) = todo[left];
+            if far > limit {
                 continue;
             }
+            let n = &self.nodes[i as usize];
             if n.size == 0 {
-                let (a, b) = (i + 1, n.first);
-                if away(&self.nodes[a as usize]) < away(&self.nodes[b as usize]) {
-                    todo.extend([b, a]);
-                } else {
-                    todo.extend([a, b]);
+                let [a, b] = [i + 1, n.first].map(|i| (i, away(&self.nodes[i as usize])));
+                let next = if a.1 < b.1 { [b, a] } else { [a, b] };
+                for x in next.into_iter().filter(|x| x.1 <= limit) {
+                    todo[left] = x;
+                    left += 1;
                 }
                 continue;
             }
-            for t in self.list(n) {
-                let q = crate::improve::nearest_on(&self.surface.corners(*t as usize), p);
+            for (t, corners) in self.list(n) {
+                let q = crate::improve::nearest_on(corners, p);
                 let d = dist(p, q);
                 if d < limit || (d <= limit && best.map_or(true, |b| *t < b.0)) {
                     limit = d;
@@ -269,6 +311,27 @@ impl<'a> Tree<'a> {
             }
         }
         best
+    }
+
+    /// Whether anything of the surface is as near as this.
+    pub fn any_within(&self, p: V3, within: f64) -> bool {
+        let mut todo = [0u32; DEEP];
+        let mut left = 1;
+        while left > 0 {
+            left -= 1;
+            let i = todo[left];
+            let n = &self.nodes[i as usize];
+            if norm([0, 1, 2].map(|k| (n.low[k] - p[k]).max(p[k] - n.high[k]).max(0.0))) > within {
+                continue;
+            }
+            if n.size == 0 {
+                todo[left..left + 2].copy_from_slice(&[n.first, i + 1]);
+                left += 2;
+            } else if self.list(n).any(|(_, c)| dist(p, crate::improve::nearest_on(c, p)) <= within) {
+                return true;
+            }
+        }
+        false
     }
 
     /// Triangles whose boxes meet a box, in order.
@@ -284,8 +347,8 @@ impl<'a> Tree<'a> {
                 todo.extend([i + 1, n.first]);
                 continue;
             }
-            for t in self.list(n) {
-                let (l, h) = bounds(self.surface.corners(*t as usize).into_iter());
+            for (t, corners) in self.list(n) {
+                let (l, h) = bounds(corners.iter().copied());
                 if (0..3).all(|k| l[k] <= high[k] && h[k] >= low[k]) {
                     out.push(*t);
                 }
@@ -313,18 +376,22 @@ impl<'a> Tree<'a> {
     /// Far groups of triangles count as one (Barill and others, ACM Transactions on Graphics 37, 2018).
     pub fn winding(&self, p: V3) -> f64 {
         let mut sum = 0.0;
-        let mut todo = vec![0u32];
-        while let Some(i) = todo.pop() {
+        let mut todo = [0u32; DEEP];
+        let mut left = 1;
+        while left > 0 {
+            left -= 1;
+            let i = todo[left];
             let n = &self.nodes[i as usize];
             let r = sub(n.middle, p);
             let d = norm(r);
             if d > 2.5 * n.reach {
                 sum += dot(n.area, r) / (d * d * d);
             } else if n.size == 0 {
-                todo.extend([i + 1, n.first]);
+                todo[left..left + 2].copy_from_slice(&[i + 1, n.first]);
+                left += 2;
             } else {
-                for t in self.list(n) {
-                    let [a, b, c] = self.surface.corners(*t as usize).map(|q| sub(q, p));
+                for (_, corners) in self.list(n) {
+                    let [a, b, c] = corners.map(|q| sub(q, p));
                     let (x, y, z) = (norm(a), norm(b), norm(c));
                     let below = x * y * z + dot(a, b) * z + dot(b, c) * x + dot(c, a) * y;
                     sum += 2.0 * dot(a, cross(b, c)).atan2(below);
@@ -374,7 +441,7 @@ pub fn crossing(surface: &Surface) -> Vec<(u32, u32)> {
         }
         out
     };
-    crate::fill::par::ranges(surface.triangles.len(), 256, some).into_iter().flatten().collect()
+    par::ranges(surface.triangles.len(), 256, some).into_iter().flatten().collect()
 }
 
 pub struct Check {
@@ -387,7 +454,8 @@ pub struct Check {
 }
 
 pub fn check(surface: &Surface) -> Check {
-    let edges = surface.edges();
+    let sides = surface.sides();
+    let edges: Vec<&[Side]> = sides.chunk_by(same_edge).collect();
     let mut seen = HashSet::new();
     let doubled = surface.triangles.iter().filter(|t| {
         let mut k = **t;
@@ -395,9 +463,9 @@ pub fn check(surface: &Surface) -> Check {
         !seen.insert(k)
     });
     Check {
-        open_edges: edges.values().filter(|e| e.len() == 1).count(),
-        crowded_edges: edges.values().filter(|e| e.len() > 2).count(),
-        turned_edges: edges.values().filter(|e| e.len() == 2 && e[0].1 == e[1].1).count(),
+        open_edges: edges.iter().filter(|e| e.len() == 1).count(),
+        crowded_edges: edges.iter().filter(|e| e.len() > 2).count(),
+        turned_edges: edges.iter().filter(|e| e.len() == 2 && e[0].3 == e[1].3).count(),
         doubled: doubled.count(),
         crossings: crossing(surface),
         pieces: surface.pieces().0,
@@ -443,11 +511,10 @@ pub fn thicken(surface: &Surface, by: f64) -> Surface {
 /// faces into it, as the wall of a hole does. Returns how many were turned.
 pub fn orient(s: &mut Surface) -> usize {
     let before = s.triangles.clone();
-    let edges = s.edges();
     let (n, piece) = s.pieces();
     let mut next: Vec<Vec<(u32, bool)>> = vec![vec![]; s.triangles.len()];
-    for list in edges.values() {
-        if let [(a, x), (b, y)] = list[..] {
+    for list in s.sides().chunk_by(same_edge) {
+        if let [(_, _, a, x), (_, _, b, y)] = list[..] {
             next[a as usize].push((b, x == y));
             next[b as usize].push((a, x == y));
         }

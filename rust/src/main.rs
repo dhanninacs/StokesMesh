@@ -58,7 +58,9 @@ Looking
                                                 whether the mesh follows the part's sharp edges, to a share of a cell
 
 Making it better
-  improve     [--non-orthogonality 65] [--skewness 3.5] [--pyramid 0.01] [--passes 20] [--hold-boundary]
+  improve     [--non-orthogonality 65] [--skewness 3.5] [--pyramid 0.01] [--passes 20] [--hold-boundary] [--join]
+                                                points moved until no face is over the limits. With --join, cells that stay turned
+                                                over or skewed go into a neighbour or are divided
   morph       --patch name (--by x,y,z | --scale s|x,y,z [--about p] | --turn axis degrees [--about p])
               [--hold a,b]                   patches that stay; without it, those that do not touch this one
   refill      --around point --radius r      take out cells there and fill the hole again
@@ -140,7 +142,7 @@ Surfaces (STL files instead of a case)
                                                 a closed surface, with gaps up to g covered
   surface-leak    a.stl --size h --inside point [--json file]   the widest way out, and how wide
   surface-remesh  a.stl -o b.stl --length l [--angle 30] [--bend degrees [--shortest s]] [--passes 6]
-                  [--on solid length ...] [--growth 0.3]   other lengths on some solids, growing away from them
+                  [--on solid length ...] [--growth 0.3]   other lengths on some solids, growing from where they meet the rest
                   [--quads]                    triangles in pairs as squares, for fill --with hexahedra
   surface-pinch   a.stl -o b.stl --size s [--angle 30]   edges and faces narrower than s closed up
   surface-align   a.stl -o b.stl --patch name   turned so that this flat patch faces along an axis; then mesh, then
@@ -160,7 +162,7 @@ struct Args {
 fn words_after(option: &str) -> Option<usize> {
     Some(match option {
         "--box" | "--turn" | "--body" | "--improve" | "--on" => 2,
-        "--hold-boundary" | "--times" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" | "--quads" | "--only-surface" | "--regions-apart" => 0,
+        "--hold-boundary" | "--join" | "--times" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" | "--quads" | "--only-surface" | "--regions-apart" => 0,
         "-o" | "--worst" | "--json" | "--walls" | "--rows" | "--layers" | "--cell-zone" | "--patch" | "--scale"
         | "--about" | "--by" | "--mirror" | "--count" | "--tolerance" | "--thickness" | "--ratio" | "--along"
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
@@ -360,6 +362,11 @@ fn how_to_fill(body: &str, surface: &surface::Surface, shared: &[bool], args: &A
 /// A volume mesh from a surface mesh that is kept as it is.
 fn fill_volume(case: &Path, args: &Args) -> Result<()> {
     let mut surface = surface::Surface::read(Path::new(args.need("--surface")?))?;
+    // Layers would grow into a body that faces the wrong way, and its inside would be filled as well
+    let turned = surface::orient(&mut surface);
+    if turned > 0 {
+        println!("{turned} triangles faced the wrong way and were turned round");
+    }
     fill::par::use_threads(args.count("--cores", 0)?);
     let mut covered = None;
     if let (Some(name), Some(i)) = (args.get("--cover"), surface.names.iter().position(|n| n == "cover")) {
@@ -532,10 +539,18 @@ fn run() -> Result<()> {
             }
         }
         "improve" => {
-            let done = improve::improve(&mesh, limits(&args)?, args.count("--passes", 20)?, {
-                let hold = args.has("--hold-boundary");
-                move |_| hold
-            });
+            let (limits, passes, hold) = (limits(&args)?, args.count("--passes", 20)?, args.has("--hold-boundary"));
+            let done = if args.has("--join") {
+                if !(mesh.cell_zones.is_empty() && mesh.face_zones.is_empty()) {
+                    return Err("--join is for meshes without named sets of cells or faces: they would not fit the new cells".into());
+                }
+                improve::repair(&mesh, limits, passes, |_| hold)
+            } else {
+                improve::improve(&mesh, limits, passes, |_| hold)
+            };
+            if done.changed > 0 {
+                println!("{} cells joined with a neighbour or divided", done.changed);
+            }
             println!("{} faces over the limits before, {} after; {} points moved", done.bad_before, done.bad_after, done.moved);
             write(&done.mesh)
         }

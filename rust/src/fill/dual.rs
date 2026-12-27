@@ -260,20 +260,47 @@ impl Middles {
     }
 }
 
+/// Which way every triangle looks. One that is next to nothing but an edge looks any way: it goes with the triangles
+/// round it, those that most look like, or else the one across its middle side. Never with the one across its longest
+/// side alone, on which its third corner lies.
+fn looks(fans: &Fans, at: impl Fn(u32) -> V3, group: impl Fn(usize) -> u64, least: f64) -> Vec<V3> {
+    let flat = |t: usize| {
+        let [a, b, c] = fans.triangles[t].map(&at);
+        cross(sub(b, a), sub(c, a))
+    };
+    (0..fans.triangles.len())
+        .map(|t| {
+            let p = fans.triangles[t].map(&at);
+            let long = |k: usize| dist(p[k], p[(k + 1) % 3]);
+            let mut sides = [0, 1, 2];
+            sides.sort_by(|a, b| long(*a).total_cmp(&long(*b)));
+            if norm(flat(t)) > 0.02 * long(sides[2]).powi(2) {
+                return unit(flat(t));
+            }
+            let own = |k: &usize| Some(fans.near[t][*k]).filter(|o| *o != u32::MAX && group(t) == group(*o as usize));
+            let [short, middle, longest] = sides.map(|k| own(&k).map(|o| unit(flat(o as usize))));
+            let alike = |a: Option<V3>, b: Option<V3>| a.zip(b).is_some_and(|(a, b)| dot(a, b) > least);
+            let with = if !alike(middle, short) && !alike(middle, longest) && alike(short, longest) { short } else { middle };
+            with.unwrap_or(unit(flat(t)))
+        })
+        .collect()
+}
+
 /// Edges that keep their shape: between patches and where the surface turns by more than `angle`.
 fn cuts(
     fans: &Fans,
-    normal: impl Fn(usize) -> V3,
+    at: impl Fn(u32) -> V3,
     group: impl Fn(usize) -> u64,
     also: impl Fn(usize, usize) -> bool,
     angle: f64,
 ) -> Vec<[bool; 3]> {
     let least = angle.to_radians().cos();
+    let looks = looks(fans, at, &group, least);
     let mut cut: Vec<[bool; 3]> = (0..fans.triangles.len())
         .map(|t| {
             [0, 1, 2].map(|k| {
                 let o = fans.near[t][k];
-                let turns = |o: usize| group(t) != group(o) || dot(unit(normal(t)), unit(normal(o))) < least;
+                let turns = |o: usize| group(t) != group(o) || dot(looks[t], looks[o]) < least;
                 o == u32::MAX || turns(o as usize) || also(t, k)
             })
         })
@@ -307,6 +334,58 @@ fn cuts(
     cut
 }
 
+/// How many edges of a surface keep their shape.
+#[cfg(test)]
+pub fn sharp_edges(triangles: &[[u32; 3]], at: &[V3], angle: f64) -> usize {
+    let fans = Fans::new(triangles, at.len());
+    let cut = cuts(&fans, |p| at[p as usize], |_| 0, |_, _| false, angle);
+    (0..triangles.len()).flat_map(|t| [0, 1, 2].map(|k| (t, k))).filter(|(t, k)| cut[*t][*k] && fans.near[*t][*k] != u32::MAX).count() / 2
+}
+
+/// The middles at the top of the layers, which are those of the front. Where a corner has no layers the middles beside it
+/// stay on the wall in all levels: the layers taper off towards it, and end without a step.
+fn run_out(
+    front: &Front,
+    fans: &Fans,
+    wall: &Fans,
+    levels: &mut [Middles],
+    middles: &mut Middles,
+    bare: &dyn Fn(u32) -> bool,
+) -> Middles {
+    let mut top = Middles { centre: levels[0].centre.clone(), edge: levels[0].edge.clone() };
+    let layered = front.from.iter().enumerate().filter_map(|(t, f)| if let From::Layer(j) = f { Some((t, *j as usize)) } else { None });
+    for (t, j) in layered {
+        let q = wall.triangles[j];
+        if q.iter().any(|c| bare(*c)) {
+            for level in &mut *levels {
+                level.centre[j] = top.centre[j];
+            }
+            middles.centre[t] = top.centre[j];
+        } else {
+            top.centre[j] = middles.centre[t];
+        }
+        for e in 0..3 {
+            if !(bare(q[e]) || bare(q[(e + 1) % 3])) {
+                top.edge[j][e] = middles.edge[t][e];
+                continue;
+            }
+            for level in &mut *levels {
+                level.edge[j][e] = top.edge[j][e];
+            }
+            // Towards plain wall the layers end, but the front goes on
+            if middles.edge[t][e] == u32::MAX {
+                continue;
+            }
+            middles.edge[t][e] = top.edge[j][e];
+            let o = fans.near[t][e];
+            if o != u32::MAX {
+                middles.edge[o as usize][fans.corner(o, fans.triangles[t][(e + 1) % 3])] = top.edge[j][e];
+            }
+        }
+    }
+    top
+}
+
 /// The faces of all cells, the new points added to `points`, and how many cells there are.
 pub fn polyhedra(
     tets: &Tets,
@@ -324,31 +403,27 @@ pub fn polyhedra(
 
     let fans = Fans::new(&front.triangles, old);
     let wall = front.layers.as_ref().map(|l| Fans::new(&l.triangles, columns));
-    let flat = |p: [V3; 3]| cross(sub(p[1], p[0]), sub(p[2], p[0]));
     // Sharp edges are those of the wall itself, all the way through the layers
-    let wall_cut = front.layers.as_ref().zip(wall.as_ref()).map(|(l, w)| {
-        let foot = |t: usize| flat(l.triangles[t].map(|c| points[l.columns[c as usize][0] as usize]));
-        let place = |c: u32| points[l.columns[c as usize][0] as usize];
-        let also = |t: usize, k: usize| {
-            let q = l.triangles[t];
-            shared[l.patch[t] as usize] && more.contains(&edge(place(q[k]), place(q[(k + 1) % 3])))
-        };
-        cuts(w, foot, |t| l.patch[t] as u64, also, angle)
-    });
+    let mut below: Vec<u32> = (0..old as u32).collect();
+    for c in front.layers.iter().flat_map(|l| &l.columns) {
+        below[*c.last().unwrap() as usize] = c[0];
+    }
+    let foot = |p: u32| points[below[p as usize] as usize];
     let group = |t: usize| match front.from[t] {
         From::Patch(p) => p as u64,
-        From::Layer(_) => 1 << 40,
+        From::Layer(j) => front.layers.as_ref().unwrap().patch[j as usize] as u64,
         From::Core(_) => 1 << 41,
     };
+    let both = |t: usize| group(t) < shared.len() as u64 && shared[group(t) as usize];
     let also = |t: usize, k: usize| {
         let q = front.triangles[t];
-        matches!(front.from[t], From::Patch(p) if shared[p as usize])
-            && more.contains(&edge(points[q[k] as usize], points[q[(k + 1) % 3] as usize]))
+        both(t) && more.contains(&edge(foot(q[k]), foot(q[(k + 1) % 3])))
     };
-    let mut cut = cuts(&fans, |t| flat(front.triangles[t].map(|p| points[p as usize])), group, also, angle);
+    let mut cut = cuts(&fans, foot, group, also, angle);
+    let mut wall_cut = front.layers.as_ref().map(|l| vec![[false; 3]; l.triangles.len()]);
     for (t, f) in front.from.iter().enumerate() {
         if let From::Layer(j) = f {
-            cut[t] = wall_cut.as_ref().unwrap()[*j as usize];
+            wall_cut.as_mut().unwrap()[*j as usize] = cut[t];
         } else if let From::Core(_) = f {
             cut[t] = [false; 3];
         }
@@ -368,12 +443,7 @@ pub fn polyhedra(
     };
     // The front divides its sectors as the wall below does
     let rounds = Rounds::new(&fans, &cut, &OnWall { angle: &|t, k| wide(own(t), k), place: &|t| mean(own(t)) });
-    let both = |t: usize| match front.from[t] {
-        From::Patch(p) => shared[p as usize],
-        From::Layer(j) => shared[front.layers.as_ref().unwrap().patch[j as usize] as usize],
-        From::Core(_) => false,
-    };
-    let middles = Middles::new(&fans, &cut, &rounds, |p| at[p as usize], both, points);
+    let mut middles = Middles::new(&fans, &cut, &rounds, |p| at[p as usize], both, points);
     // Cells: round the points, then those of the layers, one for each sector so that none is bent round an edge
     let wall_rounds = wall.as_ref().zip(wall_cut.as_ref()).map(|(w, cut)| Rounds::new(w, cut, &OnWall { angle: &|j, k| wide(feet(j), k), place: &|j| mean(feet(j)) }));
     let mut before = vec![0usize; columns + 1];
@@ -382,8 +452,26 @@ pub fn polyhedra(
             before[c + 1] = before[c] + r.sectors[c].len();
         }
     }
-    let under = |c: u32, s: usize, k: usize| (old + (before[c as usize] + s) * count + k) as u32;
+    // Where a column has no height its cells would be slivers that all end in one point: the cell above it has their room
+    let own_point = |c: u32| {
+        let column = &front.layers.as_ref().unwrap().columns[c as usize];
+        (column[0] == column[count]).then_some(column[0])
+    };
+    let under = |c: u32, s: usize, k: usize| {
+        own_point(c).unwrap_or((old + (before[c as usize] + s) * count + k) as u32)
+    };
     let all = old + before[columns] * count;
+    let levels = match (&front.layers, &wall, &wall_cut, &wall_rounds) {
+        (Some(l), Some(w), Some(cut), Some(r)) => {
+            let mut levels: Vec<Middles> = (0..count)
+                .map(|k| Middles::new(w, cut, r, |c| at[l.columns[c as usize][k] as usize], |t| shared[l.patch[t] as usize], points))
+                .collect();
+            let top = run_out(front, &fans, w, &mut levels, &mut middles, &|c| own_point(c).is_some());
+            levels.push(top);
+            levels
+        }
+        _ => vec![],
+    };
     let cubes = points.len() as u32;
     let mut on_cubes: HashMap<(u32, u32), Vec<u32>> = HashMap::new();
     if let Some(core) = core {
@@ -513,6 +601,10 @@ pub fn polyhedra(
                 From::Core(_) => continue,
                 From::Layer(j) => {
                     let l = front.layers.as_ref().unwrap();
+                    if below[p as usize] == p {
+                        parts.face(&middles.polygon(s, p), p, PATCH | l.patch[j as usize]);
+                        continue;
+                    }
                     let t = l.triangles[j as usize];
                     let k = (0..3).find(|k| *l.columns[t[*k] as usize].last().unwrap() == p).unwrap();
                     let shared = matches!(s.ends, Some([End::Middle(_), _])) as usize;
@@ -523,38 +615,11 @@ pub fn polyhedra(
         }
     }
     let (Some(l), Some(w), Some(wall_cut), Some(r)) = (&front.layers, &wall, &wall_cut, &wall_rounds) else {
-        return split(parts, all, points, &rounds, |p| at[p as usize]);
+        let (parts, cells) = split(parts, all, points, &rounds, |p| p);
+        return (unbent(parts, points, old), cells);
     };
 
-    // The layers' own middles; those of the front are there already
-    let mut levels: Vec<Middles> = (0..count)
-        .map(|k| Middles::new(w, wall_cut, r, |c| at[l.columns[c as usize][k] as usize], |t| shared[l.patch[t] as usize], points))
-        .collect();
-    let mut top = Middles { centre: vec![0; w.triangles.len()], edge: vec![[u32::MAX; 3]; w.triangles.len()] };
-    let shift: HashMap<u32, usize> = front
-        .from
-        .iter()
-        .enumerate()
-        .filter_map(|(t, f)| if let From::Layer(j) = f { Some((*j, t)) } else { None })
-        .collect();
-    for j in 0..w.triangles.len() {
-        let t = shift[&(j as u32)];
-        top.centre[j] = middles.centre[t];
-        top.edge[j] = middles.edge[t];
-    }
-    levels.push(top);
-    // Where both ends of an edge stay on the wall, so does its middle
-    for (j, t) in w.triangles.iter().enumerate() {
-        for e in 0..3 {
-            let own = [t[e], t[(e + 1) % 3]].map(|c| &l.columns[c as usize]);
-            if own.iter().all(|c| c[0] == *c.last().unwrap()) {
-                for k in 0..count {
-                    levels[k].edge[j][e] = levels[count].edge[j][e];
-                }
-            }
-        }
-    }
-    for c in 0..columns as u32 {
+    for c in (0..columns as u32).filter(|c| own_point(*c).is_none()) {
         let sectors = &r.sectors[c as usize];
         for (k, level) in levels.iter().enumerate().take(count) {
             for (i, s) in sectors.iter().enumerate() {
@@ -637,7 +702,86 @@ pub fn polyhedra(
             }
         }
     }
-    split(parts, all, points, &rounds, |p| at[p as usize])
+    // Low columns with cells that came out bent, as beside those without layers: the cell above has their room too
+    let mut joined: HashMap<u32, u32> = HashMap::new();
+    let mut feet: HashMap<u32, u32> = HashMap::new();
+    let cell_of = |c: u32, s: usize| (before[c as usize] + s) * count;
+    let bent = bent(&parts, points, old..all);
+    for c in 0..columns as u32 {
+        let own = old + cell_of(c, 0)..old + cell_of(c, 0) + r.sectors[c as usize].len() * count;
+        if l.share[c as usize] < 0.2 && bent[own.start - old..own.end - old].contains(&true) {
+            let top = *l.columns[c as usize].last().unwrap();
+            joined.extend(own.map(|i| (i as u32, top)));
+            feet.insert(top, l.columns[c as usize][0]);
+        }
+    }
+    let parts = join(parts, &joined);
+    let (parts, cells) = split(parts, all, points, &rounds, |p| feet.get(&p).copied().unwrap_or(p));
+    (unbent(parts, points, old), cells)
+}
+
+/// Faces on the boundary that are far from flat, cut into triangles from their point of the surface, one of the first
+/// `old`: those lie on the surface's own triangles, so both sides of a wall get the same.
+pub fn unbent(parts: Parts, points: &[V3], old: usize) -> Parts {
+    let mut out = Parts::default();
+    for (f, (from, into)) in parts.sides.iter().enumerate() {
+        let k = parts.corners(f);
+        if into & PATCH != 0 && k.len() > 3 && (k[0] as usize) < old {
+            let (c, a) = crate::mesh::face_geometry(points, k);
+            let off = |p: &u32| dot(unit(a), sub(points[*p as usize], c)).abs();
+            if k.iter().any(|p| off(p) > 0.1 * norm(a).sqrt()) {
+                k[1..].windows(2).for_each(|e| out.face(&[k[0], e[0], e[1]], *from, *into));
+                continue;
+            }
+        }
+        out.face(k, *from, *into);
+    }
+    out
+}
+
+/// Which of these cells have faces that point into them.
+fn bent(parts: &Parts, points: &[V3], cells: std::ops::Range<usize>) -> Vec<bool> {
+    let own = |c: u32| cells.contains(&(c as usize)).then(|| c as usize - cells.start);
+    let mut start = vec![0u32; cells.len() + 1];
+    for c in parts.sides.iter().flat_map(|s| [s.0, s.1]).filter_map(own) {
+        start[c + 1] += 1;
+    }
+    for i in 0..cells.len() {
+        start[i + 1] += start[i];
+    }
+    let mut next = start.clone();
+    let mut faces = vec![(0, false); start[cells.len()] as usize];
+    for (f, (from, into)) in parts.sides.iter().enumerate() {
+        for (c, out) in [(from, true), (into, false)] {
+            if let Some(c) = own(*c) {
+                faces[next[c] as usize] = (f, out);
+                next[c] += 1;
+            }
+        }
+    }
+    par::map(cells.len(), |c| {
+        let faces = &faces[start[c] as usize..start[c + 1] as usize];
+        let shape: Vec<(V3, V3)> = faces
+            .iter()
+            .map(|(f, out)| {
+                let (m, a) = crate::mesh::face_geometry(points, parts.corners(*f));
+                (m, if *out { a } else { mul(a, -1.0) })
+            })
+            .collect();
+        !shape.is_empty() && depth(&shape) <= 0.0
+    })
+}
+
+/// The faces left when some cells go into others. A face with the same cell on both sides is none.
+fn join(parts: Parts, into: &HashMap<u32, u32>) -> Parts {
+    let mut out = Parts::default();
+    for (f, (a, b)) in parts.sides.iter().enumerate() {
+        let (a, b) = [a, b].map(|c| into.get(c).copied().unwrap_or(*c)).into();
+        if a != b {
+            out.face(parts.corners(f), a, b);
+        }
+    }
+    out
 }
 
 /// How far a cell's middle, as OpenFOAM finds it, is in front of the nearest of its faces, to the cell's size.
@@ -657,8 +801,9 @@ pub fn depth(faces: &[(V3, V3)]) -> f64 {
 }
 
 /// Cells that wrap round an outer corner of the part, divided into one for each side of it: every face goes to the side
-/// it is nearest to by direction, and triangles from the corner's point close the gaps. Only where that is better.
-fn split(mut parts: Parts, cells: usize, points: &[V3], rounds: &Rounds, at: impl Fn(u32) -> V3) -> (Parts, usize) {
+/// it is nearest to by direction, and triangles from the corner's point close the gaps. Only where that is better. `at` is
+/// the point on the part that a cell belongs to.
+fn split(mut parts: Parts, cells: usize, points: &[V3], rounds: &Rounds, at: impl Fn(u32) -> u32) -> (Parts, usize) {
     let mut slot: HashMap<u32, usize> = HashMap::new();
     for (p, s) in rounds.sectors.iter().enumerate() {
         if s.len() > 1 {
@@ -690,8 +835,9 @@ fn split(mut parts: Parts, cells: usize, points: &[V3], rounds: &Rounds, at: imp
         if whole > 0.2 {
             continue;
         }
-        let home = at(p);
-        let sides: Vec<usize> = (0..list.len()).filter(|k| parts.corners(list[*k].0 as usize).contains(&p)).collect();
+        let apex = at(p);
+        let home = points[apex as usize];
+        let sides: Vec<usize> = (0..list.len()).filter(|k| parts.corners(list[*k].0 as usize).contains(&apex)).collect();
         if sides.len() < 2 {
             continue;
         }
@@ -724,7 +870,7 @@ fn split(mut parts: Parts, cells: usize, points: &[V3], rounds: &Rounds, at: imp
                 for j in 0..c.len() {
                     let (a, b) = (c[j], c[(j + 1) % c.len()]);
                     match edges.remove(&(b, a)) {
-                        Some(g) if g != group[k] && a != p && b != p => walls.push(([p, b, a], group[k], g)),
+                        Some(g) if g != group[k] && a != apex && b != apex => walls.push(([apex, b, a], group[k], g)),
                         Some(_) => {}
                         None => {
                             edges.insert((a, b), group[k]);
@@ -746,7 +892,8 @@ fn split(mut parts: Parts, cells: usize, points: &[V3], rounds: &Rounds, at: imp
                 continue;
             }
             let worth = pieces.iter().map(|s| depth(s)).fold(f64::MAX, f64::min);
-            if worth > best.as_ref().map_or(whole, |b| b.0) {
+            // What is only a little better is left to the repairs: they do better with fewer cells
+            if worth > best.as_ref().map_or(whole.max(0.03), |b| b.0) {
                 best = Some((worth, group, walls, heads.len()));
             }
         }
