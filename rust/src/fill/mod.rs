@@ -42,6 +42,8 @@ pub struct Wish {
     /// Solids another body is filled from as well: their faces have to come out the same from both sides.
     pub shared: Vec<bool>,
     pub core: core::Wish,
+    /// Solids that make a box square to the axes, which cubes are to fill up to its sides.
+    pub square: Vec<u32>,
     /// Move points where cells are worse than this.
     pub repair: Option<Limits>,
 }
@@ -125,6 +127,38 @@ pub fn grow(surface: &Surface, wish: &Wish) -> Result<Front> {
     }
 }
 
+/// The box that the solids of `Wish::square` make, or why they do not make one.
+fn square_box(surface: &Surface, wish: &Wish) -> Result<Option<core::Square>> {
+    if wish.square.is_empty() {
+        return Ok(None);
+    }
+    let own: Vec<usize> = (0..surface.triangles.len()).filter(|t| wish.square.contains(&surface.solid[*t])).collect();
+    let (low, high) = bounds(own.iter().flat_map(|t| surface.corners(*t)));
+    let near = 1e-6 * dist(low, high);
+    let mut patch = [u32::MAX; 6];
+    let mut area = [0.0; 6];
+    for t in own {
+        let corners = surface.corners(t);
+        let side = (0..6).find(|s| {
+            let at = if s % 2 == 1 { high } else { low }[s / 2];
+            corners.iter().all(|p| (p[s / 2] - at).abs() < near)
+        });
+        let name = &surface.names[surface.solid[t] as usize];
+        let s = side.ok_or(format!("--square: {name} is not on the sides of a box square to the axes"))?;
+        if patch[s] != u32::MAX && patch[s] != surface.solid[t] {
+            return Err(format!("--square: one side of the box has both {name} and {}", surface.names[patch[s] as usize]));
+        }
+        patch[s] = surface.solid[t];
+        area[s] += norm(surface.area(t));
+    }
+    let long = sub(high, low);
+    let whole = |s: usize| long[(s / 2 + 1) % 3] * long[(s / 2 + 2) % 3];
+    if (0..6).any(|s| (area[s] - whole(s)).abs() > 1e-4 * whole(s)) {
+        return Err("--square: these do not make a whole box: something touches it, or a side is missing".into());
+    }
+    Ok(Some(core::Square { low, high, patch }))
+}
+
 /// `cut` are edges of shared walls where the layers of the body behind end, which divide its polyhedra there.
 fn fill_from(case: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>, wish: &Wish) -> Result<(Mesh, String)> {
     let start = Instant::now();
@@ -136,10 +170,26 @@ fn fill_from(case: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>, 
     };
     let cubes = matches!(wish.with, With::Hexcore | With::PolyHexcore);
     // Where Gmsh cannot fill the space round the cubes, they get more room, and then there are none
-    let mut tries = if cubes { vec![Some(wish.core.rows), Some(wish.core.rows + 1.5), None] } else { vec![None] }.into_iter();
+    let more = [Some(wish.core.rows), Some(wish.core.rows + 1.5)];
+    let square = if cubes { square_box(surface, wish)? } else { None };
+    let mut tries: Vec<(Option<f64>, bool)> = vec![];
+    if cubes {
+        tries.extend(more.iter().filter(|_| square.is_some()).map(|r| (*r, true)));
+        tries.extend(more.iter().map(|r| (*r, false)));
+    }
+    tries.push((None, false));
+    let mut tries = tries.into_iter();
     let (tets, front, core, mut points) = loop {
-        let rows = tries.next().unwrap();
-        let mut front = Front { points: grown.points.clone(), triangles: grown.triangles.clone(), from: grown.from.clone(), ..Front::empty() };
+        let (rows, up_to_it) = tries.next().unwrap();
+        // The box itself is left out where the cubes go up to it
+        let keep = |f: &From| !(up_to_it && matches!(f, From::Patch(p) if wish.square.contains(p)));
+        let kept = |t: &usize| keep(&grown.from[*t]);
+        let mut front = Front {
+            points: grown.points.clone(),
+            triangles: (0..grown.from.len()).filter(kept).map(|t| grown.triangles[t]).collect(),
+            from: grown.from.iter().filter(|f| keep(f)).cloned().collect(),
+            ..Front::empty()
+        };
         let mut core = None;
         if let Some(rows) = rows {
             let inside = Surface {
@@ -148,7 +198,13 @@ fn fill_from(case: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>, 
                 solid: vec![0; front.triangles.len()],
                 names: vec![String::new()],
             };
-            core = core::fill(&inside, &core::Wish { rows, ..wish.core }, &mut front.points);
+            let square = square.as_ref().filter(|_| up_to_it);
+            core = core::fill(&inside, &core::Wish { rows, ..wish.core }, square, wish.with == With::PolyHexcore, &mut front.points);
+            if up_to_it && core.is_none() {
+                said += "  the surface is too near the box for cubes up to its sides\n";
+                time(&mut said, "cubes");
+                continue;
+            }
             if let Some(c) = &core {
                 front.triangles.extend(&c.triangles);
                 front.from.extend(c.polygon.iter().map(|q| From::Core(*q)));
@@ -168,7 +224,7 @@ fn fill_from(case: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>, 
         match made.and_then(|made| Tets::new(&seen, made, &front.triangles)) {
             Ok(tets) => break (tets, front, core, points),
             Err(e) if tries.len() == 0 => return Err(e),
-            Err(e) => said += &format!("  {e}; trying again with {}\n", if tries.len() == 1 { "no cubes" } else { "more room" }),
+            Err(e) => said += &format!("  {e}; trying again with {}\n", if tries.len() == 1 { "no cubes" } else { "other cubes" }),
         }
     };
     let front = Front { layers: grown.layers, rims: grown.rims, ..front };
@@ -179,7 +235,7 @@ fn fill_from(case: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>, 
     if let Some(c) = core.filter(|_| wish.with == With::Hexcore) {
         let mut inner = c.inner;
         for s in &mut inner.sides {
-            *s = (s.0 + cells as u32, s.1 + cells as u32);
+            *s = (s.0 + cells as u32, if s.1 & PATCH == 0 { s.1 + cells as u32 } else { s.1 });
         }
         parts.append(inner);
         cells += c.cells;

@@ -484,6 +484,9 @@ pub fn polyhedra(
             }
         }
     }
+    let rim = points.len() as u32;
+    let halves = rim + core.map_or(0, |c| c.rim.faces.len()) as u32;
+    points.extend(core.iter().flat_map(|c| c.rim.faces.iter().chain(&c.rim.halves)));
     let inside = points.len() as u32;
     points.extend(par::map(n, |i| mean(tets.corners[i].map(|p| at[p as usize]))));
 
@@ -589,6 +592,22 @@ pub fn polyhedra(
         if *whole {
             parts.face(&list.iter().map(|c| cubes + c).collect::<Vec<u32>>(), *a, *b);
         }
+    }
+    // At the sides of a box that the cubes go up to
+    for ([a, b], list, [first, last], half) in core.iter().flat_map(|c| &c.rim.edges) {
+        let mut ring = vec![rim + first];
+        ring.extend(list.iter().map(|c| cubes + c));
+        ring.push(rim + last);
+        ring.extend(half.map(|h| halves + h));
+        parts.face(&ring, *a, *b);
+    }
+    for (p, patch, faces, ends) in core.iter().flat_map(|c| &c.rim.points) {
+        let mut ring: Vec<u32> = faces.iter().map(|f| rim + f).collect();
+        if let Some([before, after]) = ends {
+            ring.insert(0, halves + before);
+            ring.extend([halves + after, *p]);
+        }
+        parts.face(&ring, *p, PATCH | patch);
     }
     // On the boundary and towards layers
     let mut edge_points: Vec<u32> = front.triangles.iter().flatten().copied().collect();

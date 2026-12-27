@@ -14,7 +14,7 @@ from pathlib import Path
 
 import numpy as np
 import run_parts
-from make_parts import rotate
+from make_parts import ball, box, inside_out, rotate, write
 from stacks import cells, patch_width, read, stacks
 
 TESTS = {}
@@ -927,6 +927,49 @@ def filled_with_sharp_edges(b):
         for way in ("tetrahedra", "poly-hexcore"):
             r = filled(b, f"fill_{part}_{way}", part, length, "--with", way, "--walls", faces, "--layers", 4, "--first", length / 12)
             close(r["volume"], b.facts[part]["volume"], 1e-4)
+
+
+@feature
+def filled_up_to_a_square_box(b):
+    """A ball in a long box. The cubes go right up to its sides, which come out exactly, each its own patch."""
+    low, high = np.array([-4.0, -3.0, -3.0]), np.array([8.0, 3.2, 3.0])
+    sides = box(low, high)[0]
+    body = inside_out(ball(np.zeros(3), 0.5, 24))
+    write(b.parts / "ball_in_box.stl", sides | {"body": body})
+    named = ",".join(sides)
+    words = ("--on", "body", 0.1, "--walls", "body", "--layers", 3, "--first", 0.01, "--largest", 0.8)
+    room = float(np.prod(high - low))
+    for way in ("hexcore", "poly-hexcore"):
+        case = b.work / f"fill_square_{way}"
+        shutil.rmtree(case, ignore_errors=True)
+        run_parts.prepare(case)
+        run_tool("surface-remesh", b.parts / "ball_in_box.stl", "--length", 0.8, *words[:3], "-o", case / "s.stl")
+        fill = ("fill", case, "--surface", case / "s.stl", "--with", way, *words[3:])
+        run_tool(*fill)
+        before = run_parts.check(case)
+        said = run_tool(*fill, "--square", named)
+        assert "too near" not in said, said
+        r = run_parts.check(case)
+        assert r["ok"], r["faults"]
+        solid = room - r["volume"]
+        assert 0.97 < solid / (np.pi / 6) < 1.0, solid
+        assert r["cells"] < before["cells"], (r["cells"], before["cells"])
+        points, faces, _, _, patches = read(case)
+        for name in sides:
+            axis = "xyz".index(name[-1])
+            at = (low if name.startswith("low") else high)[axis]
+            own = [np.asarray(points)[f] for f in (faces[i] for i in patches[name])]
+            assert max(abs(p[:, axis] - at).max() for p in own) < 1e-9, name
+            area = sum(np.linalg.norm(0.5 * np.cross(p - p[0], np.roll(p, -1, 0) - p[0]).sum(0)) for p in own)
+            close(area, room / (high - low)[axis], 1e-9)
+        h = [len(x) for x in stacks(case, "body")]
+        assert min(h) >= 3, np.bincount(h)
+    # Too near a side for cubes between them, the box is filled the usual way
+    near = inside_out(ball(np.array([-3.45, 0.0, 0.0]), 0.5, 24))
+    write(b.parts / "ball_near.stl", sides | {"body": near})
+    run_tool("surface-remesh", b.parts / "ball_near.stl", "--length", 0.8, *words[:3], "-o", case / "s.stl")
+    said = run_tool("fill", case, "--surface", case / "s.stl", "--with", "hexcore", "--square", named, "--largest", 0.8)
+    assert "too near" in said and run_parts.check(case)["ok"], said
 
 
 def propeller(path):

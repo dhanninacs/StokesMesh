@@ -1173,7 +1173,7 @@ fn cubes_do_not_halve_for_nothing_along_a_wall_of_large_triangles() {
     front.triangles.extend(small.triangles.iter().map(|t| [t[0] + n, t[2] + n, t[1] + n]));
     front.solid.extend(&small.solid);
     let wish = fill::core::Wish { largest: 0.25, growth: 0.3, rows: 0.5 };
-    let core = fill::core::fill(&front, &wish, &mut front.points.clone()).unwrap();
+    let core = fill::core::fill(&front, &wish, None, true, &mut front.points.clone()).unwrap();
     assert!(core.cells > 1000, "{}", core.cells);
 }
 
@@ -1188,7 +1188,7 @@ fn cubes_have_a_closed_outside() {
         }
         let mut points = front.points.clone();
         let wish = fill::core::Wish { largest, growth: 0.3, rows: 1.0 };
-        let core = fill::core::fill(&front, &wish, &mut points).unwrap();
+        let core = fill::core::fill(&front, &wish, None, true, &mut points).unwrap();
         let mut edges: std::collections::HashMap<(u32, u32), i32> = Default::default();
         let mut volume = 0.0;
         for t in &core.triangles {
@@ -1221,7 +1221,7 @@ fn work_shared_out_gives_what_one_core_gives() {
     assert!(front.triangles.len() > 8192, "{}", front.triangles.len());
     let cubes = || {
         let mut points = front.points.clone();
-        let core = fill::core::fill(&front, &fill::core::Wish { largest: 0.2, growth: 0.3, rows: 1.0 }, &mut points).unwrap();
+        let core = fill::core::fill(&front, &fill::core::Wish { largest: 0.2, growth: 0.3, rows: 1.0 }, None, true, &mut points).unwrap();
         (points, core.triangles, core.inner.sides, core.inner.flat, core.edges)
     };
     let mut seen = vec![];

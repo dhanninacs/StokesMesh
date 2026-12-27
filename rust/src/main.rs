@@ -84,6 +84,8 @@ From a surface mesh that stays as it is (Gmsh fills the space; it has to be on t
               [--bare e,f] [--cover name]   walls without layers; the name for openings that surface-wrap covered
               [--layers n --first h1 [--ratio 1.2 | --thickness t]]   layers on the walls; they run out where they do not fit
               [--largest h] [--growth 0.3] [--rows 2]   cubes: the largest, how fast they grow, cells between them and the walls
+              [--square g,h]                these make a box square to the axes round it all, which cubes fill right
+                                                up to its sides: fewer and squarer cells in a large open flow
               [--cores n] [--gmsh program] [--as-made]   all cores unless told; --as-made leaves out the repairs
                                                 make a.stl with surface-remesh and look at it with surface-check first
   fill-bodies <case> --regions a,b,c --length l [--on solid length ...] [the options of surface-remesh and of fill]
@@ -171,7 +173,7 @@ fn words_after(option: &str) -> Option<usize> {
     Some(match option {
         "--box" | "--turn" | "--body" | "--improve" | "--on" => 2,
         "--hold-boundary" | "--join" | "--times" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" | "--quads" | "--only-surface" | "--regions-apart" | "--outer-only" => 0,
-        "-o" | "--worst" | "--json" | "--walls" | "--rows" | "--layers" | "--cell-zone" | "--patch" | "--scale"
+        "-o" | "--worst" | "--json" | "--walls" | "--square" | "--rows" | "--layers" | "--cell-zone" | "--patch" | "--scale"
         | "--about" | "--by" | "--mirror" | "--count" | "--tolerance" | "--thickness" | "--ratio" | "--along"
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
         | "--fluent" | "--cgns" | "--non-orthogonality" | "--skewness" | "--pyramid" | "--passes" | "--around"
@@ -328,9 +330,20 @@ fn how_to_fill(body: &str, surface: &surface::Surface, shared: &[bool], args: &A
             kinds[i] = kind.into();
         }
     }
-    // The edge of an even triangle of the usual area
-    let n = surface.triangles.len() as f64;
-    let mean = ((0..surface.triangles.len()).map(|t| norm(surface.area(t))).sum::<f64>() / n * 2.31).sqrt();
+    let mut square = vec![];
+    for name in args.get("--square").into_iter().flat_map(|w| w.split(',')) {
+        match surface.names.iter().position(|n| fill::bodies::named(body, n, name)) {
+            Some(i) if walls[i] && args.count("--layers", 0)? > 0 => {
+                return Err(format!("{name} cannot have layers and be a side of the --square box"));
+            }
+            Some(i) => square.push(i as u32),
+            None if body.is_empty() => return Err(format!("There is no solid {name}")),
+            None => {}
+        }
+    }
+    // The edge of an even triangle of the usual area, those of a box that is not meshed left out
+    let own: Vec<usize> = (0..surface.triangles.len()).filter(|t| !square.contains(&surface.solid[*t])).collect();
+    let mean = (own.iter().map(|t| norm(surface.area(*t))).sum::<f64>() / own.len().max(1) as f64 * 2.31).sqrt();
     let quads = args.get("--with") == Some("hexahedra");
     // Hexahedra as high as they are wide, when nothing is said of layers. Half a square's area is a triangle's
     let count = args.count("--layers", if quads { 3 } else { 0 })?;
@@ -364,7 +377,7 @@ fn how_to_fill(body: &str, surface: &surface::Surface, shared: &[bool], args: &A
     };
     let repair = if args.has("--as-made") { None } else { Some(limits(args)?) };
     let gmsh = args.get("--gmsh").unwrap_or("gmsh").into();
-    Ok(fill::Wish { with, layers, quads, gmsh, kinds, shared: shared.to_vec(), core, repair })
+    Ok(fill::Wish { with, layers, quads, gmsh, kinds, shared: shared.to_vec(), core, square, repair })
 }
 
 /// A volume mesh from a surface mesh that is kept as it is.
