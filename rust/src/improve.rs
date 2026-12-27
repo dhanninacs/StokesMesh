@@ -680,7 +680,7 @@ pub fn repair(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch) 
 
 /// The point that sees all these planes, each a point and the unit normal out of the cell, from as far inside as can be
 /// found, and how far that is.
-fn inmost(planes: &[(V3, V3)], start: V3) -> (V3, f64) {
+pub fn inmost(planes: &[(V3, V3)], start: V3) -> (V3, f64) {
     let nearest = |p: V3| planes.iter().map(|(c, n)| (dot(*n, sub(*c, p)), *n)).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
     let mut step = planes.iter().map(|(c, _)| dist(*c, start)).fold(0.0, f64::max);
     let (mut p, mut best) = (start, (start, nearest(start).0));

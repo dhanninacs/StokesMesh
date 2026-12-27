@@ -1571,6 +1571,29 @@ fn every_cell_is_split_at_its_corners() {
     assert!(multiply::split(&flat).unwrap_err().contains("2D"));
 }
 
+/// What is taken out of a mesh to be repaired is a mesh itself, and says where its points were.
+#[test]
+fn a_part_of_a_mesh_stands_by_itself() {
+    let m = block(6);
+    let (part, from) = multiply::part_near(&m, &[0]);
+    // Three rings round the cell in the corner: four cells each way
+    sound(&part, (4.0f64 / 6.0).powi(3));
+    assert_eq!((part.n_cells(), part.patches[0].size, part.patches[1].size), (64, 16, 0));
+    assert_eq!(part.patches.last().unwrap().size, 48);
+    assert!(from.iter().zip(&part.points).all(|(p, at)| m.points[*p as usize] == *at));
+}
+
+/// A cell with a dent as deep as its middle: its corners are only right with the middle put elsewhere.
+#[test]
+fn a_dented_cell_is_split_soundly() {
+    let mut m = block(3);
+    let p = m.points.iter().position(|p| dist(*p, [1.0 / 3.0; 3]) < 1e-9).unwrap();
+    m.points[p] = [0.42; 3];
+    let new = multiply::split(&m).unwrap();
+    sound(&new, 1.0);
+    assert_eq!(new.n_cells(), 216);
+}
+
 #[test]
 fn split_periodic_sides_still_correspond() {
     let mut m = block(3);
@@ -1622,7 +1645,7 @@ fn pieces_split_one_at_a_time_fit() {
         half(&m, me).write(&dir.join(format!("processor{me}"))).unwrap();
     }
     let limits = crate::check::Limits { non_orthogonality: 70.0, skewness: 4.0, regions: vec![] };
-    let wish = multiply::Wish { times: 2, check: Some(&limits), dry: false, format: Format::Binary };
+    let wish = multiply::Wish { times: 2, check: Some(&limits), dry: false, as_made: false, format: Format::Binary };
     let mut said = vec![];
     assert_eq!(multiply::multiply(&dir, &dir.join("new"), &wish, &mut |l| said.push(l)).unwrap(), 0, "{said:?}");
     assert!(said.iter().any(|l| l == "All 1 boundaries between pieces match, face by face"), "{said:?}");

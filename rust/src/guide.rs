@@ -129,6 +129,7 @@ const TOOLS: &[Tool] = &[
             knob("--levels", "whole number", "1", "how many times over; each makes about eight times the cells"),
             knob("--check", "", "off", "check every piece, and that the pieces of a decomposed mesh fit"),
             knob("--dry", "", "off", "make and check, and write nothing"),
+            knob("--as-made", "", "off", "without the repairs where the first mesh's cells are not convex"),
             knob("--ascii", "", "off", "text instead of OpenFOAM's binary format, three times the size"),
             knob("--labels", "32 or 64", "32", "how long whole numbers are in the binary format: as OpenFOAM was built"),
         ],
