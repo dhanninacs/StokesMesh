@@ -533,6 +533,14 @@ void boundaryLayerOptimisation::optimiseThicknessVariation
                                 changed = true;
                                 thinnedHairEdge_[hairEdgeI] = true;
                                 modifiedHairEdge[hairEdgeI] = true;
+
+                                //- the neighbours on this process
+                                //- have to be checked again, too
+                                forAllRow(hairEdgesNearHairEdge_, hairEdgeI, nI)
+                                    influencedEdges
+                                    [
+                                        hairEdgesNearHairEdge_(hairEdgeI, nI)
+                                    ] = true;
                             }
 
                             found = true;

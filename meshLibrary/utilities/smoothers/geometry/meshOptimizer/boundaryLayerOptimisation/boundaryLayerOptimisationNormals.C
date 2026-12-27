@@ -151,6 +151,104 @@ void boundaryLayerOptimisation::calculateNormalVectors
         }
     }
 
+    if( Pstream::parRun() )
+    {
+        //- add the faces which other processes have at the shared points
+        const Map<label>& globalToLocal =
+            mse.globalToLocalBndPointAddressing();
+        const VRWGraph& bpAtProcs = mse.bpAtProcs();
+        const DynList<label>& neiProcs = mse.bpNeiProcs();
+
+        std::map<label, LongList<refLabelledPoint> > sendNormals;
+        std::map<label, LongList<labelledScalar> > sendAreas;
+        forAll(neiProcs, i)
+        {
+            sendNormals[neiProcs[i]].clear();
+            sendAreas[neiProcs[i]].clear();
+        }
+
+        forAllConstIter(Map<label>, globalToLocal, it)
+        {
+            const label bpI = it();
+
+            patchNormalType ownNormals;
+            forAllRow(pointFaces, bpI, pfI)
+            {
+                const label bfI = pointFaces(bpI, pfI);
+
+                patchNormalType::iterator pIt =
+                    ownNormals.insert
+                    (
+                        std::make_pair
+                        (
+                            facePatch[bfI],
+                            std::make_pair(point(vector::zero), scalar(0))
+                        )
+                    ).first;
+
+                pIt->second.first += fNormals[bfI];
+                pIt->second.second += mag(fNormals[bfI]);
+            }
+
+            forAllRow(bpAtProcs, bpI, procI)
+            {
+                const label neiProc = bpAtProcs(bpI, procI);
+
+                if( neiProc == Pstream::myProcNo() )
+                    continue;
+
+                forAllConstIter(patchNormalType, ownNormals, pIt)
+                {
+                    sendNormals[neiProc].append
+                    (
+                        refLabelledPoint
+                        (
+                            it.key(),
+                            labelledPoint(pIt->first, pIt->second.first)
+                        )
+                    );
+                    sendAreas[neiProc].append
+                    (
+                        labelledScalar(it.key(), pIt->second.second)
+                    );
+                }
+            }
+        }
+
+        //- both lists arrive in the same order
+        LongList<refLabelledPoint> normals;
+        help::exchangeMap(sendNormals, normals);
+        LongList<labelledScalar> areas;
+        help::exchangeMap(sendAreas, areas);
+
+        forAll(normals, i)
+        {
+            if( !globalToLocal.found(normals[i].objectLabel()) )
+                continue;
+
+            pointNormalsType::iterator ppnIt =
+                pointPatchNormal.find(globalToLocal[normals[i].objectLabel()]);
+
+            if( ppnIt == pointPatchNormal.end() )
+                continue;
+
+            const labelledPoint& lp = normals[i].lPoint();
+
+            patchNormalType::iterator pIt =
+                ppnIt->second.insert
+                (
+                    std::make_pair
+                    (
+                        lp.pointLabel(),
+                        std::make_pair(point(vector::zero), scalar(0))
+                    )
+                ).first;
+
+            pIt->second.first += lp.coordinates();
+            pIt->second.second += areas[i].value();
+        }
+    }
+
     forAllIter(pointNormalsType, pointPatchNormal, it)
     {
         # ifdef USE_OMP
@@ -299,6 +397,109 @@ void boundaryLayerOptimisation::calculateNormalVectorsSmother
     Info << "Finished calculating normals using smoother " << endl;
 }
 
+void boundaryLayerOptimisation::addHairVectorsOfOtherProcs
+(
+    vectorField& hairVecs,
+    const direction include,
+    const direction exclude
+) const
+{
+    if( !Pstream::parRun() )
+        return;
+
+    const meshSurfaceEngine& mse = meshSurface();
+    const labelList& bp = mse.bp();
+    const Map<label>& globalToLocal = mse.globalToLocalBndPointAddressing();
+
+    const edgeList& edges = mesh_.addressingData().edges();
+    const VRWGraph& pointEdges = mesh_.addressingData().pointEdges();
+    const VRWGraph& edgesAtProcs = mesh_.addressingData().edgeAtProcs();
+    const labelLongList& globalEdgeLabel =
+        mesh_.addressingData().globalEdgeLabel();
+    const Map<label>& globalToLocalEdge =
+        mesh_.addressingData().globalToLocalEdgeAddressing();
+    const DynList<label>& eNeiProcs = mesh_.addressingData().edgeNeiProcs();
+
+    std::map<label, LongList<labelledPoint> > exchangeData;
+    forAll(eNeiProcs, i)
+        exchangeData[eNeiProcs[i]].clear();
+
+    forAllConstIter(Map<label>, globalToLocal, it)
+    {
+        const label bpI = it();
+
+        forAllRow(hairEdgesAtBndPoint_, bpI, i)
+        {
+            const label hairEdgeI = hairEdgesAtBndPoint_(bpI, i);
+            const edge& he = hairEdges_[hairEdgeI];
+            const direction eType = hairEdgeType_[hairEdgeI];
+
+            if( !(eType & include) || (eType & exclude) )
+                continue;
+
+            forAllRow(pointEdges, he.start(), peI)
+            {
+                const label edgeI = pointEdges(he.start(), peI);
+
+                if( he != edges[edgeI] )
+                    continue;
+
+                forAllRow(edgesAtProcs, edgeI, j)
+                {
+                    const label neiProc = edgesAtProcs(edgeI, j);
+
+                    if( neiProc == Pstream::myProcNo() )
+                        continue;
+
+                    exchangeData[neiProc].append
+                    (
+                        labelledPoint
+                        (
+                            globalEdgeLabel[edgeI],
+                            hairVecs[hairEdgeI]
+                        )
+                    );
+                }
+            }
+        }
+    }
+
+    LongList<labelledPoint> receivedData;
+    help::exchangeMap(exchangeData, receivedData);
+
+    forAll(receivedData, i)
+    {
+        const labelledPoint& lp = receivedData[i];
+
+        if( !globalToLocalEdge.found(lp.pointLabel()) )
+            continue;
+
+        const edge& e = edges[globalToLocalEdge[lp.pointLabel()]];
+
+        bool found(false);
+        for(label pI=0;pI<2 && !found;++pI)
+        {
+            const label bpI = bp[e[pI]];
+
+            if( bpI < 0 )
+                continue;
+
+            forAllRow(hairEdgesAtBndPoint_, bpI, j)
+            {
+                const label hairEdgeI = hairEdgesAtBndPoint_(bpI, j);
+
+                if( hairEdges_[hairEdgeI] == e )
+                {
+                    hairVecs[hairEdgeI] += lp.coordinates();
+
+                    found = true;
+                    break;
+                }
+            }
+        }
+    }
+}
+
 void boundaryLayerOptimisation::calculateHairVectorsAtTheBoundary
 (
     vectorField& hairVecs
@@ -424,108 +625,8 @@ void boundaryLayerOptimisation::calculateHairVectorsAtTheBoundary
         }
     }
 
-    if( Pstream::parRun() )
-    {
-        //- collect data at inter-processor boundaries
-        const Map<label>& globalToLocal =
-            mse.globalToLocalBndPointAddressing();
-
-        const edgeList& edges = mesh_.addressingData().edges();
-        const VRWGraph& pointEdges = mesh_.addressingData().pointEdges();
-        const VRWGraph& edgesAtProcs =
-            mesh_.addressingData().edgeAtProcs();
-        const labelLongList& globalEdgeLabel =
-            mesh_.addressingData().globalEdgeLabel();
-        const Map<label>& globalToLocalEdge =
-            mesh_.addressingData().globalToLocalEdgeAddressing();
-        const DynList<label>& eNeiProcs =
-            mesh_.addressingData().edgeNeiProcs();
-
-        std::map<label, LongList<labelledPoint> > exchangeData;
-        forAll(eNeiProcs, i)
-            exchangeData[eNeiProcs[i]].clear();
-
-        forAllConstIter(Map<label>, globalToLocal, it)
-        {
-            const label bpI = it();
-
-            forAllRow(hairEdgesAtBndPoint_, bpI, i)
-            {
-                const label hairEdgeI = hairEdgesAtBndPoint_(bpI, i);
-                const edge& he = hairEdges_[hairEdgeI];
-
-                const direction eType = hairEdgeType_[hairEdgeI];
-
-                //- filte out edges which are not relevant
-                if( !(eType & BOUNDARY) )
-                    continue;
-
-                forAllRow(pointEdges, he.start(), peI)
-                {
-                    const label edgeI = pointEdges(he.start(), peI);
-
-                    if( he == edges[edgeI] )
-                    {
-                        labelledPoint lp
-                        (
-                            globalEdgeLabel[edgeI],
-                            hairVecs[hairEdgeI]
-                        );
-
-                        forAllRow(edgesAtProcs, edgeI, j)
-                        {
-                            const label neiProc = edgesAtProcs(edgeI, j);
-
-                            if( neiProc == Pstream::myProcNo() )
-                                continue;
-
-                            LongList<labelledPoint>& dts =
-                                exchangeData[neiProc];
-
-                            dts.append(lp);
-                        }
-                    }
-                }
-            }
-        }
-
-        LongList<labelledPoint> receivedData;
-        help::exchangeMap(exchangeData, receivedData);
-
-        forAll(receivedData, i)
-        {
-            const labelledPoint& lp = receivedData[i];
-            if( !globalToLocalEdge.found(lp.pointLabel()) ) continue;
-            if( !globalToLocalEdge.found(lp.pointLabel()) ) continue;
-            const label edgeI = globalToLocalEdge[lp.pointLabel()];
-            const edge& e = edges[edgeI];
-
-            bool found(false);
-            for(label pI=0;pI<2;++pI)
-            {
-                const label bpI = bp[e[pI]];
-
-                if( bpI < 0 )
-                    continue;
-
-                forAllRow(hairEdgesAtBndPoint_, bpI, i)
-                {
-                    const label hairEdgeI = hairEdgesAtBndPoint_(bpI, i);
-
-                    if( hairEdges_[hairEdgeI] == e )
-                    {
-                        hairVecs[hairEdgeI] += lp.coordinates();
-
-                        found = true;
-                        break;
-                    }
-                }
-
-                if( found )
-                    break;
-            }
-        }
-    }
+    //- edges at processor boundaries get the faces of all processes
+    addHairVectorsOfOtherProcs(hairVecs, BOUNDARY, NONE);
 
     //- calculate new normal vectors
     # ifdef USE_OMP
@@ -664,112 +765,14 @@ void boundaryLayerOptimisation::optimiseHairNormalsAtTheBoundary()
             }
         }
 
-        if( Pstream::parRun() )
-        {
-            //- collect data at inter-processor boundaries
-            const Map<label>& globalToLocal =
-                mse.globalToLocalBndPointAddressing();
-
-            const edgeList& edges = mesh_.addressingData().edges();
-            const VRWGraph& pointEdges = mesh_.addressingData().pointEdges();
-            const VRWGraph& edgesAtProcs =
-                mesh_.addressingData().edgeAtProcs();
-            const labelLongList& globalEdgeLabel =
-                mesh_.addressingData().globalEdgeLabel();
-            const Map<label>& globalToLocalEdge =
-                mesh_.addressingData().globalToLocalEdgeAddressing();
-            const DynList<label>& eNeiProcs =
-                mesh_.addressingData().edgeNeiProcs();
-
-            std::map<label, LongList<labelledPoint> > exchangeData;
-            forAll(eNeiProcs, i)
-                exchangeData[eNeiProcs[i]].clear();
-
-            forAllConstIter(Map<label>, globalToLocal, it)
-            {
-                const label bpI = it();
-
-                forAllRow(hairEdgesAtBndPoint_, bpI, i)
-                {
-                    const label hairEdgeI = hairEdgesAtBndPoint_(bpI, i);
-                    const edge& he = hairEdges_[hairEdgeI];
-
-                    const direction eType = hairEdgeType_[hairEdgeI];
-
-                    //- filte out edges which are not relevant
-                    if( !(eType & BOUNDARY) )
-                        continue;
-                    if( !(eType & ATEDGE) )
-                        continue;
-                    if( eType & (FEATUREEDGE|ATCORNER) )
-                        continue;
-
-                    forAllRow(pointEdges, he.start(), peI)
-                    {
-                        const label edgeI = pointEdges(he.start(), peI);
-
-                        if( he == edges[edgeI] )
-                        {
-                            labelledPoint lp
-                            (
-                                globalEdgeLabel[edgeI],
-                                hairVecs[hairEdgeI]
-                            );
-
-                            forAllRow(edgesAtProcs, edgeI, j)
-                            {
-                                const label neiProc = edgesAtProcs(edgeI, j);
-
-                                if( neiProc == Pstream::myProcNo() )
-                                    continue;
-
-                                LongList<labelledPoint>& dts =
-                                    exchangeData[neiProc];
-
-                                dts.append(lp);
-                            }
-                        }
-                    }
-                }
-            }
-
-            LongList<labelledPoint> receivedData;
-            help::exchangeMap(exchangeData, receivedData);
-
-            forAll(receivedData, i)
-            {
-                const labelledPoint& lp = receivedData[i];
-                if( !globalToLocalEdge.found(lp.pointLabel()) ) continue;
-                if( !globalToLocalEdge.found(lp.pointLabel()) ) continue;
-            const label edgeI = globalToLocalEdge[lp.pointLabel()];
-                const edge& e = edges[edgeI];
-
-                bool found(false);
-                for(label pI=0;pI<2;++pI)
-                {
-                    const label bpI = bp[e[pI]];
-
-                    if( bpI < 0 )
-                        continue;
-
-                    forAllRow(hairEdgesAtBndPoint_, bpI, i)
-                    {
-                        const label hairEdgeI = hairEdgesAtBndPoint_(bpI, i);
-
-                        if( hairEdges_[hairEdgeI] == e )
-                        {
-                            hairVecs[hairEdgeI] += lp.coordinates();
-
-                            found = true;
-                            break;
-                        }
-                    }
-
-                    if( found )
-                        break;
-                }
-            }
-        }
+        //- the neighbours of an edge at a processor boundary are divided
+        //- between the processes, so the sums are added up
+        addHairVectorsOfOtherProcs
+        (
+            newNormals,
+            BOUNDARY,
+            FEATUREEDGE | ATCORNER
+        );
 
         //- calculate new normal vectors
         # ifdef USE_OMP
@@ -829,6 +832,10 @@ void boundaryLayerOptimisation::optimiseHairNormalsInside()
     const labelList& bp = mse.bp();
     const VRWGraph& bpEdges = mse.boundaryPointEdges();
     const edgeList& edges = mse.edges();
+
+    //- built by all processes together, so not inside the loops below
+    if( Pstream::parRun() )
+        mse.beAtProcs();
 
     //- they point in the normal direction to the surface
     vectorField hairVecs(hairEdges_.size());
@@ -960,8 +967,9 @@ void boundaryLayerOptimisation::optimiseHairNormalsInside()
 
                         if( Pstream::parRun() )
                         {
-                            //- edges at inter-processor boundaries contribute
-                            //- at two sides are given weight 0.5
+                            //- a neighbour along a processor boundary is
+                            //- counted by each process that has it
+                            const VRWGraph& beAtProcs = mse.beAtProcs();
                             const edge be(he[0], nhe[0]);
                             const label bpI = bp[he[0]];
 
@@ -971,7 +979,11 @@ void boundaryLayerOptimisation::optimiseHairNormalsInside()
 
                                 if( bndEdge == be )
                                 {
-                                    weight = 0.5;
+                                    const label nProcs =
+                                        beAtProcs.sizeOfRow(bpEdges(bpI, bpeI));
+
+                                    if( nProcs > 1 )
+                                        weight = 1.0 / nProcs;
                                     break;
                                 }
                             }
@@ -993,8 +1005,9 @@ void boundaryLayerOptimisation::optimiseHairNormalsInside()
 
                         if( Pstream::parRun() )
                         {
-                            //- edges at inter-processor boundaries contribute
-                            //- at two sides are given weight 0.5
+                            //- a neighbour along a processor boundary is
+                            //- counted by each process that has it
+                            const VRWGraph& beAtProcs = mse.beAtProcs();
                             const edge& nhe = hairEdges_[hairEdgeJ];
                             const edge be(he[0], nhe[0]);
                             const label bpI = bp[he[0]];
@@ -1005,7 +1018,11 @@ void boundaryLayerOptimisation::optimiseHairNormalsInside()
 
                                 if( bndEdge == be )
                                 {
-                                    weight = 0.5;
+                                    const label nProcs =
+                                        beAtProcs.sizeOfRow(bpEdges(bpI, bpeI));
+
+                                    if( nProcs > 1 )
+                                        weight = 1.0 / nProcs;
                                     break;
                                 }
                             }
@@ -1022,107 +1039,9 @@ void boundaryLayerOptimisation::optimiseHairNormalsInside()
             }
         }
 
-        if( Pstream::parRun() )
-        {
-            //- collect data at inter-processor boundaries
-            const Map<label>& globalToLocal =
-                mse.globalToLocalBndPointAddressing();
-
-            const edgeList& edges = mesh_.addressingData().edges();
-            const VRWGraph& pointEdges = mesh_.addressingData().pointEdges();
-            const VRWGraph& edgesAtProcs =
-                mesh_.addressingData().edgeAtProcs();
-            const labelLongList& globalEdgeLabel =
-                mesh_.addressingData().globalEdgeLabel();
-            const Map<label>& globalToLocalEdge =
-                mesh_.addressingData().globalToLocalEdgeAddressing();
-            const DynList<label>& eNeiProcs =
-                mesh_.addressingData().edgeNeiProcs();
-
-            std::map<label, LongList<labelledPoint> > exchangeData;
-            forAll(eNeiProcs, i)
-                exchangeData[eNeiProcs[i]].clear();
-
-            forAllConstIter(Map<label>, globalToLocal, it)
-            {
-                const label bpI = it();
-
-                forAllRow(hairEdgesAtBndPoint_, bpI, i)
-                {
-                    const label hairEdgeI = hairEdgesAtBndPoint_(bpI, i);
-                    const edge& he = hairEdges_[hairEdgeI];
-
-                    const direction eType = hairEdgeType_[hairEdgeI];
-
-                    //- handle boundary points, only
-                    if( !(eType & INSIDE) || (eType & ATCORNER) )
-                        continue;
-
-                    forAllRow(pointEdges, he.start(), peI)
-                    {
-                        const label edgeI = pointEdges(he.start(), peI);
-
-                        if( he == edges[edgeI] )
-                        {
-                            labelledPoint lp
-                            (
-                                globalEdgeLabel[edgeI],
-                                hairVecs[hairEdgeI]
-                            );
-
-                            forAllRow(edgesAtProcs, edgeI, j)
-                            {
-                                const label neiProc = edgesAtProcs(edgeI, j);
-
-                                if( neiProc == Pstream::myProcNo() )
-                                    continue;
-
-                                LongList<labelledPoint>& dts =
-                                    exchangeData[neiProc];
-
-                                dts.append(lp);
-                            }
-                        }
-                    }
-                }
-            }
-
-            LongList<labelledPoint> receivedData;
-            help::exchangeMap(exchangeData, receivedData);
-
-            forAll(receivedData, i)
-            {
-                const labelledPoint& lp = receivedData[i];
-                if( !globalToLocalEdge.found(lp.pointLabel()) ) continue;
-            const label edgeI = globalToLocalEdge[lp.pointLabel()];
-                const edge& e = edges[edgeI];
-
-                bool found(false);
-                for(label pI=0;pI<2;++pI)
-                {
-                    const label bpI = bp[e[pI]];
-
-                    if( bpI < 0 )
-                        continue;
-
-                    forAllRow(hairEdgesAtBndPoint_, bpI, i)
-                    {
-                        const label hairEdgeI = hairEdgesAtBndPoint_(bpI, i);
-
-                        if( hairEdges_[hairEdgeI] == e )
-                        {
-                            hairVecs[hairEdgeI] += lp.coordinates();
-
-                            found = true;
-                            break;
-                        }
-                    }
-
-                    if( found )
-                        break;
-                }
-            }
-        }
+        //- the neighbours of an edge at a processor boundary are divided
+        //- between the processes, so the sums are added up
+        addHairVectorsOfOtherProcs(newNormals, INSIDE, ATCORNER);
 
         //- calculate new normal vectors
         # ifdef USE_OMP

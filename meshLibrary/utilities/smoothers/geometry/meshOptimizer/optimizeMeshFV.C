@@ -33,6 +33,7 @@ Description
 #include "polyMeshGenChecks.H"
 #include "partTetMesh.H"
 #include "HashSet.H"
+#include "helperFunctionsAllProcs.H"
 
 #include "tetMeshOptimisation.H"
 #include "boundaryLayerOptimisation.H"
@@ -62,6 +63,8 @@ static scalar worstNonOrthogonality(const polyMeshGen& mesh)
     scalar smallest(1.0);
     forAll(dotProduct, faceI)
         smallest = min(smallest, dotProduct[faceI]);
+
+    reduce(smallest, minOp<scalar>());
 
     return acos(max(smallest, scalar(-1.0)))*180.0/M_PI;
 }
@@ -140,7 +143,8 @@ void meshOptimizer::untangleMeshFV
     // the global relaxed defect count clearly regresses. Other untangler
     // callers retain the legacy logic.
     pointField relaxedBestPoints;
-    label relaxedBestBadFaces = 10 * faces.size();
+    label relaxedBestBadFaces =
+        10 * returnReduce(label(faces.size()), sumOp<label>());
     label relaxedRegressionStreak = 0;
     bool relaxedBestValid = false;
     bool relaxedStop = false;
@@ -245,7 +249,11 @@ void meshOptimizer::untangleMeshFV
     {
         nIter = 0;
 
-        label minNumBadFaces(10 * faces.size()), minIter(-1);
+        label minNumBadFaces
+        (
+            10 * returnReduce(label(faces.size()), sumOp<label>())
+        );
+        label minIter(-1);
         do
         {
             if( !relaxedCheck )
@@ -604,7 +612,7 @@ void meshOptimizer::optimizeBoundaryLayer(const bool addBufferLayer)
         scalarField blOptSkewBefore;
         polyMeshGenChecks::checkFaceSkewness(mesh_, blOptSkewBefore);
         const scalar blOptMaxSkewBefore =
-            blOptSkewBefore.size() > 0 ? max(blOptSkewBefore) : scalar(0.0);
+            help::maxOnAll(blOptSkewBefore);
 
         // Any rise in the worst skewness undoes the smoothing, unless the user
         // has said how much is acceptable. The angle counts only when given.
@@ -639,8 +647,8 @@ void meshOptimizer::optimizeBoundaryLayer(const bool addBufferLayer)
             labelHashSet diagNeg;
             polyMeshGenChecks::checkCellVolumes(mesh_, false, &diagNeg);
             Info << "BLOPTDIAG stage=beforeOptimiseLayer"
-                 << " badPyramids=" << diagBad.size()
-                 << " negVol=" << diagNeg.size()
+                 << " badPyramids=" << help::sizeOnAll(diagBad)
+                 << " negVol=" << help::sizeOnAll(diagNeg)
                  << endl;
         }
 
@@ -654,19 +662,19 @@ void meshOptimizer::optimizeBoundaryLayer(const bool addBufferLayer)
             labelHashSet diagNeg;
             polyMeshGenChecks::checkCellVolumes(mesh_, false, &diagNeg);
             Info << "BLOPTDIAG stage=afterOptimiseLayer"
-                 << " badPyramids=" << diagBad.size()
-                 << " negVol=" << diagNeg.size()
+                 << " badPyramids=" << help::sizeOnAll(diagBad)
+                 << " negVol=" << help::sizeOnAll(diagNeg)
                  << endl;
             if
             (
-                diagNeg.size() > blOptNegBefore.size()
-             || diagBad.size() > blOptBadBefore.size()
+                help::sizeOnAll(diagNeg) > help::sizeOnAll(blOptNegBefore)
+             || help::sizeOnAll(diagBad) > help::sizeOnAll(blOptBadBefore)
             )
             {
                 Info << "BLOPTDIAG optimiseLayer rejected: negVol "
-                     << blOptNegBefore.size() << "->" << diagNeg.size()
-                     << ", badPyramids " << blOptBadBefore.size()
-                     << "->" << diagBad.size()
+                     << help::sizeOnAll(blOptNegBefore) << "->" << help::sizeOnAll(diagNeg)
+                     << ", badPyramids " << help::sizeOnAll(blOptBadBefore)
+                     << "->" << help::sizeOnAll(diagBad)
                      << " -- restoring points" << endl;
                 polyMeshGenModifier meshModifier(mesh_);
                 pointFieldPMG& pts = meshModifier.pointsAccess();
@@ -675,7 +683,7 @@ void meshOptimizer::optimizeBoundaryLayer(const bool addBufferLayer)
                 labelHashSet rbNeg;
                 polyMeshGenChecks::checkCellVolumes(mesh_, false, &rbNeg);
                 Info << "BLOPTDIAG stage=afterOptimiseLayerRollback"
-                     << " negVol=" << rbNeg.size()
+                     << " negVol=" << help::sizeOnAll(rbNeg)
                      << endl;
             }
         }
@@ -722,8 +730,8 @@ void meshOptimizer::optimizeBoundaryLayer(const bool addBufferLayer)
             labelHashSet diagNeg;
             polyMeshGenChecks::checkCellVolumes(mesh_, false, &diagNeg);
             Info << "BLOPTDIAG stage=afterOptimizeMeshFV"
-                 << " badPyramids=" << diagBad.size()
-                 << " negVol=" << diagNeg.size()
+                 << " badPyramids=" << help::sizeOnAll(diagBad)
+                 << " negVol=" << help::sizeOnAll(diagNeg)
                  << endl;
         }
 
@@ -737,8 +745,8 @@ void meshOptimizer::optimizeBoundaryLayer(const bool addBufferLayer)
             labelHashSet diagNeg;
             polyMeshGenChecks::checkCellVolumes(mesh_, false, &diagNeg);
             Info << "BLOPTDIAG stage=afterUntangleMeshFV"
-                 << " badPyramids=" << diagBad.size()
-                 << " negVol=" << diagNeg.size()
+                 << " badPyramids=" << help::sizeOnAll(diagBad)
+                 << " negVol=" << help::sizeOnAll(diagNeg)
                  << endl;
         }
 
@@ -754,7 +762,7 @@ void meshOptimizer::optimizeBoundaryLayer(const bool addBufferLayer)
         scalarField blOptSkewAfter;
         polyMeshGenChecks::checkFaceSkewness(mesh_, blOptSkewAfter);
         const scalar blOptMaxSkewAfter =
-            blOptSkewAfter.size() > 0 ? max(blOptSkewAfter) : scalar(0.0);
+            help::maxOnAll(blOptSkewAfter);
 
         const bool blOptSkewOK =
             blOptMaxSkewAfter <= max(blOptMaxSkewBefore, allowedSkewness);
@@ -767,18 +775,18 @@ void meshOptimizer::optimizeBoundaryLayer(const bool addBufferLayer)
          || allowedNonOrth < 0.0;
 
         const bool blOptOK =
-            blOptBadAfter.size() <= blOptBadBefore.size()
-         && blOptNegAfter.size() <= blOptNegBefore.size()
-         && blOptOpenAfter.size() <= blOptOpenBefore.size()
+            help::sizeOnAll(blOptBadAfter) <= help::sizeOnAll(blOptBadBefore)
+         && help::sizeOnAll(blOptNegAfter) <= help::sizeOnAll(blOptNegBefore)
+         && help::sizeOnAll(blOptOpenAfter) <= help::sizeOnAll(blOptOpenBefore)
          && blOptSkewOK
          && blOptAngleOK;
 
         if( !blOptOK )
         {
             Info << "Boundary layer optimisation rejected: badFaces "
-                 << blOptBadBefore.size() << "->" << blOptBadAfter.size()
-                 << ", negVol " << blOptNegBefore.size() << "->" << blOptNegAfter.size()
-                 << ", openCells " << blOptOpenBefore.size() << "->" << blOptOpenAfter.size()
+                 << help::sizeOnAll(blOptBadBefore) << "->" << help::sizeOnAll(blOptBadAfter)
+                 << ", negVol " << help::sizeOnAll(blOptNegBefore) << "->" << help::sizeOnAll(blOptNegAfter)
+                 << ", openCells " << help::sizeOnAll(blOptOpenBefore) << "->" << help::sizeOnAll(blOptOpenAfter)
                  << ", skew " << blOptMaxSkewBefore << "->" << blOptMaxSkewAfter
                  << ", nonOrth " << blOptMaxAngleBefore << "->"
                  << blOptMaxAngleAfter
@@ -792,9 +800,9 @@ void meshOptimizer::optimizeBoundaryLayer(const bool addBufferLayer)
         else
         {
             Info << "Boundary layer optimisation accepted: badFaces "
-                 << blOptBadBefore.size() << "->" << blOptBadAfter.size()
-                 << ", negVol " << blOptNegBefore.size() << "->" << blOptNegAfter.size()
-                 << ", openCells " << blOptOpenBefore.size() << "->" << blOptOpenAfter.size()
+                 << help::sizeOnAll(blOptBadBefore) << "->" << help::sizeOnAll(blOptBadAfter)
+                 << ", negVol " << help::sizeOnAll(blOptNegBefore) << "->" << help::sizeOnAll(blOptNegAfter)
+                 << ", openCells " << help::sizeOnAll(blOptOpenBefore) << "->" << help::sizeOnAll(blOptOpenAfter)
                  << ", skew " << blOptMaxSkewBefore << "->" << blOptMaxSkewAfter
                  << endl;
         }
@@ -1197,7 +1205,10 @@ void meshOptimizer::optimizeMeshFVBestQuality
             lockedPoints.append(pointI);
     }
 
-    label minNumBadFaces(10 * faces.size());
+    label minNumBadFaces
+    (
+        10 * returnReduce(label(faces.size()), sumOp<label>())
+    );
     do
     {
         labelHashSet lowQualityFaces;

@@ -255,7 +255,18 @@ void classicBoundaryLayers::createLayerCells(const labelList& patchLabels)
         if( pKeyI == pKeyJ )
             continue;
 
-        const edge& e = edges[edgeI];
+        //- the cell comes out inside out unless the edge runs along the face
+        //- in patchI. The face is chosen that way when both faces are here,
+        //- but at a processor boundary there is only one to take
+        edge e = edges[edgeI];
+        if( edgeFaces.sizeOfRow(edgeI) == 1 )
+        {
+            const face& bf = bFaces[edgeFaces(edgeI, 0)];
+
+            if( bf.nextLabel(bf.which(e.start())) != e.end() )
+                e = e.reverseEdge();
+        }
+
         if( otherVrts_.find(e.start()) == otherVrts_.end() )
             continue;
         if( otherVrts_.find(e.end()) == otherVrts_.end() )

@@ -1453,7 +1453,7 @@ void meshSurfaceMapper::mapCorners(const labelLongList& nodesToMap)
              << endl;
     }
 
-    sMod.updateGeometry(nodesToMap);
+    updateGeometryOnAll(nodesToMap);
 }
 
 void meshSurfaceMapper::mapEdgeNodes(const labelLongList& nodesToMap)
@@ -4394,7 +4394,7 @@ void meshSurfaceMapper::mapEdgeNodes
     // feature curves; hard revert inappropriate here.
     // If bad pyramids persist near feature edges, add bisection.
 
-    sMod.updateGeometry(nodesToMap);
+    updateGeometryOnAll(nodesToMap);
 }
 
 void meshSurfaceMapper::mapCornersAndEdges()

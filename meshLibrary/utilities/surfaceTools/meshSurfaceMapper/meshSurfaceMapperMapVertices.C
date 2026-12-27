@@ -163,6 +163,15 @@ void meshSurfaceMapper::mapToSmallestDistance(LongList<parMapperHelper>& parN)
         if( !globalToLocal.found(ph.globalLabel()) ) continue;
         const label bpI = globalToLocal[ph.globalLabel()];
 
+        //- this process has refused to move the point, the other one has not
+        if( !bpToList.found(bpI) )
+        {
+            bpToList.insert(bpI, parN.size());
+            parN.append(ph);
+            surfModifier.moveBoundaryVertexNoUpdate(bpI, ph.coordinates());
+            continue;
+        }
+
         parMapperHelper& phOrig = parN[bpToList[bpI]];
         // Select the candidate with the SMALLEST moving distance --
         // was previously reversed (selected largest), causing wrong
@@ -173,6 +182,27 @@ void meshSurfaceMapper::mapToSmallestDistance(LongList<parMapperHelper>& parN)
             phOrig = ph;
         }
     }
+}
+
+void meshSurfaceMapper::updateGeometryOnAll(const labelLongList& movedPoints)
+{
+    meshSurfaceEngineModifier surfModifier(surfaceEngine_);
+
+    if( !Pstream::parRun() )
+    {
+        surfModifier.updateGeometry(movedPoints);
+        return;
+    }
+
+    surfModifier.syncVerticesAtParallelBoundaries();
+
+    labelLongList points(movedPoints);
+    const Map<label>& globalToLocal =
+        surfaceEngine_.globalToLocalBndPointAddressing();
+    forAllConstIter(Map<label>, globalToLocal, it)
+        points.append(it());
+
+    surfModifier.updateGeometry(points);
 }
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
@@ -716,7 +746,7 @@ void meshSurfaceMapper::mapVerticesOntoSurface(const labelLongList& nodesToMap)
     }
 
     //- re-calculate face normals, point normals, etc.
-    surfaceModifier.updateGeometry(nodesToMap);
+    updateGeometryOnAll(nodesToMap);
 }
 
 void meshSurfaceMapper::mapVerticesOntoSurfacePatches()
@@ -1353,7 +1383,7 @@ void meshSurfaceMapper::mapVerticesOntoSurfacePatches
     mapToSmallestDistance(parallelBndNodes);
 
     //- update face normals, point normals, etc.
-    surfaceModifier.updateGeometry(nodesToMap);
+    updateGeometryOnAll(nodesToMap);
 
     //- map edge nodes
     mapEdgeNodes(selectedEdges);
@@ -1606,14 +1636,15 @@ label meshSurfaceMapper::approachSurface(const scalar tolerance)
         }
     }
 
-    modifier.updateGeometry(moved);
+    updateGeometryOnAll(moved);
 
-    return nAway;
+    return returnReduce(nAway, sumOp<label>());
 }
 
 void meshSurfaceMapper::repairRejectedPoints()
 {
-    if( rejectedBpI_.empty() ) return;
+    //- the repair needs all processes, also those without such points
+    if( returnReduce(rejectedBpI_.size(), sumOp<label>()) == 0 ) return;
 
     Info << "repairRejectedPoints: repairing "
          << rejectedBpI_.size() << " rejected points" << endl;
@@ -1727,7 +1758,7 @@ void meshSurfaceMapper::repairRejectedPoints()
 
     label nEdgeAccepted = 0;
 
-    if( edgeRepairPoints.size() != 0 )
+    if( returnReduce(edgeRepairPoints.size(), sumOp<label>()) != 0 )
     {
         boolList edgeMappingAccepted;
 
@@ -1912,7 +1943,7 @@ void meshSurfaceMapper::repairRejectedPoints()
         repairList.append(it.key());
     }
 
-    sMod.updateGeometry(repairList);
+    updateGeometryOnAll(repairList);
 
     Info
         << "[REPAIR_REJECTED_TRANSACTION]"
@@ -2094,7 +2125,7 @@ void meshSurfaceMapper::smoothSinglePatchPoints(const label nIterations)
                 ++nMoved;
             }
         }
-        sMod.updateGeometry(allBndPts);
+        updateGeometryOnAll(allBndPts);
         Info
             << "[SINGLE_PATCH_SMOOTH_TRANSACTION]"
             << " iter=" << iter
@@ -2112,7 +2143,7 @@ void meshSurfaceMapper::smoothSinglePatchPoints(const label nIterations)
             )
             << endl;
 
-        if( nMoved == 0 ) break;
+        if( returnReduce(nMoved, sumOp<label>()) == 0 ) break;
     }
 }
 
