@@ -5,7 +5,7 @@ use crate::mesh::*;
 use crate::vec3::*;
 use crate::surface::{self, Surface, Tree};
 use crate::fill::{self, layers};
-use crate::{blocks, convert, couple, cut, edit, export, fit, improve, place, quads, quality, periodic, remesh, share, skin as folded, sweep, tidy, wrap};
+use crate::{blocks, convert, couple, cut, edit, export, fit, improve, multiply, place, quads, quality, periodic, remesh, share, skin as folded, sweep, tidy, wrap};
 
 /// A unit box of n x n x n cells with patches x0, x1 and sides.
 pub fn block(n: usize) -> Mesh {
@@ -76,6 +76,13 @@ fn files_come_back_the_same() {
     m.face_zones.insert("cut".into(), vec![(1, false), (3, true)]);
     m.write(&dir).unwrap();
     let back = Mesh::read(&dir).unwrap();
+    for format in [Format::Binary, Format::Wide] {
+        m.write_as(&dir.join("constant/polyMesh"), format).unwrap();
+        let back = Mesh::read(&dir).unwrap();
+        assert_eq!((&back.points, &back.faces.points, &back.faces.offset), (&m.points, &m.faces.points, &m.faces.offset));
+        assert_eq!((&back.owner, &back.neighbour, &back.patches), (&m.owner, &m.neighbour, &m.patches));
+        assert_eq!((&back.cell_zones, &back.face_zones), (&m.cell_zones, &m.face_zones));
+    }
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!((back.points, back.faces.points, back.owner, back.neighbour), (m.points, m.faces.points, m.owner, m.neighbour));
     assert_eq!((back.patches, back.cell_zones, back.face_zones), (m.patches, m.cell_zones, m.face_zones));
@@ -1527,4 +1534,113 @@ fn longer_edges_on_an_opening_grow_from_its_rim() {
         let ends = new.solid.iter().filter(|s| **s > 0).count();
         assert!(ends < 700, "{long}: {ends} triangles on the ends");
     }
+}
+
+#[test]
+fn every_cell_is_split_at_its_corners() {
+    let mut m = block(3);
+    m.cell_zones.insert("low".into(), vec![0, 1, 2]);
+    m.face_zones.insert("cut".into(), vec![(1, false), (3, true)]);
+    let new = multiply::split(&m).unwrap();
+    sound(&new, 1.0);
+    assert_eq!((new.n_cells(), new.points.len(), new.n_internal()), (27 * 8, 7 * 7 * 7, 3 * 6 * 6 * 5));
+    assert_eq!(new.patches.iter().map(|p| p.size).collect::<Vec<_>>(), m.patches.iter().map(|p| p.size * 4).collect::<Vec<_>>());
+    assert_eq!((new.cell_zones["low"].len(), new.face_zones["cut"].len()), (24, 8));
+    let (before, after) = (m.geometry(), new.geometry());
+    // The faces of a zone still point the same way
+    for (k, (g, flip)) in new.face_zones["cut"].iter().enumerate() {
+        let (f, was) = m.face_zones["cut"][k / 4];
+        assert!(*flip == was && dot(before.face_area[f as usize], after.face_area[*g as usize]) > 0.0);
+    }
+
+    // Prisms, tetrahedra and what a plane leaves of cubes
+    let mut odd = cut::cut(&m, &cut::Plane { point: [0.4, 0.45, 0.52], normal: unit([1.0, 0.7, 0.4]) }, |_| true).unwrap().mesh;
+    edit::map_points(&mut odd, |p| add(p, [0.1 * p[1], 0.0, 0.05 * p[0]]));
+    let corners = odd.cells().into_iter().map(|c| {
+        let mut v: Vec<u32> = c.iter().flat_map(|(f, _)| odd.faces[*f as usize].to_vec()).collect();
+        v.sort_unstable();
+        v.dedup();
+        v.len()
+    });
+    let two = multiply::split(&multiply::split(&odd).unwrap()).unwrap();
+    assert_eq!(multiply::split(&odd).unwrap().n_cells(), corners.sum::<usize>());
+    sound(&two, odd.geometry().cell_volume.iter().sum());
+
+    let mut flat = block(2);
+    flat.patches[0].kind = "empty".into();
+    assert!(multiply::split(&flat).unwrap_err().contains("2D"));
+}
+
+#[test]
+fn split_periodic_sides_still_correspond() {
+    let mut m = block(3);
+    periodic::pair(&mut m, 0, 1).unwrap();
+    let new = multiply::split(&multiply::split(&m).unwrap()).unwrap();
+    check_pair(&new, |p| add(p, [1.0, 0.0, 0.0]));
+}
+
+/// Half of a block as decomposePar leaves it: the faces it was cut at in the same order for both halves, turned round
+/// from the same corner on for the cells on their far side.
+fn half(m: &Mesh, me: usize) -> Mesh {
+    let g = m.geometry();
+    let mine = |c: u32| usize::from(g.cell_centre[c as usize][0] > 0.5) == me;
+    let seam = |f: &usize| *f < m.n_internal() && mine(m.owner[*f]) != mine(m.neighbour[*f]);
+    let mut b = Builder { points: m.points.clone(), patches: m.patches.clone(), ..Default::default() };
+    let entry = |k: &str, v: usize| (k.to_string(), v.to_string());
+    let extra = vec![entry("myProcNo", me), entry("neighbProcNo", 1 - me)];
+    b.patches.push(Patch { name: format!("procBoundary{me}to{}", 1 - me), kind: "processor".into(), extra, start: 0, size: 0 });
+    let outward = |f: usize, out: bool| if out { m.faces[f].to_vec() } else { reversed(&m.faces[f]) };
+    let cells = m.cells();
+    b.cells = (0..m.n_cells())
+        .filter(|c| mine(*c as u32))
+        .map(|c| cells[c].iter().map(|(f, out)| outward(*f as usize, *out)).collect())
+        .collect();
+    for (p, patch) in m.patches.iter().enumerate() {
+        (patch.start..patch.start + patch.size).for_each(|f| b.boundary(&m.faces[f], p));
+    }
+    (0..m.faces.len()).filter(seam).for_each(|f| b.boundary(&m.faces[f], m.patches.len()));
+    let mut new = b.finish().unwrap();
+    // The builder has an order of its own
+    let p = new.patches.last().unwrap().clone();
+    let there = |q: &u32| new.points.iter().position(|x| *x == m.points[*q as usize]).unwrap() as u32;
+    let want: Vec<Vec<u32>> =
+        (0..m.faces.len()).filter(seam).map(|f| outward(f, mine(m.owner[f])).iter().map(there).collect()).collect();
+    let owner_of = |w: &Vec<u32>| new.owner[(p.start..p.start + p.size).find(|f| key(&new.faces[*f]) == key(w)).unwrap()];
+    let owners: Vec<u32> = want.iter().map(owner_of).collect();
+    let at = new.faces.offset[p.start];
+    new.faces.points[at..at + want.len() * 4].copy_from_slice(&want.concat());
+    new.owner[p.start..].copy_from_slice(&owners);
+    new
+}
+
+#[test]
+fn pieces_split_one_at_a_time_fit() {
+    let dir = std::env::temp_dir().join(format!("stokesmesh-pieces-{}", std::process::id()));
+    let mut m = block(4);
+    edit::map_points(&mut m, |p| add(p, [0.1 * p[1] * p[2], 0.05 * p[0] * p[2], 0.0]));
+    for me in 0..2 {
+        half(&m, me).write(&dir.join(format!("processor{me}"))).unwrap();
+    }
+    let limits = crate::check::Limits { non_orthogonality: 70.0, skewness: 4.0, regions: vec![] };
+    let wish = multiply::Wish { times: 2, check: Some(&limits), dry: false, format: Format::Binary };
+    let mut said = vec![];
+    assert_eq!(multiply::multiply(&dir, &dir.join("new"), &wish, &mut |l| said.push(l)).unwrap(), 0, "{said:?}");
+    assert!(said.iter().any(|l| l == "All 1 boundaries between pieces match, face by face"), "{said:?}");
+    assert!(said.last().unwrap().starts_with("4096 cells in all"), "{said:?}");
+    // What was written, in binary, corner for corner
+    let two = [0, 1].map(|i| Mesh::read(&dir.join(format!("new/processor{i}"))).unwrap());
+    let seam = two.each_ref().map(|m| m.patches.last().unwrap().clone());
+    assert_eq!((seam[0].size, seam[1].size), (256, 256));
+    for i in 0..256 {
+        let (f, g) = (&two[0].faces[seam[0].start + i], &two[1].faces[seam[1].start + i]);
+        for j in 0..4 {
+            assert!(dist(two[0].points[f[j] as usize], two[1].points[g[(4 - j) % 4] as usize]) < 1e-12, "face {i}");
+        }
+    }
+    // A piece that was not split with the others is found out
+    let odd = Mesh::read(&dir.join("processor1")).unwrap();
+    odd.write(&dir.join("new/processor1")).unwrap();
+    let once = multiply::Wish { times: 0, dry: true, ..wish };
+    assert_eq!(multiply::multiply(&dir.join("new"), &dir, &once, &mut |_| ()).unwrap(), 1);
+    std::fs::remove_dir_all(&dir).unwrap();
 }

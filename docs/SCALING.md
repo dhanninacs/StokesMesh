@@ -1,4 +1,4 @@
-# Up to 50 million cells
+# Up to 50 million cells, and past a billion
 
 How long the meshers take, and how much memory, measured with [`tests/scale.py`](../tests/scale.py) on an Intel i9-13900 (24 cores,
 32 threads) with 128 GB. No layers in any of them.
@@ -39,6 +39,47 @@ cells with `cartesianMesh`, 0.6 GB with `tetMesh` and 0.5 GB with `blocks`.
 | 32 | 38 s | 14 s |
 
 More than 8 threads bring nothing: much of the work still runs on one. The points of a mesh can differ a little with the number of threads.
+
+## Past what fits in memory
+
+`stokesmesh multiply` splits every cell of a finished mesh at its corners: a cube into eight, a tetrahedron into four the first time
+and eight after that, a polyhedron into one cube for each corner. A decomposed mesh is split one piece at a time, and the
+pieces still fit, so only one of them has to be in memory:
+
+```
+decomposePar
+stokesmesh multiply . --levels 3 --check        # in place, piece by piece; -o other to keep the first one
+mpirun -n 512 foamRun -parallel
+```
+
+A bend with three layers on its walls, on a laptop with 4 cores and 12 GB, other work going on beside it:
+
+| | |
+|---|---|
+| Meshed by `fill --with tetrahedra` | 57,104 cells |
+| Split twice in one piece, then cut by `decomposePar` | 2,131,600 cells in 512 pieces |
+| Split three times more, piece by piece | **1,091,379,200 cells** |
+| Time for that, with every piece checked | 25 minutes |
+| Most memory at any time | 1.25 GB |
+| Volume | the same as before, to nine figures |
+
+Every piece passes the mesh check, and all 3,080 boundaries between pieces match face by face. The pieces were checked and
+not kept (`--dry`): together they would take about 120 GB. **No solver has run on a mesh of that size here.** What was run is a smaller
+bend split in four pieces, 284,264 cells: `checkMesh -parallel` passes it, and `foamRun -parallel` gives after 60 iterations the same pressure drop to six
+figures as on the mesh split whole.
+
+- **3.3 billion faces are more than 32-bit labels count.** OpenFOAM has to be built with `WM_LABEL_SIZE=64` for it, and `multiply`
+  told `--labels 64`. Up to about 700 million cells the usual build will do.
+- **The shape stays that of the first mesh**, facets and all: give curves enough cells before splitting.
+- **Layers are split too**, so the first one is half as high after each time.
+- **Polyhedra in tight places** can leave a few faces that point the wrong way: 3 among 55 million in a bend of polyhedra and cubes
+  split three times. Cells turned over in a corner are put right where the points round them may move; `--check` says what is left.
+  Tetrahedra and prisms had none.
+- Fields and `reconstructPar` need the addresses of the first decomposition, which a split mesh no longer has. Start fields that are
+  the same everywhere are fine; look at the results with the pieces as they are.
+
+The method is known as mesh multiplication (Houzeaux, de la Cruz, Owen and Vázquez, *Parallel uniform mesh multiplication applied to a
+Navier-Stokes solver*, Computers & Fluids 80, 2013).
 
 ## Checking them
 
