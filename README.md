@@ -61,6 +61,7 @@ checkMesh
 
 [docs/SETTINGS.md](docs/SETTINGS.md) lists what is new in `meshDict`. [docs/SCALING.md](docs/SCALING.md) has
 times and memory up to 50 million cells.
+[docs/COMPARISONS.md](docs/COMPARISONS.md) sets StokesMesh beside cfMesh and `snappyHexMesh`, with pictures.
 
 ## What differs from cfMesh-OpenFOAM13
 
