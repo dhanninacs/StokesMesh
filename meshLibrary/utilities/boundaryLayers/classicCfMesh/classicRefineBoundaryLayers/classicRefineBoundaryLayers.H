@@ -92,6 +92,9 @@ class classicRefineBoundaryLayers
         //- edges where heights were asked for
         List<scalarList> splitsAtEdge_;
 
+        //- no point of a wall may move
+        bool holdWalls_;
+
         //- allow discontinuous layers for patch
         std::set<word> discontinuousLayersForPatch_;
 
@@ -143,6 +146,16 @@ class classicRefineBoundaryLayers
         //- work out the points on the split edges from the heights asked for,
         //- and how many layers each wall face can hold
         void planHeights();
+
+        //- make the rows as high as the layers wanted on them need, for the
+        //- patches where the first height has to be exact
+        void makeRoom
+        (
+            List<scalarList>& wanted,
+            scalarField& row,
+            const labelList& patchOfEdge,
+            const List<layerHeights>& atPatch
+        );
 
         //- analyse layers to check their topology
         bool analyseLayers();
@@ -401,6 +414,9 @@ public:
             const word& patchName,
             const layerHeights& heights
         );
+
+        //- do not move points of walls to make room for the layers
+        void holdWalls();
 
         //- set whether the settings for a given patch are valid for the
         //- patch only, or whether they extend over th whole sheet

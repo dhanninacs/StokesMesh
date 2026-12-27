@@ -34,6 +34,8 @@ what was asked for.
 | A narrow place with one cell across | `--on` with a third of its width on the walls there |
 | Curves with corners | `--bend 15 --shortest l/5` |
 | Skewed faces at one spot | `surface-pinch` first; then `refill --around` that spot |
+| One bad cell left | `merge-cells --near` its place, or `merge-points --near` for a short edge; `check` again after each |
+| The same part, slightly different | `morph` moves, turns or scales one patch; the cells follow |
 | Slanted faces in corners | fewer `--layers`, or a smaller `--thickness` |
 | A jump from the layers to the cells above | `--ratio`, or a larger `--first` |
 | Wrong y+ | `--first` in proportion: half the height, half the y+ |

@@ -257,6 +257,9 @@ void plainLayers::refine
             }
         }
 
+        if( holdWalls )
+            layers.holdWalls();
+
         layers.refineLayers();
         layers.pointsInBndLayer(pointsInLayer);
     }

@@ -247,17 +247,16 @@ partTetMesh::partTetMesh
     List<direction> useCell(cells.size(), direction(0));
 
     //- select cells containing at least one vertex of the bad faces
-    forAll(faces, faceI)
-        if( badFaces.found(faceI) )
-        {
-            const face& f = faces[faceI];
+    forAllConstIter(labelHashSet, badFaces, it)
+    {
+        const face& f = faces[it.key()];
 
-            forAll(f, pI)
-            {
-                forAllRow(pointCells, f[pI], pcI)
-                    useCell[pointCells(f[pI], pcI)] = 1;
-            }
+        forAll(f, pI)
+        {
+            forAllRow(pointCells, f[pI], pcI)
+                useCell[pointCells(f[pI], pcI)] = 1;
         }
+    }
 
     //- add additional layer of cells
     for(direction layerI=1;layerI<(additionalLayers+1);++layerI)
@@ -487,59 +486,53 @@ void partTetMesh::updateVertex(const label pointI, const point& newP)
 
 void partTetMesh::updateVerticesSMP(const List<LongList<labelledPoint> >& np)
 {
-    List<direction> updateType(points_.size(), direction(0));
+    boolList moved(points_.size(), false);
+
+    //- the centre of a face is third in its tets, the centre of a cell fourth
+    auto hasMovedPoint = [&](const label centreI, const label position)
+    {
+        forAllRow(pointTets_, centreI, ptI)
+        {
+            const partTet& tet = tets_[pointTets_(centreI, ptI)];
+            if( tet[position] != centreI )
+                continue;
+
+            for(label i=0;i<4;++i)
+                if( moved[tet[i]] )
+                    return true;
+        }
+
+        return false;
+    };
 
     # ifdef USE_OMP
     # pragma omp parallel num_threads(np.size())
     # endif
     {
+        //- every point is in one list only
         # ifdef USE_OMP
-        const LongList<labelledPoint>& newPoints = np[omp_get_thread_num()];
-        # else
-        const LongList<labelledPoint>& newPoints = np[0];
+        # pragma omp for schedule(static, 1)
         # endif
-
-        // Point writes: each pointI is unique per thread list -- safe
-        forAll(newPoints, i)
-            points_[newPoints[i].pointLabel()] = newPoints[i].coordinates();
-
-        // Serial: updateType |= races on shared tet centre nodes.
-        // One thread scans all thread lists to build updateType safely.
-        # ifdef USE_OMP
-        # pragma omp barrier
-        # pragma omp single
-        # endif
+        forAll(np, listI)
         {
-            forAll(np, threadI)
+            const LongList<labelledPoint>& newPoints = np[listI];
+
+            forAll(newPoints, i)
             {
-                const LongList<labelledPoint>& tpts = np[threadI];
-                forAll(tpts, i)
-                {
-                    const label pointI = tpts[i].pointLabel();
-                    forAllRow(pointTets_, pointI, ptI)
-                    {
-                        const partTet& pt = tets_[pointTets_(pointI, ptI)];
-                        if( smoothVertex_[pt[3]] & CELLCENTRE )
-                            updateType[pt[3]] |= CELLCENTRE;
-                        if( smoothVertex_[pt[2]] & FACECENTRE )
-                            updateType[pt[2]] |= FACECENTRE;
-                    }
-                }
+                const label pointI = newPoints[i].pointLabel();
+                points_[pointI] = newPoints[i].coordinates();
+                moved[pointI] = true;
             }
         }
 
         # ifdef USE_OMP
-        # pragma omp barrier
-
-        # pragma omp flush(updateType)
-
         // Faces first and cells after them: the centre of a cell is found from
         // those of its faces, which another thread could still be moving
         # pragma omp for schedule(dynamic, 20)
         # endif
-        forAll(updateType, pI)
+        forAll(smoothVertex_, pI)
         {
-            if( (updateType[pI] & FACECENTRE) && !(updateType[pI] & CELLCENTRE) )
+            if( (smoothVertex_[pI] & FACECENTRE) && hasMovedPoint(pI, 2) )
             {
                 point centre(vector::zero);
                 scalar faceArea(0.0);
@@ -563,9 +556,9 @@ void partTetMesh::updateVerticesSMP(const List<LongList<labelledPoint> >& np)
         # ifdef USE_OMP
         # pragma omp for schedule(dynamic, 20)
         # endif
-        forAll(updateType, pI)
+        forAll(smoothVertex_, pI)
         {
-            if( updateType[pI] & CELLCENTRE )
+            if( (smoothVertex_[pI] & CELLCENTRE) && hasMovedPoint(pI, 3) )
             {
                 point centre(vector::zero);
                 scalar cellVol(0.0);

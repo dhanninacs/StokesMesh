@@ -59,21 +59,77 @@ class volumeOptimizer
         //- direction vectors for divide and conquer algorithm
         static const vector dirVecs[8];
 
-    // Private member functions
-        //- evaluate functional
-        scalar evaluateFunc() const;
+        //- relative error allowed for in an estimate. The real one is 5e-10
+        static const scalar estimateError;
 
-        //- find appropriate value of K
-        scalar evaluateStabilisationFactor() const;
+        //- estimates above this are not relied on
+        static const scalar largestEstimate;
+
+    // Private data
+        //- the side of a tet away from the moving point, and the vector its
+        //- volume follows from. They stay the same while the point moves
+        struct farSide
+        {
+            point a, b, c;
+            vector normal;
+        };
+
+        //- a place for the point and the functional there: an estimate, which
+        //- settles most comparisons, and the value, found when it is needed
+        struct trial
+        {
+            point position;
+            scalar estimate;
+            mutable scalar value;
+            mutable bool hasValue;
+        };
+
+        DynList<farSide, 128> farSides_;
+
+        //- volumes and squared lengths of the tets at the places last tried
+        mutable DynList<scalar, 1024> volume_;
+        mutable DynList<scalar, 1024> lengthSqr_;
+
+    // Private member functions
+        //- collect the sides that do not move
+        void calculateFarSides();
+
+        //- find the volumes and lengths of the tets with the point at each of
+        //- N places, and the value of K there
+        template<int N>
+        void measureTets(const trial (&places)[N], scalar (&K)[N]) const;
+
+        //- estimate the functional at N places, without calling pow
+        template<int N>
+        void estimateFunc(trial (&places)[N]) const;
+
+        //- try the point at the given place
+        trial tryPlace(const point&) const;
+
+        //- functional at the given place
+        scalar evaluateFunc(const trial&) const;
+
+        //- is the functional smaller at the first place than at the second?
+        bool isSmaller(const trial&, const trial&) const;
+
+        //- is the change between two places, relative to the value at the
+        //- third, below the tolerance?
+        bool isConverged
+        (
+            const trial& before,
+            const trial& after,
+            const trial& reference,
+            const scalar tol
+        ) const;
 
         //- evaluate gradients of the functional
         void evaluateGradientsExact(vector&, tensor&) const;
 
         //- optimize position using a divide and conquer algorithm
-        scalar optimiseDivideAndConquer(const scalar tol);
+        trial optimiseDivideAndConquer(const scalar tol);
 
         //- optimise using the steepest descent
-        scalar optimiseSteepestDescent(const scalar tol);
+        trial optimiseSteepestDescent(const scalar tol);
 
     public:
 

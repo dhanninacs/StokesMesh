@@ -89,7 +89,9 @@ void meshOptimizer::laplaceSmoother::laplacian
         laplacianParallel(procPoints, false);
     }
 
-    updateMeshGeometry(smoothPoints);
+    boolList changedFace;
+    findChangedFaces(smoothPoints, changedFace);
+    updateMeshGeometry(changedFace);
 }
 
 void meshOptimizer::laplaceSmoother::laplacianSurface
@@ -143,7 +145,9 @@ void meshOptimizer::laplaceSmoother::laplacianSurface
         laplacianParallel(smoothPoints, true);
     }
 
-    updateMeshGeometry(smoothPoints);
+    boolList changedFace;
+    findChangedFaces(smoothPoints, changedFace);
+    updateMeshGeometry(changedFace);
 }
 
 void meshOptimizer::laplaceSmoother::laplacianPC
@@ -155,6 +159,10 @@ void meshOptimizer::laplaceSmoother::laplacianPC
     const VRWGraph& pointCells = mesh_.addressingData().pointCells();
     const vectorField& centres = mesh_.addressingData().cellCentres();
     pointFieldPMG& points = mesh_.points();
+
+    //- the same points move in every iteration
+    boolList changedFace;
+    findChangedFaces(smoothPoints, changedFace);
 
     for(label iterationI=0;iterationI<nIterations;++iterationI)
     {
@@ -194,7 +202,7 @@ void meshOptimizer::laplaceSmoother::laplacianPC
 
         laplacianPCParallel(procPoints);
 
-        updateMeshGeometry(smoothPoints);
+        updateMeshGeometry(changedFace);
     }
 }
 
@@ -209,6 +217,10 @@ void meshOptimizer::laplaceSmoother::laplacianWPC
     const scalarField& volumes = mesh_.addressingData().cellVolumes();
 
     pointFieldPMG& points = mesh_.points();
+
+    //- the same points move in every iteration
+    boolList changedFace;
+    findChangedFaces(smoothPoints, changedFace);
 
     for(label iterationI=0;iterationI<nIterations;++iterationI)
     {
@@ -268,35 +280,77 @@ void meshOptimizer::laplaceSmoother::laplacianWPC
 
         laplacianWPCParallel(procPoints);
 
-        updateMeshGeometry(smoothPoints);
+        updateMeshGeometry(changedFace);
     }
 }
 
-void meshOptimizer::laplaceSmoother::updateMeshGeometry
+void meshOptimizer::laplaceSmoother::findChangedFaces
 (
-    const labelLongList& smoothPoints
-)
+    const labelLongList& smoothPoints,
+    boolList& chF
+) const
 {
+    const faceListPMG& faces = mesh_.faces();
     const cellListPMG& cells = mesh_.cells();
-    const VRWGraph& pointCells = mesh_.addressingData().pointCells();
+    const labelList& owner = mesh_.owner();
+    const labelList& neighbour = mesh_.neighbour();
 
-    boolList chF(mesh_.faces().size(), false);
+    //- the faces of every cell at a moving point. Each loop writes to its own
+    //- entries only
+    boolList movingPoint(mesh_.points().size(), false);
+    boolList changedCell(cells.size());
+    chF.setSize(faces.size());
 
-    // Serial: multiple points share faces, parallel write to chF races
-    forAll(smoothPoints, i)
+    # ifdef USE_OMP
+    # pragma omp parallel
+    # endif
     {
-        const label pointI = smoothPoints[i];
-
-        if( vertexLocation_[pointI] & LOCKED )
-            continue;
-
-        forAllRow(pointCells, pointI, pcI)
+        # ifdef USE_OMP
+        # pragma omp for schedule(static)
+        # endif
+        forAll(smoothPoints, i)
         {
-            const cell& c = cells[pointCells(pointI, pcI)];
+            const label pointI = smoothPoints[i];
 
-            forAll(c, fI)
-                chF[c[fI]] = true;
+            if( !(vertexLocation_[pointI] & LOCKED) )
+                movingPoint[pointI] = true;
         }
+
+        # ifdef USE_OMP
+        # pragma omp for schedule(static)
+        # endif
+        forAll(faces, faceI)
+        {
+            const face& f = faces[faceI];
+
+            bool changed(false);
+            forAll(f, pI)
+                changed |= movingPoint[f[pI]];
+
+            chF[faceI] = changed;
+        }
+
+        # ifdef USE_OMP
+        # pragma omp for schedule(static)
+        # endif
+        forAll(cells, cellI)
+        {
+            const cell& c = cells[cellI];
+
+            bool changed(false);
+            forAll(c, fI)
+                changed |= chF[c[fI]];
+
+            changedCell[cellI] = changed;
+        }
+
+        # ifdef USE_OMP
+        # pragma omp for schedule(static)
+        # endif
+        forAll(faces, faceI)
+            chF[faceI] =
+                changedCell[owner[faceI]] ||
+                (neighbour[faceI] >= 0 && changedCell[neighbour[faceI]]);
     }
 
     //- make sure that neighbouring processors get the same information
@@ -339,7 +393,10 @@ void meshOptimizer::laplaceSmoother::updateMeshGeometry
         forAll(receivedData, i)
             chF[start+receivedData[i]] = true;
     }
+}
 
+void meshOptimizer::laplaceSmoother::updateMeshGeometry(const boolList& chF)
+{
     //- update geometry information
     const_cast<polyMeshGenAddressing&>
     (

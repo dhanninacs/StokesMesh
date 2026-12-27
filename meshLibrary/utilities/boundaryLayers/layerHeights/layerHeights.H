@@ -22,6 +22,10 @@ Description
                               cell row the layers are cut from
         keepFirstLayerThickness  where the layers do not fit, leave the outer
                               ones out instead of squeezing them all
+        exactFirstLayerThickness  make room for the layers where the cells
+                              above allow it. Elsewhere the growth is lowered,
+                              then outer layers are left out; the first height
+                              is kept
         maxLayerStep          by how many layers neighbouring wall cells may
                               differ
         layerExitAngle        no layers where two walls meet at a narrower
@@ -79,6 +83,7 @@ public:
     scalar outerRatio;
     bool outerAutomatic;
     bool keepFirst;
+    bool exactFirst;
     label largestStep;
     scalar exitAngle;
 
@@ -96,6 +101,7 @@ public:
         outerRatio(1.0),
         outerAutomatic(false),
         keepFirst(false),
+        exactFirst(false),
         largestStep(0),
         exitAngle(0.0)
     {}
@@ -105,7 +111,7 @@ public:
     {
         return
             first > 0 || aspect > 0 || total > 0 || nOuter > 0 || keepFirst
-         || largestStep > 0 || exitAngle > 0;
+         || exactFirst || largestStep > 0 || exitAngle > 0;
     }
 
     // Do the outer layers grow until they fill the row they are cut from
@@ -124,6 +130,7 @@ public:
         dict.readIfPresent("totalThickness", total);
         dict.readIfPresent("nOuterLayers", nOuter);
         dict.readIfPresent("keepFirstLayerThickness", keepFirst);
+        dict.readIfPresent("exactFirstLayerThickness", exactFirst);
         dict.readIfPresent("maxLayerStep", largestStep);
         dict.readIfPresent("layerExitAngle", exitAngle);
 
@@ -198,6 +205,27 @@ public:
         }
 
         return stack(h, r, rOut);
+    }
+
+    // The same number of layers with the same first height, growing less so
+    // that they fit the row. Where even equal heights do not fit, those
+    static scalarList lowered(const scalarList& heights, const scalar row)
+    {
+        if( sum(heights) <= row )
+            return heights;
+
+        // Every growth to the same power keeps their proportions
+        const scalar h = heights[0];
+        scalarList result(heights);
+        scalar low(0.0), high(1.0);
+        for(label i=0;i<40;++i)
+        {
+            const scalar power = 0.5*(low + high);
+            forAll(result, j)
+                result[j] = h*Foam::pow(heights[j]/h, power);
+            (sum(result) > row ? high : low) = power;
+        }
+        return result;
     }
 
     // Does the row have room for a cell of its own above the layers

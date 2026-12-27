@@ -60,6 +60,7 @@ classicRefineBoundaryLayers::classicRefineBoundaryLayers(polyMeshGen& mesh)
     globalHeights_(),
     heightsForPatch_(),
     splitsAtEdge_(),
+    holdWalls_(false),
     discontinuousLayersForPatch_(),
     cellSubsetName_(),
     done_(false),
@@ -337,6 +338,11 @@ void classicRefineBoundaryLayers::setHeightsForPatch
 
     forAll(matchedIDs, matchI)
         heightsForPatch_[mesh_.getPatchName(matchedIDs[matchI])] = heights;
+}
+
+void classicRefineBoundaryLayers::holdWalls()
+{
+    holdWalls_ = true;
 }
 
 void classicRefineBoundaryLayers::activateSpecialMode()

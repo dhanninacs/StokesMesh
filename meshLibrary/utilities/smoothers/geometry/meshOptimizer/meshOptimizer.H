@@ -144,8 +144,15 @@ class meshOptimizer
                 void laplacianWPC(const labelLongList&, const label);
                 void laplacianWPCParallel(const labelLongList& procPoints);
 
+                //- find the faces of all cells at the points that move
+                void findChangedFaces
+                (
+                    const labelLongList& smoothPoints,
+                    boolList& changedFace
+                ) const;
+
                 //- update geometry after smoothing
-                void updateMeshGeometry(const labelLongList& smoothPoints);
+                void updateMeshGeometry(const boolList& changedFace);
 
                 //- Disallow default bitwise copy construct
                 laplaceSmoother(const laplaceSmoother&);

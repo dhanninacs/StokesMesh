@@ -88,6 +88,20 @@ def layers_outer_growth(b):
 
 
 @feature
+def layers_for_all_walls(b):
+    """The same words straight in boundaryLayers count for every wall."""
+    for name, words, want in (
+        ("first", "firstLayerThickness 0.004;", 0.004 * 1.2 ** np.arange(5)),
+        ("total", "totalThickness 0.03;", 0.03 / 7.4416 * 1.2 ** np.arange(5)),
+        ("outer", "firstLayerThickness 0.004; nOuterLayers 2; outerThicknessRatio 1.4;", 0.004 * np.cumprod([1, 1.2, 1.2, 1.4, 1.4])),
+    ):
+        body = "maxCellSize 0.08; boundaryLayers { nLayers 5; thicknessRatio 1.2; %s }" % words
+        r = b.mesh(f"all_{name}", "cartesianMesh", "pipe", body)
+        h = np.median(np.array([h[:5] for h in stacks(r["case"], "wall") if len(h) >= 5]), axis=0)
+        close(h, want)
+
+
+@feature
 def layers_fifty(b):
     entries = "nLayers 50; thicknessRatio 1.05; firstLayerThickness 0.0001;"
     found, h = b.heights("fifty", "cartesianMesh", "pipe", 0.08, "wall", entries, 50)
@@ -104,6 +118,25 @@ def layers_drop_but_keep_first(b):
     first = [h[0] for h in kept if len(h) > 2]
     close(np.percentile(first, [5, 95]), [0.004, 0.004])
     assert len({min(len(h), 9) for h in kept}) > 1, "no layers were dropped"
+
+
+def area(p):
+    return np.linalg.norm(np.cross(p - p[0], np.roll(p, -1, 0) - p[0]).sum(0)) / 2
+
+
+@feature
+def layers_exact_first_height(b):
+    """All layers fit only if the cells above make room: asked for 1.5 to 2 times the row's height."""
+    for mesher, size in (("cartesianMesh", 0.08), ("tetMesh", 0.1), ("pMesh", 0.1)):
+        entries = f"nLayers 8; thicknessRatio 1.2; firstLayerThickness {0.05 * size}; exactFirstLayerThickness yes;"
+        found, h = b.heights(f"exact_{mesher}", mesher, "pipe", size, "wall", entries, 8)
+        # Square to the wall: the distance between face centres is longer where a column leans
+        points, faces, owner, _, patches = read(b.work / f"exact_{mesher}")
+        volume = cells(b.work / f"exact_{mesher}")[1]
+        first = np.array([volume[owner[f]] / area(points[faces[f]]) for f in patches["wall"]])
+        assert np.mean(np.abs(first / (0.05 * size) - 1) < 0.05) > 0.95, f"{mesher}: {np.percentile(first, [5, 50, 95])}"
+        assert np.mean([len(x) >= 8 for x in found]) > 0.95, f"{mesher}: layers were left out"
+        close(sum(h), 0.05 * size * sum(1.2 ** np.arange(8)), 0.08)
 
 
 @feature
@@ -983,6 +1016,27 @@ def bodies_filled_together(b):
                     log = subprocess.run(["checkMesh", "-region", name], cwd=case, capture_output=True, text=True).stdout
                     assert "Mesh OK" in log, (case.name, name)
                     close(float(re.search(r"Total volume = ([\d.e+-]+)\.", log)[1]), volume, 1e-5)
+
+
+@feature
+def cells_mended_by_place(b):
+    """A cell and a short edge taken out where they are, a point moved, and a move too far refused."""
+    source = filled(b, "to_mend", "elbow", 0.08, "--with", "tetrahedra")["case"]
+    count = lambda case: max(int(x) for x in read(case)[2]) + 1  # noqa: E731
+    before, volume = count(source), run_parts.check(source)["volume"]
+    points = np.array(read(source)[0])
+    inside = points[np.linalg.norm(points - points.mean(axis=0), axis=1).argmin()]
+    at = ",".join(f"{x:.9g}" for x in inside)
+    for name, words in (("one_fewer", ["merge-cells"]), ("shorter", ["merge-points"]), ("nudged", ["move-point", "--by", "0.002,0,0"])):
+        case, _, now = tool(b, name, source, words[0], "--near", at, *words[1:])
+        close(now, volume, 1e-6)
+        fewer = before - count(case)
+        assert {"one_fewer": fewer == 1, "shorter": fewer >= 3, "nudged": fewer == 0}[name], (name, fewer)
+    for name, words in (("far", ["move-point", "--near", at, "--by", "5,0,0"]), ("missed", ["split-patch", "--patch", "inlet", "--box", "8,8,8", "9,9,9", "--name", "x"])):
+        case = b.work / name
+        done = subprocess.run(["stokesmesh", words[0], source, *words[1:], "-o", case], capture_output=True, text=True)
+        assert done.returncode != 0 and "nothing is changed" in done.stderr, (name, done.stderr)
+        assert not (case / "constant" / "polyMesh").exists()
 
 
 @feature
