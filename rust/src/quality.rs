@@ -1,6 +1,7 @@
 //! How good a mesh is, by many measures, and where it is worst.
 
 use crate::build::outward;
+use crate::fill::par;
 use crate::mesh::*;
 use crate::vec3::*;
 use std::fmt::Write as _;
@@ -15,25 +16,36 @@ pub struct Measure {
 
 impl Measure {
     pub fn worst(&self, n: usize) -> Vec<(usize, f64)> {
+        let order = |a: &(usize, f64), b: &(usize, f64)| {
+            let by = if self.low_is_bad { a.1.total_cmp(&b.1) } else { b.1.total_cmp(&a.1) };
+            by.then(a.0.cmp(&b.0))
+        };
         let mut all: Vec<(usize, f64)> = self.values.iter().copied().enumerate().collect();
-        all.sort_by(|a, b| if self.low_is_bad { a.1.total_cmp(&b.1) } else { b.1.total_cmp(&a.1) });
+        if n > 0 && n < all.len() {
+            all.select_nth_unstable_by(n - 1, order);
+        }
         all.truncate(n);
+        all.sort_unstable_by(order);
         all
     }
 }
 
+/// The faces of every cell, as `Mesh::cells` lists them.
+pub type Cells = [Vec<(u32, bool)>];
+
 pub fn measure(mesh: &Mesh) -> Vec<Measure> {
-    let g = mesh.geometry();
+    measure_with(mesh, &mesh.geometry(), &mesh.cells())
+}
+
+/// The same, for one who has the geometry and the cells already.
+pub fn measure_with(mesh: &Mesh, g: &Geometry, cells: &Cells) -> Vec<Measure> {
     let inner = mesh.n_internal();
     let nf = mesh.faces.len();
     let at = |p: u32| mesh.points[p as usize];
     let mut out: Vec<Measure> = vec![];
 
-    let (mut angle, mut skew, mut weight, mut growth) = (vec![0.0; nf], vec![0.0; nf], vec![0.5; nf], vec![1.0; nf]);
-    let (mut warp, mut corner_low, mut corner_high) = (vec![0.0; nf], vec![0.0; nf], vec![0.0; nf]);
-    let mut stretch = vec![1.0; nf];
-    let mut orthogonal = vec![1.0f64; mesh.n_cells()];
-    for i in 0..nf {
+    let of_faces = par::map(nf, |i| {
+        let (mut angle, mut weight, mut growth) = (0.0, 0.5, 1.0);
         let f = &mesh.faces[i];
         let (c, a) = (g.face_centre[i], g.face_area[i]);
         let n = unit(a);
@@ -45,11 +57,11 @@ pub fn measure(mesh: &Mesh) -> Vec<Measure> {
         };
         if i < inner {
             let nb = mesh.neighbour[i] as usize;
-            angle[i] = (dot(d, n) / norm(d).max(1e-300)).clamp(-1.0, 1.0).acos().to_degrees();
+            angle = (dot(d, n) / norm(d).max(1e-300)).clamp(-1.0, 1.0).acos().to_degrees();
             let (x, y) = (dot(n, sub(c, o)).abs(), dot(n, sub(g.cell_centre[nb], c)).abs());
-            weight[i] = x.min(y) / (x + y).max(1e-300);
+            weight = x.min(y) / (x + y).max(1e-300);
             let (v, w) = (g.cell_volume[mesh.owner[i] as usize].abs(), g.cell_volume[nb].abs());
-            growth[i] = v.max(w) / v.min(w).max(1e-300);
+            growth = v.max(w) / v.min(w).max(1e-300);
         }
         // Distance from where the line between the centres crosses the face to the middle of the face,
         // over the size of the face in that direction, as checkMesh has it
@@ -60,51 +72,29 @@ pub fn measure(mesh: &Mesh) -> Vec<Measure> {
         for p in f {
             reach = reach.max(dot(to, sub(at(*p), c)).abs());
         }
-        skew[i] = norm(off) / reach;
+        let skew = norm(off) / reach;
 
         let k = f.len();
-        let edges: Vec<V3> = (0..k).map(|j| sub(at(f[(j + 1) % k]), at(f[j]))).collect();
+        let edge = |j: usize| sub(at(f[(j + 1) % k]), at(f[j % k]));
         let size = norm(a).sqrt().max(1e-300);
-        warp[i] = f.iter().map(|p| dot(n, sub(at(*p), c)).abs()).fold(0.0, f64::max) / size;
-        let corners: Vec<f64> = (0..k)
-            .map(|j| {
-                let (x, y) = (edges[j], mul(edges[(j + k - 1) % k], -1.0));
-                let turn = dot(cross(x, y), n).atan2(dot(x, y)).to_degrees();
-                if turn < 0.0 {
-                    turn + 360.0
-                } else {
-                    turn
-                }
-            })
-            .collect();
-        corner_low[i] = corners.iter().copied().fold(f64::MAX, f64::min);
-        corner_high[i] = corners.iter().copied().fold(0.0, f64::max);
-        let lengths = edges.iter().map(|e| norm(*e));
-        stretch[i] = lengths.clone().fold(0.0, f64::max) / lengths.fold(f64::MAX, f64::min).max(1e-300);
-
-        let mut see = |cell: usize, sign: f64, other: Option<V3>| {
-            let here = g.cell_centre[cell];
-            let to_face = sub(c, here);
-            let mut q = sign * dot(n, to_face) / norm(to_face).max(1e-300);
-            if let Some(there) = other {
-                let across = sub(there, here);
-                q = q.min(sign * dot(n, across) / norm(across).max(1e-300));
-            }
-            orthogonal[cell] = orthogonal[cell].min(q);
-        };
-        let nb = (i < inner).then(|| mesh.neighbour[i] as usize);
-        see(mesh.owner[i] as usize, 1.0, nb.map(|x| g.cell_centre[x]));
-        if let Some(x) = nb {
-            see(x, -1.0, Some(o));
+        let warp = f.iter().map(|p| dot(n, sub(at(*p), c)).abs()).fold(0.0, f64::max) / size;
+        let (mut low, mut high) = (f64::MAX, 0.0f64);
+        let (mut long, mut short) = (0.0f64, f64::MAX);
+        for j in 0..k {
+            let (x, y) = (edge(j), mul(edge(j + k - 1), -1.0));
+            let turn = dot(cross(x, y), n).atan2(dot(x, y)).to_degrees();
+            let turn = if turn < 0.0 { turn + 360.0 } else { turn };
+            (low, high) = (low.min(turn), high.max(turn));
+            let length = norm(x);
+            (long, short) = (long.max(length), short.min(length));
         }
-    }
+        [angle, skew, weight, growth, warp, low, high, long / short.max(1e-300)]
+    });
 
     let n = mesh.n_cells();
-    let (mut aspect, mut pyramid, mut openness) = (vec![1.0; n], vec![0.0; n], vec![0.0; n]);
-    let (mut determinant, mut faces_per_cell, mut edge_ratio) = (vec![1.0; n], vec![0.0; n], vec![1.0; n]);
-    let mut dihedral = vec![0.0; n];
-    for (c, cell) in mesh.cells().iter().enumerate() {
-        faces_per_cell[c] = cell.len() as f64;
+    let of_cells = par::map(n, |c| {
+        let cell = &cells[c];
+        let mut orthogonal = 1.0f64;
         let (mut total, mut size, mut low) = ([0.0; 3], [0.0; 3], f64::MAX);
         let mut tensor = [[0.0; 3]; 3];
         let mut sum = 0.0;
@@ -116,7 +106,14 @@ pub fn measure(mesh: &Mesh) -> Vec<Measure> {
             for k in 0..3 {
                 size[k] += a[k].abs();
             }
-            low = low.min(dot(a, sub(g.face_centre[*f as usize], g.cell_centre[c])) / 3.0);
+            let to_face = sub(g.face_centre[*f as usize], g.cell_centre[c]);
+            low = low.min(dot(a, to_face) / 3.0);
+            let along = |to: V3| sign * dot(unit(g.face_area[*f as usize]), to) / norm(to).max(1e-300);
+            orthogonal = orthogonal.min(along(to_face));
+            if (*f as usize) < inner {
+                let other = if *out { mesh.neighbour[*f as usize] } else { mesh.owner[*f as usize] };
+                orthogonal = orthogonal.min(along(sub(g.cell_centre[other as usize], g.cell_centre[c])));
+            }
             for (j, row) in tensor.iter_mut().enumerate() {
                 for (k, x) in row.iter_mut().enumerate() {
                     *x += a[j] * a[k];
@@ -124,28 +121,29 @@ pub fn measure(mesh: &Mesh) -> Vec<Measure> {
             }
         }
         let v = g.cell_volume[c].abs().max(1e-300);
-        pyramid[c] = low / v;
-        openness[c] = norm(total) / sum.max(1e-300);
+        let pyramid = low / v;
+        let openness = norm(total) / sum.max(1e-300);
         // As checkMesh: the cell's shadow in each direction, and its surface against that of a cube
         let (hi, lo) = (size[0].max(size[1]).max(size[2]), size[0].min(size[1]).min(size[2]));
-        aspect[c] = (hi / lo.max(1e-300)).max(sum / 6.0 / v.powf(2.0 / 3.0));
+        let aspect = (hi / lo.max(1e-300)).max(sum / 6.0 / v.powf(2.0 / 3.0));
         let t = tensor;
         let det = t[0][0] * (t[1][1] * t[2][2] - t[1][2] * t[2][1]) - t[0][1] * (t[1][0] * t[2][2] - t[1][2] * t[2][0])
             + t[0][2] * (t[1][0] * t[2][1] - t[1][1] * t[2][0]);
         let mean_square = (t[0][0] + t[1][1] + t[2][2]) / 3.0;
-        determinant[c] = det / mean_square.powi(3).max(1e-300);
+        let determinant = det / mean_square.powi(3).max(1e-300);
 
         let loops = outward(mesh, cell);
         let (mut long, mut short) = (0.0f64, f64::MAX);
-        let mut along: std::collections::HashMap<(u32, u32), usize> = Default::default();
+        let mut along: Vec<(u32, u32, usize)> = Vec::with_capacity(32);
+        let mut dihedral = 0.0f64;
         for (j, f) in loops.iter().enumerate() {
             for k in 0..f.len() {
                 let (p, q) = (f[k], f[(k + 1) % f.len()]);
                 let l = dist(at(p), at(q));
                 long = long.max(l);
                 short = short.min(l);
-                along.insert((p, q), j);
-                if let Some(other) = along.get(&(q, p)).copied() {
+                along.push((p, q, j));
+                if let Some(other) = along.iter().rev().find(|e| (e.0, e.1) == (q, p)).map(|e| e.2) {
                     let normal = |x: usize| {
                         let (f, out) = cell[x];
                         mul(unit(g.face_area[f as usize]), if out { 1.0 } else { -1.0 })
@@ -153,30 +151,32 @@ pub fn measure(mesh: &Mesh) -> Vec<Measure> {
                     let turn = dot(normal(j), normal(other)).clamp(-1.0, 1.0).acos().to_degrees();
                     let middle = |x: usize| g.face_centre[cell[x].0 as usize];
                     let folded = dot(normal(j), sub(middle(other), middle(j))) > 1e-12 * long;
-                    dihedral[c] = f64::max(dihedral[c], if folded { 180.0 + turn } else { 180.0 - turn });
+                    dihedral = dihedral.max(if folded { 180.0 + turn } else { 180.0 - turn });
                 }
             }
         }
-        edge_ratio[c] = long / short.max(1e-300);
-    }
+        [orthogonal, aspect, determinant, pyramid, openness, dihedral, long / short.max(1e-300), cell.len() as f64]
+    });
+    let face = |k: usize| of_faces.iter().map(|v| v[k]).collect::<Vec<f64>>();
+    let cell = |k: usize| of_cells.iter().map(|v| v[k]).collect::<Vec<f64>>();
 
     let mut push = |name, low_is_bad, on_faces, values| out.push(Measure { name, low_is_bad, on_faces, values });
-    push("non-orthogonality", false, true, angle);
-    push("skewness", false, true, skew);
-    push("interpolation weight", true, true, weight);
-    push("volume ratio", false, true, growth);
-    push("face warpage", false, true, warp);
-    push("smallest face corner", true, true, corner_low);
-    push("largest face corner", false, true, corner_high);
-    push("face edge ratio", false, true, stretch);
-    push("orthogonal quality", true, false, orthogonal);
-    push("aspect ratio", false, false, aspect);
-    push("determinant", true, false, determinant);
-    push("smallest pyramid", true, false, pyramid);
-    push("openness", false, false, openness);
-    push("largest corner between faces", false, false, dihedral);
-    push("cell edge ratio", false, false, edge_ratio);
-    push("faces per cell", false, false, faces_per_cell);
+    push("non-orthogonality", false, true, face(0));
+    push("skewness", false, true, face(1));
+    push("interpolation weight", true, true, face(2));
+    push("volume ratio", false, true, face(3));
+    push("face warpage", false, true, face(4));
+    push("smallest face corner", true, true, face(5));
+    push("largest face corner", false, true, face(6));
+    push("face edge ratio", false, true, face(7));
+    push("orthogonal quality", true, false, cell(0));
+    push("aspect ratio", false, false, cell(1));
+    push("determinant", true, false, cell(2));
+    push("smallest pyramid", true, false, cell(3));
+    push("openness", false, false, cell(4));
+    push("largest corner between faces", false, false, cell(5));
+    push("cell edge ratio", false, false, cell(6));
+    push("faces per cell", false, false, cell(7));
     push("volume", true, false, g.cell_volume.clone());
     out
 }

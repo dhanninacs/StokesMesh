@@ -7,10 +7,14 @@ to try. Everything is files and arguments; nothing asks a question.
 stokesmesh commands --json          # every command; those of the loop below with each option, what it takes and what it does
 stokesmesh commands fill            # one of them, to read
 stokesmesh advise . --json          # what is wrong with the mesh in this case, the worst first
+stokesmesh layers-seen . --json     # how many layers each wall really has, how high, and on how much of it
 ```
 
 `advise` gives `sound` (whether `checkMesh` would pass) and `problems`: `what`, how many, the `worst` value and its `limit`,
-`at` which point, `near` which patch, and what to `try`, the most likely first. An empty list means go on.
+`at` which point, `near` which patch, and what to `try`, the most likely first. An empty list means go on. `walls` has the
+layers as they are in the mesh, whichever mesher made them: the share of the wall they cover (`covered`), the usual, fewest
+and most, the height of the `first` and of all together (`total`), and a place without any (`bare_at`). It is measured, not
+what was asked for.
 
 ## The loop
 

@@ -1,7 +1,7 @@
 //! For programs that steer the mesher: what there is to call and to change, and what is wrong with a mesh, where, and
 //! what to try. As JSON, or as lines to read.
 
-use crate::mesh::{Mesh, Result};
+use crate::mesh::{Geometry, Mesh, Result};
 use crate::quality;
 use crate::vec3::*;
 use std::fmt::Write as _;
@@ -107,6 +107,11 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "advise",
         does: "what is wrong with a mesh, where, and what to try; read it after every mesh",
+        knobs: &[knob("--json", "", "lines to read", "as JSON")],
+    },
+    Tool {
+        name: "layers-seen",
+        does: "how many layers each wall has, how high the first is, and on how much of the wall",
         knobs: &[knob("--json", "", "lines to read", "as JSON")],
     },
     Tool {
@@ -251,14 +256,13 @@ const RULES: &[Rule] = &[
     ("aspect ratio", 1000.0, false, "very flat cells", &["a larger --first, or a shorter --length on that wall"]),
 ];
 
-fn faults(mesh: &Mesh) -> Vec<Fault> {
-    let g = mesh.geometry();
+fn faults(mesh: &Mesh, g: &Geometry, cells: &quality::Cells) -> Vec<Fault> {
     let inner = mesh.n_internal();
     let near = |p: V3| {
         let far = |f: usize| dist(g.face_centre[f], p);
         (inner..mesh.faces.len()).min_by(|a, b| far(*a).total_cmp(&far(*b))).map_or(String::new(), |f| mesh.patches[mesh.patch_of(f)].name.clone())
     };
-    let all = quality::measure(mesh);
+    let all = quality::measure_with(mesh, g, cells);
     let mut out = vec![];
     for (name, limit, fails, what, tries) in RULES {
         let m = all.iter().find(|m| m.name == *name).expect("a measure by that name");
@@ -294,7 +298,8 @@ fn faults(mesh: &Mesh) -> Vec<Fault> {
 
 /// What is wrong with a mesh, the worst first, and what to try. Nothing wrong gives an empty list.
 pub fn advise(mesh: &Mesh, json: bool) -> String {
-    let list = faults(mesh);
+    let (g, cells) = (mesh.geometry(), mesh.cells());
+    let list = faults(mesh, &g, &cells);
     let sound = !list.iter().any(|f| f.fails);
     let mut s = String::new();
     if json {
@@ -306,7 +311,7 @@ pub fn advise(mesh: &Mesh, json: bool) -> String {
             )
         };
         let rows: Vec<String> = list.iter().map(one).collect();
-        let _ = writeln!(s, "{{\"cells\": {}, \"sound\": {sound}, \"problems\": [{}{}]}}", mesh.n_cells(), if rows.is_empty() { "" } else { "\n" }, rows.join(",\n"));
+        let _ = writeln!(s, "{{\"cells\": {}, \"sound\": {sound}, \"walls\": {}, \"problems\": [{}{}]}}", mesh.n_cells(), crate::layered::said(&crate::layered::walls(mesh, &g, &cells), true), if rows.is_empty() { "" } else { "\n" }, rows.join(",\n"));
         return s;
     }
     if list.is_empty() {
@@ -339,7 +344,7 @@ mod tests {
                 let words = crate::words_after(k.name).unwrap_or_else(|| panic!("there is no {}", k.name));
                 let bare = k.takes.is_empty();
                 // `advise --json` prints, so it takes nothing there
-                let right = if k.name == "--on" { words == 2 } else { words == !bare as usize || (t.name, k.name) == ("advise", "--json") };
+                let right = if k.name == "--on" { words == 2 } else { words == !bare as usize || k.name == "--json" && ["advise", "layers-seen"].contains(&t.name) };
                 assert!(right, "{} {}", t.name, k.name);
             }
         }
