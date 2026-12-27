@@ -744,7 +744,7 @@ fn height(p: P) -> u32 {
 
 /// A flat polygon in triangles, none of them flat although corners may lie on straight sides: Delaunay's, and where
 /// four points lie on a circle the diagonal between those that stand out.
-fn cut(polygon: &[u32], points: &[V3], high: &[u32]) -> Vec<[u32; 3]> {
+pub fn cut(polygon: &[u32], points: &[V3], high: &[u32]) -> Vec<[u32; 3]> {
     let n = polygon.len();
     let at: Vec<V3> = polygon.iter().map(|p| points[*p as usize]).collect();
     let area = |t: [usize; 3]| norm(cross(sub(at[t[1]], at[t[0]]), sub(at[t[2]], at[t[0]])));

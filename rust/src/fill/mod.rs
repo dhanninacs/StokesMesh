@@ -49,7 +49,7 @@ pub struct Wish {
 }
 
 /// The front's pieces as shells, and the volumes they enclose.
-fn volumes(front: &Front) -> Result<(Vec<gmsh::Shell>, Vec<gmsh::Volume>)> {
+pub fn volumes(front: &Front) -> Result<(Vec<gmsh::Shell>, Vec<gmsh::Volume>)> {
     let whole = Surface {
         points: front.points.clone(),
         triangles: front.triangles.clone(),

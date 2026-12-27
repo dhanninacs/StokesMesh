@@ -78,6 +78,22 @@ the surface mesh included ([`tests/scale.py`](../tests/scale.py)). All pass `che
 
 Gmsh's own memory is not in it. `cartesianMesh` keeps the squarer cells beside the body.
 
+## A mesh put into another
+
+Mesh a body once, in a small volume of its own, and put it into a mesh of everything round it:
+
+```bash
+stokesmesh insert tunnel --mesh wing --outer outside --turn 0,1,0 5 --by 1.2,0,0.1 -o tunnel_5deg
+stokesmesh insert tunnel_5deg --mesh wing --outer outside --by 3,0,0           # and a second one behind it
+```
+
+The tunnel's cells there are taken out with some room round them (`--room`, in cells), and the gap up to `outside` is filled
+with tetrahedra. All other cells of both meshes stay as they are, the body's layers among them. This is what overset meshes are
+used for, for solvers that have no interpolation between meshes: the result is one mesh whose faces all match. `outside` has to
+be the whole outside of the body's volume, and it needs a cell or two of the tunnel's mesh between it and every wall. Make the two
+about equally fine where they meet. `--zone` names the body's cells. Nothing moves while a solver runs: for another place, put the
+body in again.
+
 ## Several bodies
 
 Bodies that touch are filled together, each into its own region, and the walls between them have the same faces on both
