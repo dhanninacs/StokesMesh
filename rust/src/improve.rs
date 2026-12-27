@@ -333,6 +333,15 @@ impl<'a> Near<'a> {
         .fold(f64::MAX, f64::min)
     }
 
+    /// How far the faces on the boundary at the point have turned from how they were, at the place `cost` was
+    /// last asked for: the least cosine, 1 when there are none.
+    fn upright(&self) -> f64 {
+        let mesh = self.work.mesh;
+        let own = self.faces.iter().zip(&self.shape).filter(|(f, _)| f.2 && f.0 as usize >= mesh.n_internal());
+        own.map(|((f, _, _), shape)| dot(unit(shape.1), unit(face_geometry(&mesh.points, &mesh.faces[*f as usize]).1)))
+            .fold(1.0, f64::min)
+    }
+
     /// A better place for the point, looked for in steps that get smaller.
     fn settle(&mut self, hold: &Hold, pass: usize) -> Option<V3> {
         let start = self.work.points[self.point as usize];
@@ -351,6 +360,9 @@ impl<'a> Near<'a> {
         let least = reach.min(0.02 * others.iter().map(|q| dist(*q, start)).sum::<f64>() / others.len() as f64);
         // Nor may a face become a line: on a wall all its corners could slide onto the same edge
         let narrow = self.narrowest(start).min(1e-5);
+        // Nor may one on the boundary turn over, which could save two inside
+        self.cost(start, (usize::MAX, f64::MAX));
+        let upright = self.upright().min(0.3);
         let mut step = 0.3 * reach / (1.0 + pass as f64 * 0.3);
         let mut here = start;
         // A step has to be worth it, or a point creeps along a flat stretch of the cost for ever
@@ -367,7 +379,7 @@ impl<'a> Near<'a> {
                 let less = |c: Cost, than: Cost| c.0 < than.0 || (c.0 == than.0 && c.1 < than.1 * (1.0 - 1e-3));
                 let c = self.cost(q, best.0);
                 // The parts take longer to count, so only where they decide
-                if less(c, best.0) && nearest(q) >= least && self.narrowest(q) >= narrow {
+                if less(c, best.0) && nearest(q) >= least && self.narrowest(q) >= narrow && self.upright() >= upright {
                     let c = (c.0 + self.turned(q), c.1);
                     if less(c, best.0) {
                         best = (c, q);
