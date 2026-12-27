@@ -72,9 +72,9 @@ figures as on the mesh split whole.
   told `--labels 64`. Up to about 700 million cells the usual build will do.
 - **The shape stays that of the first mesh**, facets and all: give curves enough cells before splitting.
 - **Layers are split too**, so the first one is half as high after each time.
-- **Polyhedra in tight places** can leave a few faces that point the wrong way: 3 among 55 million in a bend of polyhedra and cubes
-  split three times. Cells turned over in a corner are put right where the points round them may move; `--check` says what is left.
-  Tetrahedra and prisms had none.
+- **Cells that are not convex**, polyhedra in tight places above all, are looked after: points round them move until their faces are
+  right. A few can stay wrong: 3 faces among 55 million in a bend of polyhedra and cubes split three times, 1 among 547,000 where
+  two very coarse meshes were joined and split once. `--check` counts them. Tetrahedra and prisms had none.
 - Fields and `reconstructPar` need the addresses of the first decomposition, which a split mesh no longer has. Start fields that are
   the same everywhere are fine; look at the results with the pieces as they are.
 

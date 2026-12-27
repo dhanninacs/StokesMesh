@@ -107,7 +107,7 @@ Swept meshes (cartesian2DMesh runs between the two)
 The whole mesh
   move        [--scale s|x,y,z] [--turn axis degrees [--about point]] [--by x,y,z]
               [--mirror normal [--about point]]
-  multiply    [--levels 1] [--check] [--dry] [--ascii | --labels 32|64]
+  multiply    [--levels 1] [--check] [--dry] [--as-made] [--ascii | --labels 32|64]
                                                 every cell split at its corners, a cube into eight: a very large mesh from
                                                 a small one. After decomposePar the pieces are done one at a time, so
                                                 only one has to fit in memory. --dry makes and checks, and writes nothing
@@ -525,6 +525,7 @@ fn run() -> Result<()> {
             times: args.count("--levels", 1)?,
             check: (args.has("--check") || args.has("--dry")).then_some(&limits),
             dry: args.has("--dry"),
+            as_made: args.has("--as-made"),
             format: match (args.has("--ascii"), args.count("--labels", 32)?) {
                 (true, _) => mesh::Format::Text,
                 (_, 32) => mesh::Format::Binary,

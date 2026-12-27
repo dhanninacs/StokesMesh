@@ -12,11 +12,14 @@
 
 use crate::check::{self, Limits};
 use crate::fill::par;
+use crate::improve;
 use crate::mesh::*;
 use crate::vec3::*;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+/// A name no patch in a file can have.
+const CUT: &str = "cut out";
 const ENDS: &str = "Too many points for one piece; decompose the mesh into more pieces";
 
 /// Whether this side of a pair of coupled patches lists its faces from the other's point of view.
@@ -109,9 +112,9 @@ fn at_corner(cube: &Cube, k: usize) -> [u32; 4] {
 /// Corners below this are put right: cells that are turned over in a corner fall apart when they are split again.
 const SQUARE: f64 = 0.03;
 
-/// Move points of cubes that are turned over in a corner until they are not. Points that are `held` stay. Returns how
-/// many cubes are left.
-fn untangle(points: &mut [V3], cubes: &[Cube], held: &[bool]) -> usize {
+/// Move points of cubes that are turned over in a corner until they are not. Points that are `held` stay. Returns the
+/// cubes that are left.
+fn untangle(points: &mut [V3], cubes: &[Cube], held: &[bool]) -> Vec<u32> {
     let worst = |points: &[V3], c: &Cube| (0..8).map(|k| square(points, at_corner(c, k))).fold(1.0, f64::min);
     let bad = |points: &[V3]| -> Vec<u32> {
         par::ranges(cubes.len(), 4096, |r| {
@@ -190,17 +193,75 @@ fn untangle(points: &mut [V3], cubes: &[Cube], held: &[bool]) -> usize {
         }
         left = bad(points);
     }
-    left.len()
+    left
+}
+
+/// The cells within three of these, and all that is needed to move their points as a mesh of its own. Returns it with
+/// which of the whole mesh's points each of its points is. What it was cut out along is a patch of the name `CUT`.
+pub fn part_near(mesh: &Mesh, seeds: &[u32]) -> (Mesh, Vec<u32>) {
+    let (inside, all) = (mesh.n_internal(), mesh.faces.len());
+    let mut keep = vec![false; mesh.n_cells()];
+    seeds.iter().for_each(|c| keep[*c as usize] = true);
+    let sides = |f: usize| std::iter::once(mesh.owner[f]).chain((f < inside).then(|| mesh.neighbour[f])).map(|c| c as usize);
+    let mut near = vec![false; mesh.points.len()];
+    for _ in 0..3 {
+        for f in (0..all).filter(|f| sides(*f).any(|c| keep[c])) {
+            mesh.faces[f].iter().for_each(|p| near[*p as usize] = true);
+        }
+        for f in (0..all).filter(|f| mesh.faces[*f].iter().any(|p| near[*p as usize])) {
+            sides(f).for_each(|c| keep[c] = true);
+        }
+    }
+    let mut number = vec![u32::MAX; keep.len()];
+    keep.iter().zip(&mut number).filter(|(k, _)| **k).enumerate().for_each(|(i, (_, n))| *n = i as u32);
+    let mut part = Mesh { faces: Faces::new(), ..Default::default() };
+    let (mut points, mut from) = (BTreeMap::new(), vec![]);
+    let mut put = |part: &mut Mesh, f: usize, turned: bool| {
+        let mut v = mesh.faces[f].to_vec();
+        if turned {
+            v[1..].reverse();
+        }
+        for p in &mut v {
+            *p = *points.entry(*p).or_insert_with(|| {
+                from.push(*p);
+                from.len() as u32 - 1
+            });
+        }
+        part.faces.push(&v);
+    };
+    // Cells keep their order, so that the faces do too
+    for f in (0..inside).filter(|f| sides(*f).all(|c| keep[c])) {
+        put(&mut part, f, false);
+        part.owner.push(number[mesh.owner[f] as usize]);
+        part.neighbour.push(number[mesh.neighbour[f] as usize]);
+    }
+    for p in &mesh.patches {
+        let start = part.owner.len();
+        for f in (p.start..p.start + p.size).filter(|f| keep[mesh.owner[*f] as usize]) {
+            put(&mut part, f, false);
+            part.owner.push(number[mesh.owner[f] as usize]);
+        }
+        part.patches.push(Patch { start, size: part.owner.len() - start, ..p.clone() });
+    }
+    let start = part.owner.len();
+    for f in (0..inside).filter(|f| sides(*f).filter(|c| keep[*c]).count() == 1) {
+        let turned = !keep[mesh.owner[f] as usize];
+        put(&mut part, f, turned);
+        part.owner.push(number[if turned { mesh.neighbour[f] } else { mesh.owner[f] } as usize]);
+    }
+    part.patches.push(Patch { name: CUT.into(), kind: "patch".into(), extra: vec![], start, size: part.owner.len() - start });
+    part.points = from.iter().map(|p| mesh.points[*p as usize]).collect();
+    (part, from)
 }
 
 /// Every cell split once.
 #[cfg(test)]
 pub fn split(mesh: &Mesh) -> Result<Mesh> {
-    Ok(split_and_mend(mesh)?.0)
+    Ok(split_and_mend(mesh, false)?.0)
 }
 
 /// The same, with how many of the new cells were turned over in a corner and could not be put right.
-fn split_and_mend(mesh: &Mesh) -> Result<(Mesh, usize)> {
+fn split_and_mend(mesh: &Mesh, as_made: bool) -> Result<(Mesh, usize)> {
     if let Some(p) = mesh.patches.iter().find(|p| p.kind == "empty" || p.kind == "wedge") {
         return Err(format!("Patch {} is {}: a 2D mesh would get a second row of cells", p.name, p.kind));
     }
@@ -233,7 +294,25 @@ fn split_and_mend(mesh: &Mesh) -> Result<(Mesh, usize)> {
     points.extend(par::map(nf, |f| mean(mesh.faces[f].iter().map(|p| mesh.points[*p as usize]))));
     let middles = par::map(nc, |c| {
         // The middle of its faces' middles, so that thin and lopsided cells keep it inside
-        mean(mine(c).iter().map(|f| points[on_face as usize + *f as usize]))
+        let middle = mean(mine(c).iter().map(|f| points[on_face as usize + *f as usize]));
+        // Every piece of a face has to be seen from it. In a cell with a dent that takes a better place, if there is one
+        let mut planes = vec![];
+        for f in mine(c) {
+            let v = &mesh.faces[*f as usize];
+            let sign = if mesh.owner[*f as usize] as usize == c { 1.0 } else { -1.0 };
+            let at = points[on_face as usize + *f as usize];
+            for i in 0..v.len() {
+                let (a, b) = (mesh.points[v[i] as usize], mesh.points[v[(i + 1) % v.len()] as usize]);
+                planes.push((at, unit(mul(cross(sub(a, at), sub(b, at)), sign))));
+            }
+        }
+        let seen = |p: V3| planes.iter().map(|(at, n)| dot(*n, sub(*at, p))).fold(f64::MAX, f64::min);
+        let size = planes.iter().map(|(at, _)| dist(*at, middle)).fold(0.0, f64::max);
+        if seen(middle) > 0.05 * size {
+            return middle;
+        }
+        let (better, depth) = improve::inmost(&planes, middle);
+        if depth > seen(middle) { better } else { middle }
     });
     points.extend(middles);
 
@@ -354,8 +433,20 @@ fn split_and_mend(mesh: &Mesh) -> Result<(Mesh, usize)> {
             quad.iter().for_each(|p| held[*p as usize] = true);
         }
     }
-    let left = untangle(&mut new.points, &cubes, &held);
-    Ok((new, left))
+    let mut left = untangle(&mut new.points, &cubes, &held);
+    if left.is_empty() || as_made {
+        return Ok((new, left.len()));
+    }
+    left.extend((0..cubes.len() as u32).filter(|c| cubes[*c as usize] == [0; 8]));
+    drop((cubes, held));
+    // The cells round what is left, and round those that are no cubes, are looked at the way a mesh check does, and points move until their faces are right.
+    // Those on a side that has a partner stay: the partner's do not move with them
+    let (part, from) = part_near(&new, &left);
+    let limits = improve::Limits { non_orthogonality: 75.0, skewness: 4.0, pyramid: 0.01 };
+    let fixed = |p: &Patch| p.name == CUT || p.kind.starts_with("processor") || p.kind.starts_with("cyclic");
+    let done = improve::improve(&part, limits, 40, fixed);
+    from.iter().zip(&done.mesh.points).for_each(|(p, at)| new.points[*p as usize] = *at);
+    Ok((new, done.bad_after))
 }
 
 /// What a boundary between two pieces adds up to, the same on both sides when its faces and their order are.
@@ -400,6 +491,8 @@ pub struct Wish<'a> {
     pub check: Option<&'a Limits>,
     /// Make and check, but write nothing.
     pub dry: bool,
+    /// Leave out the repairs where cells are not convex.
+    pub as_made: bool,
     pub format: Format,
 }
 
@@ -418,16 +511,16 @@ pub fn multiply(case: &Path, out: &Path, wish: &Wish, say: &mut dyn FnMut(String
     let mut open: BTreeMap<(i64, i64), Vec<(bool, Seam)>> = BTreeMap::new();
     for (i, piece) in all.iter().enumerate() {
         let mut mesh = Mesh::read(piece)?;
-        let mut turned = 0;
+        let mut bad = 0;
         for _ in 0..wish.times {
-            (mesh, turned) = split_and_mend(&mesh)?;
+            (mesh, bad) = split_and_mend(&mesh, wish.as_made)?;
         }
         let n = mesh.n_cells();
         cells += n as u64;
         faces += mesh.faces.len() as u64;
         let mut told = format!("{n} cells, {} faces, {} points", mesh.faces.len(), mesh.points.len());
-        if turned > 0 {
-            told += &format!(", {turned} of them flat or turned over in a corner");
+        if bad > 0 {
+            told += &if wish.as_made { format!(", {bad} of them flat or turned over in a corner") } else { format!(", {bad} faces not as good as wanted") };
         }
         if let Some(limits) = wish.check {
             let mut lines = vec![];
