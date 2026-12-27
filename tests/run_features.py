@@ -972,6 +972,40 @@ def filled_up_to_a_square_box(b):
     assert "too near" in said and run_parts.check(case)["ok"], said
 
 
+@feature
+def body_put_into_another_mesh(b):
+    """A ball with layers in a small box of its own, put into a block mesh twice, the second time turned."""
+    outside = {"outside": [t for f in box((-1, -1, -1), (1, 1, 1))[0].values() for t in f]}
+    write(b.parts / "ball_box.stl", outside | {"ball": inside_out(ball(np.zeros(3), 0.5, 24))})
+    write(b.parts / "around.stl", box((-3, -2.4, -2.4), (6, 2.4, 2.4))[0])
+    body, tunnel = b.work / "insert_body", b.work / "insert_tunnel"
+    for case in (body, tunnel):
+        shutil.rmtree(case, ignore_errors=True)
+        run_parts.prepare(case)
+    run_tool("surface-remesh", b.parts / "ball_box.stl", "--length", 0.2, "--on", "ball", 0.08, "-o", body / "s.stl")
+    layers = ("--walls", "ball", "--layers", 5, "--first", 0.01)
+    run_tool("fill", body, "--surface", body / "s.stl", "--with", "poly-hexcore", *layers, "--largest", 0.2)
+    run_tool("blocks", tunnel, "--surface", b.parts / "around.stl", "--size", 0.2)
+    solid = 8 - run_parts.check(body)["volume"]
+    heights = [h[:5] for h in stacks(body, "ball")]
+    run_tool("insert", tunnel, "--mesh", body, "--outer", "outside", "--zone", "first")
+    turned = ("--turn", "1,1,0", 30, "--by", "3.03,0.2,-0.1")
+    run_tool("insert", tunnel, "--mesh", body, "--outer", "outside", "--zone", "second", *turned)
+    r = run_parts.check(tunnel)
+    assert r["ok"], r["faults"]
+    close(r["volume"], 9 * 4.8 * 4.8 - 2 * solid, 1e-6)
+    zones = (tunnel / "constant/polyMesh/cellZones").read_text()
+    assert "first" in zones and "second" in zones
+    assert set(read(tunnel)[4]) == set(box((0, 0, 0), (1, 1, 1))[0]) | {"ball"}
+    # The layers are the body's own
+    now = [h[:5] for h in stacks(tunnel, "ball")]
+    assert len(now) == 2 * len(heights)
+    close(np.sort(np.array(now)[:, 0])[::2], np.sort(np.array(heights)[:, 0]), 0.02)
+    words = ("stokesmesh", "insert", str(tunnel), "--mesh", str(body), "--outer", "outside", "--by", "0,1.3,0")
+    done = subprocess.run(words, capture_output=True, text=True)
+    assert done.returncode != 0 and "no room beside high_y" in done.stderr, done.stderr
+
+
 def propeller(path):
     """The propeller in its box as an STL, every triangle the way round it has in the repository's own file."""
     words = (Path(__file__).parent.parent / "PropellerCleanDomain_singleFarfield.fms").read_text().split("\n(\n")

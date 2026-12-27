@@ -48,6 +48,11 @@ impl Parts {
     }
 
     pub fn finish(self, points: Vec<V3>, n_cells: usize, patches: Vec<Patch>) -> Mesh {
+        self.finish_numbered(points, n_cells, patches).0
+    }
+
+    /// The mesh, and the number each cell has in it.
+    pub fn finish_numbered(self, points: Vec<V3>, n_cells: usize, patches: Vec<Patch>) -> (Mesh, Vec<u32>) {
         // Cells near each other get numbers near each other: the solver's memory is used in order
         let mut sum = vec![([0.0f64; 3], 0u32); n_cells];
         // Some at a time, for the sake of memory
@@ -159,6 +164,6 @@ impl Parts {
             mesh.patches.push(Patch { start: inner, size, ..patch });
             inner += size;
         }
-        mesh
+        (mesh, number)
     }
 }

@@ -33,6 +33,7 @@ what was asked for.
 | Too many cells | a longer `--length`; `--with poly-hexcore`; a larger `--growth` |
 | A narrow place with one cell across | `--on` with a third of its width on the walls there |
 | Curves with corners | `--bend 15 --shortest l/5` |
+| The same body somewhere else | `insert`: its own mesh put into the background at another place or angle |
 | Skewed faces at one spot | `surface-pinch` first; then `refill --around` that spot |
 | A dirty surface: holes, specks, cracks | `surface-details` says what is there, how large and where; `surface-clean --merge --holes --pieces` takes it away by size. Keep `--holes` below the inlets' width |
 | One bad cell left | `merge-cells --near` its place, or `merge-points --near` for a short edge; `check` again after each |

@@ -110,6 +110,19 @@ const TOOLS: &[Tool] = &[
         ],
     },
     Tool {
+        name: "insert",
+        does: "a body meshed by itself put into another mesh, as often and wherever you like, without meshing it again",
+        knobs: &[
+            knob("--mesh", "case", "needed", "the body's own mesh, with a small volume round it"),
+            knob("--outer", "a", "needed", "the patch that is the whole outside of that volume; it goes away"),
+            knob("--by", "x,y,z", "not moved", "where it goes"),
+            knob("--turn", "axis degrees", "not turned", "first turned, about --about"),
+            knob("--zone", "name", "none", "a cell zone of the body's cells"),
+            knob("--room", "number", "1", "the gap between the two, in cells"),
+            knob("--region", "", "off", "--mesh is a region of this case"),
+        ],
+    },
+    Tool {
         name: "fill-bodies",
         does: "several bodies that touch, with the same faces on both sides of the walls between them",
         knobs: &[knob("--regions", "a,b,c", "needed", "the bodies; the rest as for surface-remesh and fill, a solid of one body as body/solid")],

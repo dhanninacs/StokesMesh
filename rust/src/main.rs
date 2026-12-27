@@ -16,6 +16,7 @@ mod guide;
 mod gz;
 mod hdf5;
 mod improve;
+mod insert;
 mod layered;
 mod lists;
 mod mesh;
@@ -108,6 +109,11 @@ The whole mesh
   repeat      --count n (--by x,y,z | --turn axis degrees [--about point]) [--tolerance t]
   reflect     --normal n [--about point]       the mesh and its mirror image, joined on the plane
   join        <other case> ... [--tolerance t]
+  insert      --mesh <other case> [--region] --outer name [--by x,y,z] [--turn axis degrees [--about point]] [--zone name]
+              [--room 1] [--as-made]       a body meshed by itself put into this mesh, first turned and moved: the cells
+                                                there are taken out, and the gap up to its outside, the patch --outer, is
+                                                filled with tetrahedra. --room is how wide the gap is, in cells.
+                                                With --region the body is this case's region of that name
   extrude     --patch name --thickness t [--layers n] [--ratio r] [--along x,y,z]
 
 Bodies meshed one at a time
@@ -172,8 +178,8 @@ struct Args {
 fn words_after(option: &str) -> Option<usize> {
     Some(match option {
         "--box" | "--turn" | "--body" | "--improve" | "--on" => 2,
-        "--hold-boundary" | "--join" | "--times" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" | "--quads" | "--only-surface" | "--regions-apart" | "--outer-only" => 0,
-        "-o" | "--worst" | "--json" | "--walls" | "--square" | "--rows" | "--layers" | "--cell-zone" | "--patch" | "--scale"
+        "--hold-boundary" | "--join" | "--times" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" | "--quads" | "--only-surface" | "--regions-apart" | "--outer-only" | "--region" => 0,
+        "-o" | "--worst" | "--json" | "--walls" | "--square" | "--mesh" | "--outer" | "--room" | "--rows" | "--layers" | "--cell-zone" | "--patch" | "--scale"
         | "--about" | "--by" | "--mirror" | "--count" | "--tolerance" | "--thickness" | "--ratio" | "--along"
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
         | "--fluent" | "--cgns" | "--non-orthogonality" | "--skewness" | "--pyramid" | "--passes" | "--around"
@@ -745,6 +751,35 @@ fn run() -> Result<()> {
                 edit::map_points(&mut mesh, |p| add(p, by));
             }
             write(&mesh)
+        }
+        "insert" => {
+            // Of a case, or of a region of this one
+            let from = args.need("--mesh")?;
+            let mut body = if args.has("--region") {
+                Mesh::read_from(&couple::region(&at, from)?.join("polyMesh"))?
+            } else {
+                Mesh::read(Path::new(from))?
+            };
+            if let Some(t) = args.turn()? {
+                turned(&mut body, t, 1.0);
+            }
+            if let Some(by) = args.point("--by")? {
+                edit::map_points(&mut body, |p| add(p, by));
+            }
+            let wish = insert::Wish {
+                outer: args.need("--outer")?,
+                zone: args.get("--zone"),
+                room: args.number("--room", 1.0)?.max(0.3),
+                gmsh: args.get("--gmsh").unwrap_or("gmsh"),
+            };
+            let (new, said) = insert::insert(&at, &mesh, &body, &wish)?;
+            print!("{said}");
+            if args.has("--as-made") {
+                return write(&new);
+            }
+            let done = improve::improve(&new, limits(&args)?, 12, |_| false);
+            println!("{} faces over the limits before the repairs, {} after", done.bad_before, done.bad_after);
+            write(&done.mesh)
         }
         "repeat" => {
             let n = args.count("--count", 0)?;
