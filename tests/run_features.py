@@ -983,6 +983,27 @@ def bodies_filled_together(b):
 
 
 @feature
+def cells_mended_by_place(b):
+    """A cell and a short edge taken out where they are, a point moved, and a move too far refused."""
+    source = filled(b, "to_mend", "elbow", 0.08, "--with", "tetrahedra")["case"]
+    count = lambda case: max(int(x) for x in read(case)[2]) + 1  # noqa: E731
+    before, volume = count(source), run_parts.check(source)["volume"]
+    points = np.array(read(source)[0])
+    inside = points[np.linalg.norm(points - points.mean(axis=0), axis=1).argmin()]
+    at = ",".join(f"{x:.9g}" for x in inside)
+    for name, words in (("one_fewer", ["merge-cells"]), ("shorter", ["merge-points"]), ("nudged", ["move-point", "--by", "0.002,0,0"])):
+        case, _, now = tool(b, name, source, words[0], "--near", at, *words[1:])
+        close(now, volume, 1e-6)
+        fewer = before - count(case)
+        assert {"one_fewer": fewer == 1, "shorter": fewer >= 3, "nudged": fewer == 0}[name], (name, fewer)
+    for name, words in (("far", ["move-point", "--near", at, "--by", "5,0,0"]), ("missed", ["split-patch", "--patch", "inlet", "--box", "8,8,8", "9,9,9", "--name", "x"])):
+        case = b.work / name
+        done = subprocess.run(["stokesmesh", words[0], source, *words[1:], "-o", case], capture_output=True, text=True)
+        assert done.returncode != 0 and "nothing is changed" in done.stderr, (name, done.stderr)
+        assert not (case / "constant" / "polyMesh").exists()
+
+
+@feature
 def steered_by_what_it_says(b):
     """From a mesh that fails to one that passes, reading nothing but the program's own JSON."""
     known = {c["name"]: {o["name"] for o in c.get("options", [])} for c in json.loads(run_tool("commands", "--json"))["commands"]}

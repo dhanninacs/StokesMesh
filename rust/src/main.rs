@@ -21,6 +21,7 @@ mod lists;
 mod mesh;
 mod periodic;
 mod pinch;
+mod place;
 mod quads;
 mod quality;
 mod remesh;
@@ -61,9 +62,12 @@ Making it better
   morph       --patch name (--by x,y,z | --scale s|x,y,z [--about p] | --turn axis degrees [--about p])
               [--hold a,b]                   patches that stay; without it, those that do not touch this one
   refill      --around point --radius r      take out cells there and fill the hole again
-  merge-cells a,b,c                          each with its best neighbour
-  move-point  number --to x,y,z
-  merge-points a b                           bring two points together
+  merge-cells a,b,c | --near point           each with its best neighbour
+  move-point  number | --near point   --to x,y,z | --by x,y,z
+  merge-points a b | --near point            bring two points together; by place, a point and the closest one it has an
+                                             edge to. A place finds the nearest point or cell middle, so it still
+                                             holds when the mesh is made again. An edit that would turn a face
+                                             the wrong way is refused
 
 Cells
   convert     --standard-shapes                tetrahedra, pyramids, prisms and hexahedra only
@@ -162,7 +166,7 @@ fn words_after(option: &str) -> Option<usize> {
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
         | "--fluent" | "--cgns" | "--non-orthogonality" | "--skewness" | "--pyramid" | "--passes" | "--around"
         | "--hold" | "--within" | "--wall" | "--regions" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--radius" | "--to" | "--first" | "--zones" | "--most" | "--symmetry" | "--cores" | "--mark" | "--flat"
-        | "--with" | "--bare" | "--cover" | "--gmsh" | "--growth" | "--largest" => 1,
+        | "--with" | "--bare" | "--cover" | "--gmsh" | "--growth" | "--largest" | "--near" => 1,
         _ => return None,
     })
 }
@@ -581,6 +585,13 @@ fn run() -> Result<()> {
             println!("{} cells taken out", group.len());
             write(&improve::refill(&mesh, &[group])?)
         }
+        "merge-cells" if args.has("--near") => {
+            let c = place::cell(&mesh, args.point("--near")?.unwrap_or_default());
+            println!("Cell {c} becomes one with a neighbour");
+            let new = improve::merge_cells(&mesh, &[c])?;
+            place::sound(&mesh, &new)?;
+            write(&new)
+        }
         "merge-cells" => {
             let list = args.plain(1, "The list of cells")?;
             let cells: Vec<u32> = list.split(',').map(|x| x.parse().map_err(|_| format!("{x} is not a cell number"))).collect::<Result<_>>()?;
@@ -594,12 +605,25 @@ fn run() -> Result<()> {
                 let t = args.plain(i, "A point number")?;
                 t.parse().ok().filter(|p| (*p as usize) < mesh.points.len()).ok_or(format!("There is no point {t}"))
             };
+            let near = args.point("--near")?.map(|at| place::point(&mesh, at));
             if command == "move-point" {
-                let i = point(1)? as usize;
-                mesh.points[i] = args.point("--to")?.ok_or("--to is missing")?;
+                let i = near.map_or_else(|| point(1), Ok)? as usize;
+                let old = mesh.points[i];
+                let new = match (args.point("--to")?, args.point("--by")?) {
+                    (Some(to), None) => to,
+                    (None, Some(by)) => add(old, by),
+                    _ => return Err("Say where to: --to a place, or --by a distance".into()),
+                };
+                println!("Point {i} moves by {:.6e}", dist(old, new));
+                let before = mesh.clone();
+                mesh.points[i] = new;
+                place::sound(&before, &mesh)?;
                 return write(&mesh);
             }
-            let (a, b) = (point(1)?, point(2)?);
+            let (a, b) = match near {
+                Some(p) => (p, place::closest(&mesh, p).ok_or("That point has no edges")?),
+                None => (point(1)?, point(2)?),
+            };
             let inner = |p: u32| !(mesh.n_internal()..mesh.faces.len()).any(|f| mesh.faces[f].contains(&p));
             let (pa, pb) = (mesh.points[a as usize], mesh.points[b as usize]);
             // A point on the boundary stays there
@@ -608,7 +632,10 @@ fn run() -> Result<()> {
                 (false, true) => pa,
                 _ => mul(add(pa, pb), 0.5),
             };
-            write(&improve::merge_points(&mesh, a, b, at)?)
+            println!("Points {a} and {b} become one");
+            let new = improve::merge_points(&mesh, a, b, at)?;
+            place::sound(&mesh, &new)?;
+            write(&new)
         }
         "convert" => {
             let all = vec![true; mesh.n_cells()];
@@ -737,6 +764,9 @@ fn run() -> Result<()> {
             let patch = mesh.patch(args.need("--patch")?)?;
             if let Some(inside) = args.inside()? {
                 let (new, n) = edit::split_where(&mesh, patch, args.need("--name")?, inside);
+                if n == 0 {
+                    return Err("No face of that patch has its middle in the box; nothing is changed".into());
+                }
                 println!("{n} faces moved");
                 write(&new)
             } else {
