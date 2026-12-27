@@ -748,7 +748,7 @@ def tiny_steps_pinched_out(b):
     """A step of 0.004 on a part in cells of 0.1."""
     surface = b.work / "pinched.stl"
     said = run_tool("surface-pinch", b.parts / "sliver.stl", "-o", surface, "--size", 0.02)
-    assert said.startswith("2 short edges") or ", 0 left" in said, said
+    assert "Under the size still: 0 edges, 0 narrow" in said, said
     check = json.loads(run_tool("surface-check", surface))
     assert check["closed"] and check["crossings"] == 0 and check["turned_edges"] == 0, check
     close(check["volume"], b.facts["sliver"]["volume"], 0.004)
