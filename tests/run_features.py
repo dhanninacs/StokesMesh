@@ -951,8 +951,8 @@ def filled_up_to_a_square_box(b):
         assert "too near" not in said, said
         r = run_parts.check(case)
         assert r["ok"], r["faults"]
-        ball = room - r["volume"]
-        assert 0.97 < ball / (np.pi / 6) < 1.0, ball
+        solid = room - r["volume"]
+        assert 0.97 < solid / (np.pi / 6) < 1.0, solid
         assert r["cells"] < before["cells"], (r["cells"], before["cells"])
         points, faces, _, _, patches = read(case)
         for name in sides:
