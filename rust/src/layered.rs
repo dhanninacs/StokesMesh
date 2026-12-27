@@ -1,7 +1,9 @@
 //! How many layers each wall really has, how high the first is, and how much of the wall has them: read off the finished
 //! mesh, whichever mesher made it.
 
-use crate::mesh::Mesh;
+use crate::fill::par;
+use crate::mesh::{Geometry, Mesh};
+use crate::quality::Cells;
 use crate::vec3::*;
 use std::fmt::Write as _;
 
@@ -35,7 +37,7 @@ fn beyond(mesh: &Mesh, face: usize, cell: usize) -> Option<usize> {
 }
 
 /// Up through the cells over one face for as long as they are flat and stand on each other: the height of each.
-fn stack(mesh: &Mesh, cells: &[Vec<(u32, bool)>], centre: &[V3], area: &[V3], start: usize) -> Vec<f64> {
+fn stack(mesh: &Mesh, cells: &Cells, centre: &[V3], area: &[V3], start: usize) -> Vec<f64> {
     let (mut face, mut cell) = (start, mesh.owner[start] as usize);
     let (mut out, mut been): (Vec<f64>, Vec<usize>) = (vec![], vec![]);
     let outwards = area[start];
@@ -65,13 +67,10 @@ fn stack(mesh: &Mesh, cells: &[Vec<(u32, bool)>], centre: &[V3], area: &[V3], st
     out
 }
 
-pub fn walls(mesh: &Mesh) -> Vec<Wall> {
-    let cells = mesh.cells();
-    let g = mesh.geometry();
+pub fn walls(mesh: &Mesh, g: &Geometry, cells: &Cells) -> Vec<Wall> {
     let mut out = vec![];
     for p in mesh.patches.iter().filter(|p| p.size > 0 && matches!(p.kind.as_str(), "wall" | "mappedWall")) {
-        let range = p.start..p.start + p.size;
-        let stacks: Vec<Vec<f64>> = range.clone().map(|f| stack(mesh, &cells, &g.face_centre, &g.face_area, f)).collect();
+        let stacks: Vec<Vec<f64>> = par::map(p.size, |i| stack(mesh, cells, &g.face_centre, &g.face_area, p.start + i));
         let size = |i: usize| norm(g.face_area[p.start + i]);
         let all: f64 = (0..p.size).map(size).sum();
         let bare: Vec<usize> = (0..p.size).filter(|i| stacks[*i].is_empty()).collect();
@@ -101,7 +100,10 @@ pub fn walls(mesh: &Mesh) -> Vec<Wall> {
 
 /// The same as JSON rows, or as lines to read.
 pub fn report(mesh: &Mesh, json: bool) -> String {
-    let list = walls(mesh);
+    said(&walls(mesh, &mesh.geometry(), &mesh.cells()), json)
+}
+
+pub fn said(list: &[Wall], json: bool) -> String {
     let mut s = String::new();
     if json {
         let one = |w: &Wall| {
@@ -116,7 +118,7 @@ pub fn report(mesh: &Mesh, json: bool) -> String {
     if list.is_empty() {
         s.push_str("No patch of this mesh is of type wall; set it with patch-type\n");
     }
-    for w in &list {
+    for w in list {
         let _ = write!(s, "{:<24}{:>9} faces", w.name, w.faces);
         if w.layers[0] == 0 {
             let _ = writeln!(s, "  no layers");
@@ -149,7 +151,7 @@ mod tests {
             p[0] = rows[(p[0] * 8.0).round() as usize];
         }
         m.patches.iter_mut().filter(|p| p.name == "x0").for_each(|p| p.kind = "wall".into());
-        let found = walls(&m);
+        let found = walls(&m, &m.geometry(), &m.cells());
         assert_eq!(found.len(), 1);
         let w = &found[0];
         assert_eq!((w.faces, w.layers), (64, [3, 3, 3]));
@@ -159,7 +161,7 @@ mod tests {
         // Even cells are no layers
         let mut plain = block(8);
         plain.patches.iter_mut().for_each(|p| p.kind = "wall".into());
-        assert!(walls(&plain).iter().all(|w| w.layers == [0; 3] && w.covered == 0.0 && w.bare_at.is_none()));
+        assert!(walls(&plain, &plain.geometry(), &plain.cells()).iter().all(|w| w.layers == [0; 3] && w.covered == 0.0 && w.bare_at.is_none()));
         assert!(report(&plain, false).contains("no layers"));
     }
 }
