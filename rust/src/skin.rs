@@ -120,12 +120,29 @@ pub struct Quality {
     pub under_ten: usize,
     pub shortest: f64,
     pub longest: f64,
-    /// Where the worst triangle is.
+    /// Where the worst triangle is, and its longest edge.
     pub at: V3,
+    pub there: f64,
+}
+
+/// What to do about triangles so narrow that cells on them come out inside out, if there are any.
+pub fn narrow(surface: &Surface) -> Option<String> {
+    let q = quality(surface);
+    (q.angle < 3.0).then(|| {
+        format!(
+            "The narrowest triangle has {:.2} degrees, at {:.6} {:.6} {:.6}: a small step or edge of the drawing. Cells there can \
+             come out inside out. surface-pinch --size {:.1e} takes it away; use it on this surface, after surface-remesh",
+            q.angle,
+            q.at[0],
+            q.at[1],
+            q.at[2],
+            0.25 * q.there
+        )
+    })
 }
 
 pub fn quality(surface: &Surface) -> Quality {
-    let mut q = Quality { angle: 180.0, under_ten: 0, shortest: f64::MAX, longest: 0.0, at: [0.0; 3] };
+    let mut q = Quality { angle: 180.0, under_ten: 0, shortest: f64::MAX, longest: 0.0, at: [0.0; 3], there: 0.0 };
     for t in 0..surface.triangles.len() {
         let c = surface.corners(t);
         let mut least = 180.0f64;
@@ -139,6 +156,7 @@ pub fn quality(surface: &Surface) -> Quality {
         if least < q.angle {
             q.angle = least;
             q.at = mean(c);
+            q.there = (0..3).map(|k| dist(c[k], c[(k + 1) % 3])).fold(0.0, f64::max);
         }
     }
     q

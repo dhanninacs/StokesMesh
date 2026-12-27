@@ -21,6 +21,8 @@ what was asked for.
 1. **Look at the surface.** `surface-check a.stl --json s.json`. Not closed or crossing: `surface-wrap`. Slivers (`under_ten_degrees`):
    `surface-pinch`.
 2. **Make the surface mesh.** `surface-remesh a.stl -o s.stl --length l`, with `--on wall l2` where cells have to be small.
+   If it says that a triangle is very narrow, `surface-pinch s.stl -o s.stl --size l/4`: such triangles are what makes cells
+   come out inside out.
 3. **Fill it.** `fill . --surface s.stl --with polyhedra --walls a,b --layers 8 --first h1`. Or use `cartesianMesh`, `tetMesh`
    or `pMesh` with a `meshDict` (see [SETTINGS.md](SETTINGS.md)).
 4. **Ask.** `advise . --json`. For a problem, take the first thing to try, and mesh or mend again.
@@ -35,7 +37,7 @@ what was asked for.
 | Curves with corners | `--bend 15 --shortest l/5` |
 | A much larger or finer mesh than fits in memory | `multiply` after `decomposePar`: every cell of each piece split in eight, one piece at a time ([SCALING.md](SCALING.md)) |
 | The same body somewhere else | `insert`: its own mesh put into the background at another place or angle |
-| Skewed faces at one spot | `surface-pinch` first; then `refill --around` that spot |
+| Skewed or inside-out faces at one spot | `surface-pinch` before `surface-remesh`, and after it with a quarter of its `--length`; then `refill --around` that spot |
 | A dirty surface: holes, specks, cracks | `surface-details` says what is there, how large and where; `surface-clean --merge --holes --pieces` takes it away by size. Keep `--holes` below the inlets' width |
 | One bad cell left | `merge-cells --near` its place, or `merge-points --near` for a short edge; `check` again after each |
 | The same part, slightly different | `morph` moves, turns or scales one patch; the cells follow |

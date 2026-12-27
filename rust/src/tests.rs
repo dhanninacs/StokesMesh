@@ -834,7 +834,7 @@ fn a_tiny_step_is_pinched_out() {
     let s = stepped(0.01);
     assert!((s.volume() - 4.02).abs() < 1e-12);
     let (new, said) = crate::pinch::pinch(&s, 0.05, 30.0);
-    assert_eq!(said.left, 0, "{said:?}");
+    assert_eq!((said.short, said.thin), (0, 0), "{said:?}");
     let c = crate::surface::check(&new);
     assert!(c.open_edges == 0 && c.crowded_edges == 0 && c.turned_edges == 0);
     assert!((new.volume() - 4.0).abs() < 0.03, "{}", new.volume());
@@ -1666,4 +1666,26 @@ fn pieces_split_one_at_a_time_fit() {
     let once = multiply::Wish { times: 0, dry: true, ..wish };
     assert_eq!(multiply::multiply(&dir.join("new"), &dir, &once, &mut |_| ()).unwrap(), 1);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_step_is_closed_without_touching_what_is_near_it() {
+    // A block hovers over the lower half of the top, nearer than half the step is high
+    let h = 0.04;
+    let mut s = stepped(h);
+    let n = s.points.len() as u32;
+    let (low, high) = ([0.2, 1.0 + 0.3 * h, 0.5], [0.9, 1.5, 1.5]);
+    s.points.extend((0..8).map(|i| [0, 1, 2].map(|k| if i >> k & 1 == 0 { low[k] } else { high[k] })));
+    for q in [[0, 4, 6, 2], [1, 3, 7, 5], [0, 1, 5, 4], [2, 6, 7, 3], [0, 2, 3, 1], [4, 5, 7, 6]] {
+        s.triangles.extend([[q[0], q[1], q[2]], [q[0], q[2], q[3]]].map(|t: [u32; 3]| t.map(|i| i + n)));
+    }
+    s.solid = vec![0; s.triangles.len()];
+    let whole = |s: &crate::surface::Surface| {
+        let c = crate::surface::check(s);
+        c.open_edges + c.crowded_edges + c.turned_edges + c.crossings.len() + crate::skin::folds(s).len()
+    };
+    assert_eq!(whole(&s), 0);
+    let (new, said) = crate::pinch::pinch(&s, 0.05, 30.0);
+    assert_eq!((whole(&new), said.crossings.len(), said.short, said.thin), (0, 0, 0, 0), "{said:?}");
+    assert!((new.volume() - s.volume()).abs() < 4.0 * h);
 }
