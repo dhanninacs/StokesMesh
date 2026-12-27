@@ -59,7 +59,8 @@ stokesmesh improve .                              # moves points where the mesh 
 checkMesh
 ```
 
-[docs/SETTINGS.md](docs/SETTINGS.md) lists what is new in `meshDict`.
+[docs/SETTINGS.md](docs/SETTINGS.md) lists what is new in `meshDict`. [docs/SCALING.md](docs/SCALING.md) has
+times and memory up to 50 million cells.
 
 ## What differs from cfMesh-OpenFOAM13
 

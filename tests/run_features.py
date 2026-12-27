@@ -1011,6 +1011,26 @@ def steered_by_what_it_says(b):
 
 
 @feature
+def layers_are_measured(b):
+    """What `layers-seen` reads off the mesh is what was asked for, on the walls that were to have them and no others."""
+    walls = ",".join(n for n in run_parts.solids(b.parts / "elbow.stl") if n not in ("inlet", "outlet"))
+    bare = filled(b, "seen_bare", "elbow", 0.08, "--with", "polyhedra")["case"]
+    case = filled(b, "seen", "elbow", 0.08, "--with", "polyhedra", "--walls", walls, "--layers", "5", "--first", "0.004")["case"]
+    for one in (bare, case):
+        for name in walls.split(","):
+            run_tool("patch-type", one, name, "wall")
+    for w in json.loads(run_tool("layers-seen", bare, "--json")):
+        assert w["covered"] < 0.05, w
+    seen = json.loads(run_tool("layers-seen", case, "--json"))
+    assert {w["wall"] for w in seen} == set(walls.split(","))
+    for w in seen:
+        print(f"  {w['wall']}: {w['layers']} layers on {100 * w['covered']:.1f} %, the first {w['first']:.2e}")
+        assert w["layers"] == 5 and w["covered"] > 0.95 and abs(w["first"] / 0.004 - 1) < 0.1, w
+    said = run_tool("advise", case, "--json")
+    assert json.loads(said)["walls"] == seen and max(map(len, said.splitlines())) < 1000
+
+
+@feature
 def filling_says_what_is_wrong(b):
     """A surface with a triangle missing is refused before anything is filled."""
     source = (b.parts / "ell.stl").read_text()
