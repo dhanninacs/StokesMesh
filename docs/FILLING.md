@@ -67,7 +67,7 @@ and have one name at most on each of its six sides. Its own triangles are not us
 cubes are stretched by a few per cent where that makes a whole number of them fit. When the body is too near a side, the box
 is filled the usual way and the output says so.
 
-A ball in a box 16 times as long as it is wide, cells on the ball an eighth of those far out, on four cores of an Intel N95,
+A ball in a box of 16 x 8 x 8 times its width, cells on the ball an eighth of those far out, on four cores of an Intel N95,
 the surface mesh included ([`tests/scale.py`](../tests/scale.py)). All pass `checkMesh`:
 
 | | Cells | Time | Memory | Largest angle | Average |
