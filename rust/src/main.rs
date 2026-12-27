@@ -913,10 +913,10 @@ fn on_surface(command: &str, args: &Args) -> Result<()> {
             match wrap::leak(&grid, inside)? {
                 None => format!("{{\"open\": false, \"none_wider_than\": {h}}}\n"),
                 Some(l) => format!(
-                    "{{\"open\": true, \"width\": {}, \"narrowest\": {}, \"way\": [{}]}}\n",
+                    "{{\"open\": true, \"width\": {}, \"narrowest\": {}, \"way\": [\n{}]}}\n",
                     l.width,
                     list(l.narrowest),
-                    l.way.iter().map(|p| list(*p)).collect::<Vec<_>>().join(", ")
+                    l.way.iter().map(|p| list(*p)).collect::<Vec<_>>().join(",\n")
                 ),
             }
         }

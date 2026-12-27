@@ -990,7 +990,8 @@ def layers_are_measured(b):
     for w in seen:
         print(f"  {w['wall']}: {w['layers']} layers on {100 * w['covered']:.1f} %, the first {w['first']:.2e}")
         assert w["layers"] == 5 and w["covered"] > 0.95 and abs(w["first"] / 0.004 - 1) < 0.1, w
-    assert json.loads(run_tool("advise", case, "--json"))["walls"] == seen
+    said = run_tool("advise", case, "--json")
+    assert json.loads(said)["walls"] == seen and max(map(len, said.splitlines())) < 1000
 
 
 @feature

@@ -113,7 +113,8 @@ pub fn said(list: &[Wall], json: bool) -> String {
                 w.name, w.faces, w.covered, w.layers[0], w.layers[1], w.layers[2], w.first, w.total
             )
         };
-        return format!("[{}]", list.iter().map(one).collect::<Vec<_>>().join(", "));
+        // One to a line: a reader of logs may cut long ones
+        return format!("[{}]", list.iter().map(one).collect::<Vec<_>>().join(",\n  "));
     }
     if list.is_empty() {
         s.push_str("No patch of this mesh is of type wall; set it with patch-type\n");
