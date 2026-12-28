@@ -1,0 +1,139 @@
+{
+ "case": "DTCHull",
+ "what": "the Duisburg container ship",
+ "from": "incompressibleVoF/DTCHull",
+ "ways": {
+  "hexcore": {
+   "exit": 0,
+   "seconds": 7.7,
+   "memory_GB": 0.29,
+   "cells": 493997,
+   "check": "OK",
+   "non_orthogonality": "64.9846",
+   "average": "19.0448",
+   "skewness": "2.29882",
+   "volume": "717.565",
+   "layers": [
+    {
+     "wall": "hull",
+     "faces": 36038,
+     "covered": 0.999,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.0045,
+     "total": 0.0334872,
+     "bare_at": [
+      0.3003848,
+      0.01721756,
+      0.1810156
+     ]
+    }
+   ]
+  },
+  "poly-hexcore": {
+   "exit": 0,
+   "seconds": 18.7,
+   "memory_GB": 0.31,
+   "cells": 217418,
+   "check": "OK",
+   "non_orthogonality": "65",
+   "average": "13.2969",
+   "skewness": "3.49528",
+   "volume": "717.565",
+   "layers": [
+    {
+     "wall": "hull",
+     "faces": 18855,
+     "covered": 0.9982,
+     "layers": 5,
+     "fewest": 2,
+     "most": 7,
+     "first": 0.0045,
+     "total": 0.03355458,
+     "bare_at": [
+      0.2653738,
+      0.01026782,
+      0.1032419
+     ]
+    }
+   ]
+  },
+  "cartesianMesh": {
+   "exit": 0,
+   "seconds": 18.7,
+   "memory_GB": 0.37,
+   "cells": 231521,
+   "check": "OK",
+   "non_orthogonality": "60.1347",
+   "average": "7.06847",
+   "skewness": "3.74312",
+   "volume": "717.564",
+   "layers": [
+    {
+     "wall": "hull",
+     "faces": 30918,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 1,
+     "most": 6,
+     "first": 0.002340199,
+     "total": 0.01741444,
+     "bare_at": null
+    }
+   ]
+  },
+  "tutorial": {
+   "exit": 0,
+   "seconds": 409.4,
+   "memory_GB": 2.26,
+   "cells": 851217,
+   "check": [
+    "Max skewness = 4.39519, 1 highly skew faces detected which may impair the quality of the results"
+   ],
+   "non_orthogonality": "69.9408",
+   "average": "6.43453",
+   "skewness": "4.39519",
+   "volume": "15958.8"
+  }
+ },
+ "surface": {
+  "raw": {
+   "triangles": 116074,
+   "pieces": 2,
+   "closed": true,
+   "volume": 717.5636943862585,
+   "open_edges": 0,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 0
+  },
+  "wrap": {
+   "exit": 0,
+   "seconds": 29.8,
+   "memory_GB": 0.44,
+   "triangles": 778928,
+   "pieces": 2,
+   "closed": true,
+   "volume": 717.5638787423728,
+   "open_edges": 0,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 0
+  },
+  "even": {
+   "exit": 0,
+   "seconds": 12.4,
+   "memory_GB": 0.35,
+   "triangles": 42960,
+   "pieces": 2,
+   "closed": true,
+   "volume": 717.5653673170335,
+   "open_edges": 0,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 0
+  }
+ },
+ "host": "Windows AMD64, 4 threads, 13 GB"
+}

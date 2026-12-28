@@ -141,6 +141,18 @@ Both of these pass `checkMesh` as a periodic pair, on four cores of an Intel N95
 Make the triangles smaller than the blade is thick at its edges. With 1.5 mm on the blades, polyhedra kept one or two bad faces
 at the trailing edge.
 
+## Where polyhedra do not fit
+
+A polyhedron takes in all that is round one point of the surface. At a spike, a thin edge or a crease of a detailed shape it can
+come out turned over. `fill` looks for that. Such points get no polyhedron: the tetrahedra there stay, and the prisms in the layers
+below them, joined face to face with the polyhedra beside them. The log says how many points that is:
+
+```
+3952 points without a polyhedron: tetrahedra and prisms round them
+```
+
+On a smooth part there are none. On OpenFOAM's motorbike it is one in seven points of its surface, and the mesh passes `checkMesh`.
+
 ## A large box of air or water
 
 For the flow round a body far from any wall, name the box's sides:

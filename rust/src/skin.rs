@@ -22,6 +22,51 @@ pub fn folds(surface: &Surface) -> Vec<(u32, u32)> {
         .collect()
 }
 
+/// Triangles with their three corners on a line, as CAD systems write them, taken out by turning their longest edge.
+/// Which way they face is only rounding, so a flat wall would seem to be folded there.
+pub fn without_needles(surface: &Surface) -> Surface {
+    const FLAT: f64 = 1e-4;
+    let mut s = surface.clone();
+    for _ in 0..20 {
+        // The longest edge of each, by its place in the triangle
+        let needle = |s: &Surface, t: usize| {
+            let q = s.corners(t);
+            let long = |k: usize| dist(q[k], q[(k + 1) % 3]);
+            let k = (0..3).max_by(|a, b| long(*a).total_cmp(&long(*b))).unwrap();
+            // Both others have to be longer than nothing, or there is no line to be on
+            let short = long((k + 1) % 3).min(long((k + 2) % 3));
+            (norm(s.area(t)) < 0.5 * FLAT * long(k) * long(k) && short > 0.01 * long(k)).then_some(k)
+        };
+        let found: Vec<(usize, usize)> = (0..s.triangles.len()).filter_map(|t| Some((t, needle(&s, t)?))).collect();
+        if found.is_empty() {
+            break;
+        }
+        let edges = s.edges();
+        let (mut done, mut any) = (BTreeSet::new(), false);
+        for (t, k) in found {
+            let q = s.triangles[t];
+            let (a, b, c) = (q[k], q[(k + 1) % 3], q[(k + 2) % 3]);
+            let Some(list) = edges.get(&(a.min(b), a.max(b))).filter(|l| l.len() == 2) else { continue };
+            let u = list.iter().map(|x| x.0 as usize).find(|u| *u != t).unwrap_or(t);
+            let d = s.triangles[u].iter().copied().find(|p| *p != a && *p != b).unwrap_or(c);
+            if u == t || d == c || edges.contains_key(&(c.min(d), c.max(d))) || needle(&s, u).is_some() {
+                continue;
+            }
+            if done.contains(&t) || done.contains(&u) {
+                continue;
+            }
+            done.extend([t, u]);
+            (s.triangles[t], s.triangles[u]) = ([a, d, c], [d, b, c]);
+            s.solid[t] = s.solid[u];
+            any = true;
+        }
+        if !any {
+            break;
+        }
+    }
+    s
+}
+
 /// Close up edges at folds as long as that leaves fewer of them. Says how many are left.
 pub fn unfold(surface: &Surface) -> (Surface, usize) {
     if folds(surface).is_empty() {

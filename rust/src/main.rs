@@ -36,6 +36,7 @@ mod tees;
 mod tidy;
 mod twins;
 mod together;
+mod tools;
 #[cfg(test)]
 mod tests;
 mod vec3;
@@ -59,7 +60,8 @@ Looking
   quality     [--worst n] [--json file]        17 measures, and where each is worst
   advise      [--json]                         what is wrong, where, and what to try
   layers-seen [--json]                         how many layers each wall has, how high, and on how much of it
-  commands    [name] [--json]                  the commands and options, what each does, for people and programs
+  commands    [name] [--json | --markdown]
+                                                the commands and options, what each does, for people and programs
   fit-check   --surface a.stl [--angle 30] [--within 0.1] [--stop]
                                                 whether the mesh follows the part's sharp edges, to a share of a cell
 
@@ -109,7 +111,7 @@ From a surface mesh that stays as it is (Gmsh fills the space; it has to be on t
                                                 both sides of a wall have the same faces. A solid that is meant on one body
                                                 only is body/solid
 
-Swept meshes (cartesian2DMesh runs between the two)
+Swept meshes (in between, cartesian2DMesh runs)
   sweep-prepare   a.stl -o ribbon.stl --size h [--direction x,y,z | --thin]
   blocks       <case> --surface a.stl --size h [--first h1 [--ratio r]] [--along h2] [--walls a,b]
                [--symmetry c,d] [--zones name=b.stl,...] [--most cells]   structured hexahedra, for a body square to three directions
@@ -172,7 +174,7 @@ Surfaces (STL files instead of a case)
                                                 not match stitched, openings up to w wide closed,
                                                 pieces up to d across gone, and what lies inside others
   surface-orient  a.stl -o b.stl                  all triangles facing the right way
-  surface-wrap    a.stl -o b.stl --size h [--gap g [--box low high]] [--inside point]
+  surface-wrap    a.stl -o b.stl --size h [--on solid h ...] [--growth 0.3] [--sheet solid t ...] [--gap g [--box low high]] [--inside point]
                                                 a closed surface, with gaps up to g covered
   surface-leak    a.stl --size h --inside point [--json file]   the widest way out, and how wide
   surface-remesh  a.stl -o b.stl --length l [--angle 30] [--bend degrees [--shortest s]] [--passes 6]
@@ -199,9 +201,9 @@ struct Args {
 /// How many words follow each option.
 fn words_after(option: &str) -> Option<usize> {
     Some(match option {
-        "--box" | "--turn" | "--body" | "--improve" | "--on" | "--finer" => 2,
+        "--box" | "--turn" | "--body" | "--improve" | "--on" | "--finer" | "--sheet" => 2,
         "--layers-on" => 4,
-        "--hold-boundary" | "--join" | "--whole" | "--walls-too" | "--times" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" | "--quads" | "--only-surface" | "--regions-apart" | "--outer-only" | "--region" | "--check" | "--dry" | "--ascii" => 0,
+        "--hold-boundary" | "--join" | "--whole" | "--walls-too" | "--times" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" | "--quads" | "--only-surface" | "--regions-apart" | "--outer-only" | "--region" | "--check" | "--dry" | "--ascii" | "--markdown" => 0,
         "-o" | "--worst" | "--json" | "--walls" | "--square" | "--mesh" | "--outer" | "--room" | "--rows" | "--layers" | "--cell-zone" | "--patch" | "--scale"
         | "--about" | "--by" | "--mirror" | "--count" | "--tolerance" | "--thickness" | "--ratio" | "--along"
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
@@ -561,7 +563,8 @@ fn run() -> Result<()> {
     }
     let args = Args::parse(words)?;
     if command == "commands" {
-        print!("{}", guide::commands(HELP, args.plain.first().map(String::as_str), json)?);
+        let how = if json { guide::As::Json } else if args.has("--markdown") { guide::As::Page } else { guide::As::Lines };
+        print!("{}", guide::commands(HELP, args.plain.first().map(String::as_str), how)?);
         return Ok(());
     }
     if command.starts_with("surface-") || command == "sweep-prepare" {
@@ -663,7 +666,11 @@ fn run() -> Result<()> {
             std::process::exit(0)
         }
         "layers-seen" => {
-            println!("{}", layered::report(&mesh, json).trim_end());
+            let text = layered::report(&mesh, json);
+            if json && text == "[]" {
+                eprintln!("No patch of this mesh is of type wall; set it with patch-type");
+            }
+            println!("{}", text.trim_end());
             Ok(())
         }
         "advise" => {
@@ -1227,7 +1234,32 @@ fn on_surface(command: &str, args: &Args) -> Result<()> {
                 Some((_, v)) => Some((vector("--box", &v[0])?, vector("--box", &v[1])?)),
                 None => None,
             };
-            return write(&wrap::wrap(&s, size("--size")?, args.number("--gap", 0.0)?, args.point("--inside")?, only)?);
+            let (h, gap) = (size("--size")?, args.number("--gap", 0.0)?);
+            let on = args.pairs("--on").into_iter().map(|(name, l)| {
+                let which = s.names.iter().position(|n| n == name).ok_or(format!("There is no solid {name}"))?;
+                Ok((which as u32, number("--on", l)?))
+            });
+            let finer = wrap::Finer { on: on.collect::<Result<_>>()?, growth: args.number("--growth", 0.3)? };
+            let sheets = args.pairs("--sheet").into_iter().map(|(name, t)| {
+                let which = s.names.iter().position(|n| n == name).ok_or(format!("There is no solid {name}"))?;
+                Ok((which as u32, number("--sheet", t)?))
+            });
+            let sheets = sheets.collect::<Result<Vec<_>>>()?;
+            let s = wrap::thickened(&s, &sheets);
+            let new = wrap::wrap(&s, h, &finer, gap, args.point("--inside")?, only)?;
+            let followed = wrap::followed(&s, &new, h, &finer);
+            let open: std::collections::HashSet<u32> =
+                s.sides().chunk_by(surface::same_edge).filter(|l| l.len() == 1).map(|l| s.solid[l[0].2 as usize]).collect();
+            for (i, (name, share)) in s.names.iter().zip(followed).enumerate().filter(|x| x.1 .1 < 0.5) {
+                let why = if open.contains(&(i as u32)) {
+                    let own = finer.on.iter().find(|x| x.0 as usize == i).map_or(h, |x| x.1);
+                    format!("Its triangles are open: if it is a sheet, --sheet {name} {} gives it a thickness", 2.5 * own)
+                } else {
+                    "It lies inside another part, or behind a covered gap (--gap)".into()
+                };
+                println!("Left out: the wrap follows {:.0} % of {name}. {why}", 100.0 * share);
+            }
+            return write(&new);
         }
         "surface-pinch" => {
             let (new, said) = pinch::pinch(&s, size("--size")?, args.number("--angle", 30.0)?);
@@ -1257,6 +1289,12 @@ fn on_surface(command: &str, args: &Args) -> Result<()> {
             if length <= 0.0 {
                 return Err("--length has to be above zero".into());
             }
+            // Which way a triangle faces tells the two sides of a thin part from each other
+            let mut s = s;
+            if s.sides().chunk_by(surface::same_edge).any(|l| l.len() == 2 && l[0].3 == l[1].3) {
+                println!("{} triangles turned round, to face the same way as their neighbours", surface::orient(&mut s));
+            }
+            let s = s;
             let wish = remesh::Wish {
                 length,
                 angle: args.number("--angle", 30.0)?,
@@ -1287,7 +1325,19 @@ fn on_surface(command: &str, args: &Args) -> Result<()> {
             if left > 0 {
                 println!("{left} pairs of triangles are folded onto each other");
             }
-            if let Some(say) = skin::narrow(&new) {
+            let through = surface::crossing(&new);
+            if let Some((t, _)) = through.first() {
+                let at = vec3::mean(new.corners(*t as usize));
+                println!(
+                    "It passes through itself in {} places, first at {} {} {}, and cannot be filled like this. surface-pinch --size {:.1e} \
+                     takes such places away, or a shorter --length there",
+                    through.len(),
+                    at[0],
+                    at[1],
+                    at[2],
+                    0.1 * wish.on.iter().map(|x| x.1).fold(length, f64::min)
+                );
+            } else if let Some(say) = skin::narrow(&new) {
                 println!("{say}");
             }
             return write(&new);

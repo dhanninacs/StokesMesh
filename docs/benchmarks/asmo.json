@@ -1,0 +1,292 @@
+{
+ "case": "asmo",
+ "what": "half a simplified car in a wind tunnel",
+ "from": "cartesianMesh/asmoOctree",
+ "ways": {
+  "hexcore": {
+   "exit": 0,
+   "seconds": 3.9,
+   "memory_GB": 0.1,
+   "cells": 163371,
+   "check": "OK",
+   "non_orthogonality": "64.9949",
+   "average": "18.7882",
+   "skewness": "2.84048",
+   "volume": "6.8762",
+   "layers": [
+    {
+     "wall": "defaultFaces0004",
+     "faces": 6087,
+     "covered": 0.9995,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.006,
+     "total": 0.0446496,
+     "bare_at": [
+      0.1203376,
+      -0.1286883,
+      -0.0335
+     ]
+    },
+    {
+     "wall": "defaultFaces0006",
+     "faces": 6939,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.001499914,
+     "total": 0.01116149,
+     "bare_at": null
+    },
+    {
+     "wall": "defaultFaces0007",
+     "faces": 581,
+     "covered": 0.8763,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.0007499895,
+     "total": 0.005047773,
+     "bare_at": [
+      0.1860329,
+      -0.1202961,
+      -0.02076171
+     ]
+    },
+    {
+     "wall": "defaultFaces0008",
+     "faces": 307,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.0015,
+     "total": 0.0111624,
+     "bare_at": null
+    },
+    {
+     "wall": "defaultFaces0009",
+     "faces": 678,
+     "covered": 0.9085,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.0007499723,
+     "total": 0.005406598,
+     "bare_at": [
+      0.6625752,
+      -0.1162923,
+      -0.03044782
+     ]
+    }
+   ]
+  },
+  "poly-hexcore": {
+   "exit": 0,
+   "seconds": 9.3,
+   "memory_GB": 0.12,
+   "cells": 67992,
+   "check": "OK",
+   "non_orthogonality": "65",
+   "average": "14.5029",
+   "skewness": "2.71525",
+   "volume": "6.8762",
+   "layers": [
+    {
+     "wall": "defaultFaces0004",
+     "faces": 3295,
+     "covered": 0.9992,
+     "layers": 5,
+     "fewest": 1,
+     "most": 13,
+     "first": 0.006,
+     "total": 0.0446496,
+     "bare_at": [
+      0.1867291,
+      -0.09627775,
+      -0.0335
+     ]
+    },
+    {
+     "wall": "defaultFaces0006",
+     "faces": 3670,
+     "covered": 0.9997,
+     "layers": 5,
+     "fewest": 2,
+     "most": 12,
+     "first": 0.001499992,
+     "total": 0.01133506,
+     "bare_at": [
+      0.001286784,
+      -0.001389581,
+      0.01813081
+     ]
+    },
+    {
+     "wall": "defaultFaces0007",
+     "faces": 406,
+     "covered": 0.82,
+     "layers": 5,
+     "fewest": 1,
+     "most": 9,
+     "first": 0.0007489585,
+     "total": 0.005377811,
+     "bare_at": [
+      0.1196855,
+      -0.1019501,
+      -0.02734597
+     ]
+    },
+    {
+     "wall": "defaultFaces0008",
+     "faces": 183,
+     "covered": 0.9992,
+     "layers": 5,
+     "fewest": 4,
+     "most": 7,
+     "first": 0.0015,
+     "total": 0.01162681,
+     "bare_at": [
+      0.81,
+      -0.1085026,
+      0.1060523
+     ]
+    },
+    {
+     "wall": "defaultFaces0009",
+     "faces": 485,
+     "covered": 0.872,
+     "layers": 5,
+     "fewest": 1,
+     "most": 12,
+     "first": 0.0007499481,
+     "total": 0.005458765,
+     "bare_at": [
+      0.7120828,
+      -0.09703521,
+      -0.0251404
+     ]
+    }
+   ]
+  },
+  "cartesianMesh": {
+   "exit": 0,
+   "seconds": 7.7,
+   "memory_GB": 0.09,
+   "cells": 73280,
+   "check": "OK",
+   "non_orthogonality": "71.8781",
+   "average": "10.3926",
+   "skewness": "3.40651",
+   "volume": "6.8762",
+   "layers": [
+    {
+     "wall": "defaultFaces0004",
+     "faces": 4376,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 3,
+     "most": 6,
+     "first": 0.003998018,
+     "total": 0.0297395,
+     "bare_at": [
+      0.7050843,
+      -0.09681504,
+      -0.0335
+     ]
+    },
+    {
+     "wall": "defaultFaces0006",
+     "faces": 4873,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 3,
+     "most": 7,
+     "first": 0.0009865219,
+     "total": 0.007351435,
+     "bare_at": null
+    },
+    {
+     "wall": "defaultFaces0007",
+     "faces": 789,
+     "covered": 0.9996,
+     "layers": 5,
+     "fewest": 4,
+     "most": 7,
+     "first": 0.0004103545,
+     "total": 0.003096328,
+     "bare_at": [
+      0.1284062,
+      -0.09863238,
+      -0.03285316
+     ]
+    },
+    {
+     "wall": "defaultFaces0008",
+     "faces": 172,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.001110542,
+     "total": 0.00827671,
+     "bare_at": null
+    },
+    {
+     "wall": "defaultFaces0009",
+     "faces": 688,
+     "covered": 0.9997,
+     "layers": 5,
+     "fewest": 1,
+     "most": 7,
+     "first": 0.0003712362,
+     "total": 0.002806337,
+     "bare_at": [
+      0.6677311,
+      -0.0988545,
+      -0.03256038
+     ]
+    }
+   ]
+  },
+  "tutorial": {
+   "exit": 0,
+   "seconds": 7.1,
+   "memory_GB": 0.09,
+   "cells": 52164,
+   "check": "OK",
+   "non_orthogonality": "57.6746",
+   "average": "7.58866",
+   "skewness": "1.89742",
+   "volume": "6.87619"
+  }
+ },
+ "surface": {
+  "raw": {
+   "triangles": 15656,
+   "pieces": 1,
+   "closed": true,
+   "volume": 6.876184679332629,
+   "open_edges": 0,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 0
+  },
+  "even": {
+   "exit": 0,
+   "seconds": 3.0,
+   "memory_GB": 0.02,
+   "triangles": 23566,
+   "pieces": 1,
+   "closed": true,
+   "volume": 6.876201153290757,
+   "open_edges": 0,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 0
+  }
+ },
+ "host": "Windows AMD64, 4 threads, 13 GB"
+}

@@ -1,0 +1,144 @@
+{
+ "case": "motorBike",
+ "what": "motorbike and rider: open, overlapping parts",
+ "from": "incompressibleFluid/motorBike/motorBike",
+ "ways": {
+  "hexcore": {
+   "exit": 0,
+   "seconds": 22.6,
+   "memory_GB": 0.89,
+   "cells": 580771,
+   "check": "OK",
+   "non_orthogonality": "81.8379",
+   "average": "22.816",
+   "skewness": "3.38233",
+   "volume": "1279.68",
+   "layers": [
+    {
+     "wall": "motorBike",
+     "faces": 52891,
+     "covered": 0.9359,
+     "layers": 3,
+     "fewest": 1,
+     "most": 3,
+     "first": 0.002001002,
+     "total": 0.007281938,
+     "bare_at": [
+      1.320023,
+      -0.1538428,
+      0.4116978
+     ]
+    }
+   ]
+  },
+  "poly-hexcore": {
+   "exit": 0,
+   "seconds": 88.7,
+   "memory_GB": 0.91,
+   "cells": 310809,
+   "check": "OK",
+   "non_orthogonality": "83.9089",
+   "average": "22.2973",
+   "skewness": "3.71536",
+   "volume": "1279.68",
+   "layers": [
+    {
+     "wall": "motorBike",
+     "faces": 47398,
+     "covered": 0.911,
+     "layers": 3,
+     "fewest": 1,
+     "most": 9,
+     "first": 0.002003367,
+     "total": 0.007367848,
+     "bare_at": [
+      0.9036503,
+      0.1211273,
+      0.8388172
+     ]
+    }
+   ]
+  },
+  "cartesianMesh": {
+   "exit": 0,
+   "seconds": 479.9,
+   "memory_GB": 1.19,
+   "improved_in": 16.6,
+   "cells": 223624,
+   "check": "OK",
+   "non_orthogonality": "74.819",
+   "average": "17.1847",
+   "skewness": "3.74976",
+   "volume": "1279.67",
+   "layers": [
+    {
+     "wall": "motorBike",
+     "faces": 37396,
+     "covered": 0.9967,
+     "layers": 4,
+     "fewest": 1,
+     "most": 12,
+     "first": 0.001852924,
+     "total": 0.01241082,
+     "bare_at": [
+      0.7116519,
+      -0.08412773,
+      0.3528241
+     ]
+    }
+   ]
+  },
+  "tutorial": {
+   "exit": 0,
+   "seconds": 1238.2,
+   "memory_GB": 5.77,
+   "cells": 3213298,
+   "check": [
+    "Max skewness = 6.25783, 118 highly skew faces detected which may impair the quality of the results"
+   ],
+   "non_orthogonality": "64.9061",
+   "average": "10.1454",
+   "skewness": "6.25783",
+   "volume": "1279.68"
+  }
+ },
+ "surface": {
+  "raw": {
+   "triangles": 331665,
+   "pieces": 5,
+   "closed": false,
+   "volume": 1280.3191240460374,
+   "open_edges": 49,
+   "crowded_edges": 100089,
+   "turned_edges": 0,
+   "crossings": 66
+  },
+  "wrap": {
+   "exit": 0,
+   "seconds": 30.7,
+   "memory_GB": 0.36,
+   "triangles": 610410,
+   "pieces": 3,
+   "closed": true,
+   "volume": 1279.6806177484366,
+   "open_edges": 0,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 0
+  },
+  "even": {
+   "exit": 0,
+   "seconds": 34.2,
+   "memory_GB": 0.33,
+   "triangles": 61276,
+   "pieces": 3,
+   "closed": true,
+   "volume": 1279.6830536575062,
+   "open_edges": 0,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 0
+  }
+ },
+ "host": "Windows AMD64, 4 threads, 13 GB"
+}

@@ -1,0 +1,77 @@
+{
+ "case": "socket",
+ "what": "a socket",
+ "from": "tetMesh/socketOctree",
+ "ways": {
+  "hexcore": {
+   "exit": 0,
+   "seconds": 1.1,
+   "memory_GB": 0.05,
+   "cells": 69868,
+   "check": "OK",
+   "non_orthogonality": "64.8738",
+   "average": "22.6278",
+   "skewness": "0.994687",
+   "volume": "2.32096e+06"
+  },
+  "poly-hexcore": {
+   "exit": 0,
+   "seconds": 1.8,
+   "memory_GB": 0.05,
+   "cells": 20267,
+   "check": "OK",
+   "non_orthogonality": "64.9984",
+   "average": "14.6909",
+   "skewness": "3.42733",
+   "volume": "2.32074e+06"
+  },
+  "cartesianMesh": {
+   "exit": 0,
+   "seconds": 5.2,
+   "memory_GB": 0.05,
+   "cells": 12169,
+   "check": "OK",
+   "non_orthogonality": "48.3194",
+   "average": "10.5515",
+   "skewness": "2.93626",
+   "volume": "2.3187e+06"
+  },
+  "tutorial": {
+   "exit": 0,
+   "seconds": 15.0,
+   "memory_GB": 0.24,
+   "cells": 328928,
+   "check": "OK",
+   "non_orthogonality": "70.5776",
+   "average": "17.3972",
+   "skewness": "1.97201",
+   "volume": "2.32251e+06"
+  }
+ },
+ "surface": {
+  "raw": {
+   "triangles": 1696,
+   "pieces": 1,
+   "closed": true,
+   "volume": 2320206.844087776,
+   "open_edges": 0,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 0
+  },
+  "even": {
+   "exit": 0,
+   "seconds": 0.9,
+   "memory_GB": 0.02,
+   "triangles": 19682,
+   "pieces": 1,
+   "closed": true,
+   "volume": 2320957.3237108476,
+   "open_edges": 0,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 0
+  }
+ },
+ "host": "Windows AMD64, 4 threads, 13 GB"
+}

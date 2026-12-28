@@ -479,8 +479,9 @@ fn a_surface_is_searched_and_checked() {
 
 #[test]
 fn a_wrap_of_a_box_is_the_box() {
+    let plain = wrap::Finer::default();
     let s = skin(2);
-    let w = wrap::wrap(&s, 0.08, 0.0, None, None).unwrap();
+    let w = wrap::wrap(&s, 0.08, &plain, 0.0, None, None).unwrap();
     closed(&w);
     assert!((w.volume() - 1.0).abs() < 1e-3, "volume {}", w.volume());
     // The corners are there, and every solid kept its name and its area
@@ -490,15 +491,16 @@ fn a_wrap_of_a_box_is_the_box() {
         let area: f64 = (0..w.triangles.len()).filter(|t| w.solid[*t] == solid).map(|t| norm(w.area(t))).sum();
         assert!((area - want).abs() < 0.12, "{} has area {area}", w.names[solid as usize]);
     }
-    let inner = wrap::wrap(&s, 0.08, 0.0, Some([0.5; 3]), None).unwrap();
+    let inner = wrap::wrap(&s, 0.08, &plain, 0.0, Some([0.5; 3]), None).unwrap();
     closed(&inner);
     assert!((inner.volume() - 1.0).abs() < 1e-3);
 }
 
 #[test]
 fn a_wrap_joins_boxes_that_cross() {
+    let plain = wrap::Finer::default();
     let s = skin(2);
-    let w = wrap::wrap(&together(&s, &shifted(&s, [0.5, 0.0, 0.3])), 0.05, 0.0, None, None).unwrap();
+    let w = wrap::wrap(&together(&s, &shifted(&s, [0.5, 0.0, 0.3])), 0.05, &plain, 0.0, None, None).unwrap();
     closed(&w);
     assert_eq!(surface::check(&w).pieces, 1);
     let want = 2.0 - 0.5 * 0.7;
@@ -506,7 +508,155 @@ fn a_wrap_joins_boxes_that_cross() {
 }
 
 #[test]
+fn triangles_with_a_corner_in_common_can_cross() {
+    // The second one's far edge goes through the first; moved up it does not
+    let mut s = Surface {
+        points: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.4, 0.2, -0.3], [0.2, 0.4, 0.3]],
+        triangles: vec![[0, 1, 2], [0, 3, 4]],
+        solid: vec![0, 0],
+        names: vec!["a".into()],
+    };
+    assert_eq!(surface::crossing(&s), vec![(0, 1)]);
+    s.points[3][2] = 0.1;
+    assert!(surface::crossing(&s).is_empty());
+}
+
+#[test]
+fn three_corners_on_a_line_are_no_fold() {
+    // A box with a point on one of its edges' lines inside the top, and a triangle without a height up to it that faces
+    // the other way by a rounding error
+    let mut s = skin(1);
+    let top = s.triangles.iter().position(|t| t.iter().all(|p| s.points[*p as usize][2] > 0.999)).unwrap();
+    let [a, b, c] = s.triangles[top];
+    // Its longest edge gets a needle
+    let q = [a, b, c];
+    let k = (0..3).max_by(|i, j| {
+        let long = |i: usize| dist(s.points[q[i] as usize], s.points[q[(i + 1) % 3] as usize]);
+        long(*i).total_cmp(&long(*j))
+    });
+    let (a, b, c) = (q[k.unwrap()], q[(k.unwrap() + 1) % 3], q[(k.unwrap() + 2) % 3]);
+    let m = s.points.len() as u32;
+    let (pa, pb, pc) = (s.points[a as usize], s.points[b as usize], s.points[c as usize]);
+    let at = add(add(pa, mul(sub(pb, pa), 0.4)), mul(sub(pc, pa), -1e-7));
+    s.points.push(at);
+    let solid = s.solid[top];
+    s.triangles[top] = [a, m, c];
+    s.triangles.extend([[m, b, c], [a, b, m]]);
+    s.solid.extend([solid, solid]);
+    closed(&s);
+    assert_eq!(folded::folds(&s).len(), 3, "the needle does not face the wrong way");
+    let flat = folded::without_needles(&s);
+    closed(&flat);
+    assert_eq!(folded::folds(&flat).len(), 0);
+    assert!((flat.volume() - s.volume()).abs() < 1e-6);
+    let even = remesh::remesh(&s, &wish(0.2)).unwrap();
+    assert_eq!(folded::folds(&even).len(), 0);
+}
+
+#[test]
+fn a_wrap_is_finer_round_one_solid() {
+    // Two small boxes that cross, in a room fifty times as large. One size for all of it would take 10^9 grid points.
+    let room = Surface { points: skin(1).points.iter().map(|p| mul(*p, 50.0)).collect(), ..skin(1) };
+    let part = together(&skin(2), &shifted(&skin(2), [0.5, 0.0, 0.3]));
+    let mut part = shifted(&part, [20.0, 20.0, 10.0]);
+    let solid = room.names.len() as u32;
+    part.solid.fill(solid);
+    part.triangles.iter_mut().for_each(|t| t.swap(1, 2));
+    let mut s = together(&room, &part);
+    s.names.push("part".into());
+    let finer = wrap::Finer { on: vec![(solid, 0.05)], growth: 0.3 };
+    let inside = Some([5.0, 5.0, 5.0]);
+    let e = wrap::wrap(&s, 0.05, &Default::default(), 0.0, inside, None).err().unwrap();
+    assert!(e.to_string().contains("--on"), "{e}");
+    let w = wrap::wrap(&s, 4.0, &finer, 0.0, inside, None).unwrap();
+    closed(&w);
+    assert_eq!(surface::check(&w).pieces, 2);
+    // Every solid is on it; from the room alone the part is not
+    assert!(wrap::followed(&s, &w, 4.0, &finer).iter().all(|x| *x > 0.6)); // part of the part lies inside itself
+    let empty = wrap::wrap(&room, 4.0, &Default::default(), 0.0, inside, None).unwrap();
+    assert_eq!(wrap::followed(&s, &empty, 4.0, &finer)[solid as usize], 0.0);
+    let want = 125_000.0 - (2.0 - 0.5 * 0.7);
+    assert!((w.volume() - want).abs() < 0.02, "volume {} instead of {want}", w.volume());
+}
+
+#[test]
+fn a_sheet_in_a_wrap_gets_a_thickness() {
+    // A baffle standing in the middle of a box, touching nothing
+    let mut s = skin(4);
+    let n = s.points.len() as u32;
+    s.points.extend([[0.5, 0.3, 0.3], [0.5, 0.7, 0.3], [0.5, 0.7, 0.7], [0.5, 0.3, 0.7]]);
+    s.triangles.extend([[n, n + 1, n + 2], [n, n + 2, n + 3]]);
+    let baffle = s.names.len() as u32;
+    s.names.push("baffle".into());
+    s.solid.extend([baffle; 2]);
+    let plain = wrap::Finer::default();
+    let inside = Some([0.2; 3]);
+    let bare = wrap::wrap(&s, 0.02, &plain, 0.0, inside, None).unwrap();
+    assert!(wrap::followed(&s, &bare, 0.02, &plain)[baffle as usize] < 0.5);
+    let thick = wrap::thickened(&s, &[(baffle, 0.05)]);
+    let w = wrap::wrap(&thick, 0.02, &plain, 0.0, inside, None).unwrap();
+    closed(&w);
+    assert!((w.volume() - (1.0 - 0.16 * 0.05)).abs() < 1e-3, "volume {}", w.volume());
+    // No gap was to be covered, so none of it is a cover
+    assert!(w.solid.contains(&baffle) && w.solid.iter().all(|x| w.names[*x as usize] != "cover"));
+}
+
+#[test]
+fn a_wrap_keeps_the_rim_of_a_cylinder() {
+    let n = 48;
+    let ring = |z: f64| (0..n).map(move |k| (0.1309 * k as f64).sin_cos()).map(move |(s, c)| [0.3 * c, 0.3 * s, z]);
+    let mut s = Surface { points: ring(0.0).chain(ring(0.4)).collect(), names: vec!["wall".into(), "ends".into()], ..Default::default() };
+    s.points.extend([[0.0; 3], [0.0, 0.0, 0.4]]);
+    for a in 0..n {
+        let b = (a + 1) % n;
+        s.triangles.extend([[a, b, b + n], [a, b + n, a + n], [2 * n, b, a], [2 * n + 1, a + n, b + n]]);
+        s.solid.extend([0, 0, 1, 1]);
+    }
+    let w = wrap::wrap(&s, 0.013, &wrap::Finer::default(), 0.0, Some([0.0, 0.0, 0.2]), None).unwrap();
+    closed(&w);
+    let tree = Tree::new(&s);
+    let off = w.points.iter().map(|p| tree.nearest(*p, 1.0).unwrap().2).fold(0.0, f64::max);
+    assert!(off < 1e-9, "a point is {off} from the part");
+}
+
+#[test]
+fn a_wrap_has_no_flaps() {
+    // A wedge, turned every which way against the grid
+    for k in 0..12 {
+        let (sin, cos) = (0.37 * k as f64).sin_cos();
+        let mut s = skin(1);
+        for p in s.points.iter_mut() {
+            let [x, y, z] = [p[0] + 0.35 * p[2], p[1] * (1.0 - 0.7 * p[2]), 0.6 * p[2]];
+            let [x, y] = [cos * x - sin * y, sin * x + cos * y];
+            *p = [x, cos * y - sin * z, sin * y + cos * z];
+        }
+        let w = wrap::wrap(&s, 0.043, &wrap::Finer::default(), 0.0, None, None).unwrap();
+        closed(&w);
+        for l in w.sides().chunk_by(surface::same_edge) {
+            let n = [l[0].2, l[1].2].map(|t| unit(w.area(t as usize)));
+            assert!(dot(n[0], n[1]) > -0.9, "a flap at {:?}, turned {k}", w.points[l[0].0 as usize]);
+        }
+    }
+}
+
+#[test]
+fn a_remesh_drops_triangles_back_to_back() {
+    let mut s = skin(4);
+    let (volume, [a, b, _]) = (s.volume(), s.triangles[0]);
+    // A fin of no thickness on one edge
+    let tip = s.points.len() as u32;
+    s.points.push(add(s.points[a as usize], [-0.3, -0.2, -0.4]));
+    s.triangles.extend([[a, b, tip], [tip, b, a]]);
+    s.solid.extend([s.solid[0]; 2]);
+    let w = remesh::remesh(&s, &wish(0.2)).unwrap();
+    closed(&w);
+    assert!((w.volume() - volume).abs() < 1e-9 && folded::folds(&w).is_empty());
+    assert!(w.triangles.iter().flatten().all(|p| w.points[*p as usize].iter().all(|x| *x > -1e-9)), "the fin is still there");
+}
+
+#[test]
 fn a_wrap_covers_small_holes_only() {
+    let plain = wrap::Finer::default();
     // Leave one of the 5 x 5 squares out of the top
     let mut s = skin(5);
     let hole: Vec<usize> = (0..s.triangles.len())
@@ -526,14 +676,14 @@ fn a_wrap_covers_small_holes_only() {
     let l = wrap::leak(&grid, inside).unwrap().unwrap();
     assert!((l.width - 0.2).abs() < 0.05, "the hole is 0.2 wide, not {}", l.width);
     assert!(dist(l.narrowest, [0.5, 0.5, 1.0]) < 0.12);
-    assert!(wrap::wrap(&s, 0.04, 0.1, Some(inside), None).is_err());
-    let w = wrap::wrap(&s, 0.04, 0.25, Some(inside), None).unwrap();
+    assert!(wrap::wrap(&s, 0.04, &plain, 0.1, Some(inside), None).is_err());
+    let w = wrap::wrap(&s, 0.04, &plain, 0.25, Some(inside), None).unwrap();
     closed(&w);
     assert!((w.volume() - 1.0).abs() < 0.01, "volume {}", w.volume());
     assert!(w.solid.contains(&3), "the cover is not marked");
     // Only gaps in the box given are covered
-    assert!(wrap::wrap(&s, 0.04, 0.25, Some(inside), Some(([0.0; 3], [1.0, 1.0, 0.5]))).is_err());
-    assert!(wrap::wrap(&s, 0.04, 0.25, Some(inside), Some(([0.2, 0.2, 0.7], [0.8, 0.8, 1.3]))).is_ok());
+    assert!(wrap::wrap(&s, 0.04, &plain, 0.25, Some(inside), Some(([0.0; 3], [1.0, 1.0, 0.5]))).is_err());
+    assert!(wrap::wrap(&s, 0.04, &plain, 0.25, Some(inside), Some(([0.2, 0.2, 0.7], [0.8, 0.8, 1.3]))).is_ok());
 }
 
 #[test]
@@ -1065,7 +1215,9 @@ fn polyhedra_fill_the_same_volume() {
         triangles: outside,
         ..layers::Front::empty()
     };
-    let (parts, n) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default());
+    let plain = vec![false; points.len()];
+    let (parts, of) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default(), &plain);
+    let n = of.len();
     let patch = Patch { name: "all".into(), kind: "wall".into(), extra: vec![], start: 0, size: 0 };
     let m = parts.finish(points, n, vec![patch]);
     // One cell for each point; the box is met exactly because its edges and corners are kept
@@ -1082,8 +1234,8 @@ fn polyhedra_fill_the_same_volume() {
     assert!(order.windows(2).all(|w| w[0] <= w[1]) && order.iter().all(|x| x.0 < x.1));
 }
 
-#[test]
-fn layers_of_polyhedra_run_out_without_slivers() {
+/// A box of tetrahedra in a shell of two layers, which has none on the middle of its top.
+fn box_in_layers() -> (Vec<V3>, fill::tets::Tets, layers::Front) {
     let (mut points, cells, outside) = grid_of_tetrahedra(4);
     let tets = fill::tets::Tets::new(&points, cells, &outside).unwrap();
     let mut on: Vec<u32> = outside.iter().flatten().copied().collect();
@@ -1118,7 +1270,15 @@ fn layers_of_polyhedra_run_out_without_slivers() {
         layers: Some(made),
         ..layers::Front::empty()
     };
-    let (parts, n) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default());
+    (points, tets, front)
+}
+
+#[test]
+fn layers_of_polyhedra_run_out_without_slivers() {
+    let (mut points, tets, front) = box_in_layers();
+    let plain = vec![false; points.len()];
+    let (parts, of) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default(), &plain);
+    let n = of.len();
     let m = parts.finish(points, n, vec![Patch { name: "all".into(), kind: "wall".into(), extra: vec![], start: 0, size: 0 }]);
     let g = m.geometry();
     // One for each point, and two for each side of the wall at every column but the bare one, whose would be slivers
@@ -1130,6 +1290,59 @@ fn layers_of_polyhedra_run_out_without_slivers() {
         let shape = |(f, out): &(u32, bool)| (g.face_centre[*f as usize], mul(g.face_area[*f as usize], if *out { 1.0 } else { -1.0 }));
         let deep = fill::dual::depth(&faces.iter().map(shape).collect::<Vec<_>>());
         assert!(deep > 0.0 && g.cell_volume[c] > 1e-4, "cell {c}: {deep} {}", g.cell_volume[c]);
+    }
+}
+
+/// Every cell closed, seen whole from its middle, and together as large as `whole`.
+fn assert_sound(m: &Mesh, whole: f64) {
+    let g = m.geometry();
+    let sum: f64 = g.cell_volume.iter().sum();
+    assert!((sum - whole).abs() < 1e-9, "{sum} for {whole}");
+    for (c, faces) in m.cells().iter().enumerate() {
+        let shape = |(f, out): &(u32, bool)| (g.face_centre[*f as usize], mul(g.face_area[*f as usize], if *out { 1.0 } else { -1.0 }));
+        let shape: Vec<(V3, V3)> = faces.iter().map(shape).collect();
+        assert!(norm(shape.iter().fold([0.0; 3], |s, f| add(s, f.1))) < 1e-12, "cell {c} is not closed");
+        assert!(fill::dual::depth(&shape) > 0.0, "cell {c} is turned over");
+        let mut edges: std::collections::HashMap<(u32, u32), i32> = Default::default();
+        for (f, out) in faces {
+            let k = &m.faces[*f as usize];
+            for i in 0..k.len() {
+                let (a, b) = (k[i], k[(i + 1) % k.len()]);
+                *edges.entry((a.min(b), a.max(b))).or_default() += if (a < b) == *out { 1 } else { -1 };
+            }
+        }
+        assert!(edges.values().all(|n| *n == 0), "cell {c} has an open edge");
+    }
+}
+
+#[test]
+fn plain_points_leave_tetrahedra_and_prisms() {
+    let patch = || vec![Patch { name: "all".into(), kind: "wall".into(), extra: vec![], start: 0, size: 0 }];
+    let some = |n: usize, one_in: usize| -> Vec<bool> { (0..n).map(|i| (i * 7919 + 13) % 101 % one_in == 0).collect() };
+    for one_in in [1, 2, 3, 9] {
+        let (mut points, cells, outside) = grid_of_tetrahedra(4);
+        let tets = fill::tets::Tets::new(&points, cells, &outside).unwrap();
+        let from = vec![layers::From::Patch(0); outside.len()];
+        let front = layers::Front { points: points.clone(), from, triangles: outside, ..layers::Front::empty() };
+        let plain = some(points.len(), one_in);
+        let (parts, of) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default(), &plain);
+        let m = parts.finish(points, of.len(), patch());
+        assert_sound(&m, 1.0);
+        if one_in == 1 {
+            assert_eq!(m.n_cells(), tets.corners.len());
+        }
+
+        let (mut points, tets, front) = box_in_layers();
+        // The tetrahedra and prisms of the same box
+        let (parts, n) = fill::tetrahedra(&tets, &front, None, false);
+        let whole: f64 = parts.finish(points.clone(), n, patch()).geometry().cell_volume.iter().sum();
+        let plain = some(points.len(), one_in);
+        let (parts, of) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default(), &plain);
+        let m = parts.finish(points, of.len(), patch());
+        // Beside the bare point the polyhedra follow the wall in another way than the prisms
+        let sum: f64 = m.geometry().cell_volume.iter().sum();
+        assert!((sum - whole).abs() < if one_in == 1 { 1e-9 } else { 5e-3 }, "{sum} for {whole}");
+        assert_sound(&m, sum);
     }
 }
 
@@ -1294,6 +1507,29 @@ fn slivers_are_not_cut_into_thousands_of_points() {
 }
 
 #[test]
+fn splitting_ends_beside_edges_that_have_to_stay() {
+    // Layers that grow outwards from a thin rod: the edges of their rim get longer than those wanted beside it
+    let (n, across) = (12u32, 8.0);
+    let ring = |r: f64| (0..n).map(move |i| (i as f64 / n as f64 * std::f64::consts::TAU).sin_cos()).map(move |(y, x)| [r * x, r * y, 0.0]);
+    let mut s = Surface { names: vec!["opening".into()], ..Default::default() };
+    s.points.extend(ring(1.0).chain(ring(across)));
+    for i in 0..n {
+        let j = (i + 1) % n;
+        s.triangles.extend([[i, i + n, j + n], [i, j + n, j]]);
+    }
+    s.solid = vec![0; s.triangles.len()];
+    let tree = Tree::new(&s);
+    let mut w = remesh::Work::new(&s, 30.0);
+    let lines = w.lines();
+    let still = (0..n).map(|i| (i.min((i + 1) % n), i.max((i + 1) % n))).collect();
+    let guide = remesh::Guide::new(&tree, lines, 0.2, |_| 0.2);
+    for _ in 0..3 {
+        guide.pass(&mut w, &still);
+    }
+    assert!(w.points.len() < 60_000, "{} points", w.points.len());
+}
+
+#[test]
 fn cubes_do_not_halve_for_nothing_along_a_wall_of_large_triangles() {
     // A box five hundred times as large as the one in its middle. Halving down to the small one's size all along the
     // large one's walls takes minutes.
@@ -1454,6 +1690,21 @@ fn blade() -> (Surface, usize) {
     s.names.extend(room.names.clone());
     assert!(blade.volume() < 0.0);
     (s, shift as usize)
+}
+
+#[test]
+fn walls_that_meet_may_have_any_number_of_layers() {
+    assert_eq!(layers::heights(1, 0.01, 0.03), vec![0.03]);
+    // One layer and none next to four: neither ends the program nor leaves a point without a place
+    let s = skin(6);
+    let how = |count: usize| Some(layers::How { count, first: 0.004, total: 0.004 * count as f64 });
+    let walls: Vec<_> = (0..s.names.len()).map(|i| [how(4), how(1), how(3), None, how(2), how(1)][i % 6]).collect();
+    let made = layers::grow(&s, &layers::Wish { held: vec![false; walls.len()], walls }, None).unwrap();
+    assert!(made.points.iter().flatten().all(|x| x.is_finite()));
+    let front = Surface { points: made.points.clone(), triangles: made.triangles.clone(), solid: vec![0; made.triangles.len()], names: vec!["front".into()] };
+    assert!(surface::crossing(&front).is_empty());
+    let high = made.layers.unwrap().high();
+    assert_eq!((high.iter().min(), high.iter().max()), (Some(&1), Some(&4)));
 }
 
 #[test]

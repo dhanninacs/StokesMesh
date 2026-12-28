@@ -9,7 +9,11 @@
   <a href="https://stokescfd.com/"><b>stokescfd.com</b></a> ·
   <a href="https://github.com/dhanninacs/foamWin/releases/latest">Download with FoamWin</a> ·
   <a href="CREDITS.md">Credits</a> ·
-  <a href="docs/CFMESH-OPENFOAM13.md">Boundary-layer notes</a>
+  <a href="https://stokescfd.com/wiki/">Wiki</a> ·
+  <a href="docs/START.md">Your first mesh</a> ·
+  <a href="docs/COMMANDS.md">Every command</a> ·
+  <a href="docs/MESHDICT.md">Every setting</a> ·
+  <a href="docs/TROUBLESHOOTING.md">When something goes wrong</a>
 </p>
 
 <p align="center">
@@ -62,6 +66,7 @@ checkMesh
 [docs/SETTINGS.md](docs/SETTINGS.md) lists what is new in `meshDict`. [docs/SCALING.md](docs/SCALING.md) has
 times and memory up to 50 million cells, and how to get past a billion piece by piece.
 [docs/COMPARISONS.md](docs/COMPARISONS.md) sets StokesMesh beside cfMesh and `snappyHexMesh`, with pictures.
+[docs/BENCHMARKS.md](docs/BENCHMARKS.md) has the shapes both are usually shown with: a motorbike, cars, ships, pipes.
 
 ## What differs from cfMesh-OpenFOAM13
 
@@ -83,7 +88,6 @@ its `boundaryLayers`, bring back what that fork did for blade passages. [tests](
 - Narrow wedges stop a few cells short of the tip, unless `keepCellsIntersectingBoundary yes;` is set. The log says where.
 - Thin curved passages, as in lattices, need at least four cells across. Coarser meshes there lose volume, and can keep
   one or two badly skewed faces, which `stokesmesh improve` settles. The log says so too.
-- `stokesmesh surface-wrap` can leave a few crossing triangles in very sharp clefts. Remeshing the result removes most.
 - The new layer and cell size settings need one process with threads. They are refused when meshing over MPI.
 - `pMesh` can miss a corner by part of a cell.
 - The Rotor 37 tutorial does not pass `checkMesh` with `cartesianMesh`, and did not with cfMesh-OpenFOAM13 either.

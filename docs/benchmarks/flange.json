@@ -1,0 +1,77 @@
+{
+ "case": "flange",
+ "what": "a flange with a bolt circle",
+ "from": "mesh/snappyHexMesh/flange",
+ "ways": {
+  "hexcore": {
+   "exit": 0,
+   "seconds": 2.0,
+   "memory_GB": 0.1,
+   "cells": 169293,
+   "check": "OK",
+   "non_orthogonality": "64.7765",
+   "average": "22.5133",
+   "skewness": "1.0347",
+   "volume": "1.56288e-05"
+  },
+  "poly-hexcore": {
+   "exit": 0,
+   "seconds": 4.6,
+   "memory_GB": 0.11,
+   "cells": 48475,
+   "check": "OK",
+   "non_orthogonality": "64.9998",
+   "average": "14.1599",
+   "skewness": "3.48731",
+   "volume": "1.56276e-05"
+  },
+  "cartesianMesh": {
+   "exit": 0,
+   "seconds": 5.5,
+   "memory_GB": 0.07,
+   "cells": 34406,
+   "check": "OK",
+   "non_orthogonality": "49.113",
+   "average": "10.655",
+   "skewness": "3.0856",
+   "volume": "1.56242e-05"
+  },
+  "tutorial": {
+   "exit": 0,
+   "seconds": 11.0,
+   "memory_GB": 0.19,
+   "cells": 19188,
+   "check": "OK",
+   "non_orthogonality": "50.7501",
+   "average": "10.7609",
+   "skewness": "3.6063",
+   "volume": "1.56314e-05"
+  }
+ },
+ "surface": {
+  "raw": {
+   "triangles": 6468,
+   "pieces": 1,
+   "closed": true,
+   "volume": 1.562310368102047e-05,
+   "open_edges": 0,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 0
+  },
+  "even": {
+   "exit": 0,
+   "seconds": 1.9,
+   "memory_GB": 0.03,
+   "triangles": 40536,
+   "pieces": 1,
+   "closed": true,
+   "volume": 1.562882745304382e-05,
+   "open_edges": 0,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 0
+  }
+ },
+ "host": "Windows AMD64, 4 threads, 13 GB"
+}

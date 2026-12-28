@@ -148,6 +148,15 @@ def layers_exit_at_narrow_corners(b):
 
 
 @feature
+def layers_left_out_where_they_fold(b):
+    """Slices of a squeezed row of cells would fail checkMesh: the row stays whole there, and only there."""
+    r = b.mesh("fold", "cartesianMesh", "wedge", "maxCellSize 0.06; boundaryLayers { nLayers 5; thicknessRatio 1.2; }")
+    log = (r["case"] / "log.mesh").read_text(errors="replace")
+    whole, faces = map(int, re.findall(r"One whole cell instead of layers at (\d+) of (\d+) faces", log)[-1])
+    assert 0 < whole < 0.03 * faces, f"{whole} of {faces} without layers"
+
+
+@feature
 def layers_smoothed_within_limits(b):
     """The smoothing is undone at the slightest rise in skewness, unless a rise is allowed."""
     entries = "nLayers 3; thicknessRatio 1.2;"
@@ -1175,11 +1184,12 @@ def walls_that_nearly_touch(b):
     band = lambda p, q: [x for i in range(n) for x in ((p[i], p[i + 1], q[i + 1]), (p[i], q[i + 1], q[i]))]
     write(b.parts / "bearing.stl", {"shaft": band(t, s), "bearing": band(u, v), "low": band(s, u), "high": band(v, t)})
     even = b.work / "bearing.stl"
-    for gaps, sound in ((0.25, True), (0, False)):
+    for gaps in (0.25, 0):
+        # Without the knob the triangles come out longer and cross at first, and are then made shorter there alone
         run_tool("surface-remesh", b.parts / "bearing.stl", "--length", 0.1, "--clearance", gaps, "-o", even)
         said = json.loads(run_tool("surface-check", even))
-        assert (said["crossings"] == 0) == sound, (gaps, said)
-        if sound:
+        assert said["crossings"] == 0, (gaps, said)
+        if gaps:
             close(said["volume"], np.pi * (0.502**2 - 0.25) * high, 0.02)
     case = b.work / "film"
     shutil.rmtree(case, ignore_errors=True)
@@ -1555,6 +1565,25 @@ def layers_are_measured(b):
         assert w["layers"] == 5 and w["covered"] > 0.95 and abs(w["first"] / 0.004 - 1) < 0.1, w
     said = run_tool("advise", case, "--json")
     assert json.loads(said)["walls"] == seen and max(map(len, said.splitlines())) < 1000
+
+
+@feature
+def the_settings_page_is_right(b):
+    """Every name in the tables of docs/MESHDICT.md is read by the source, and its example meshes a pipe."""
+    top = Path(__file__).parents[1]
+    page = (top / "docs" / "MESHDICT.md").read_text(encoding="utf-8")
+    source = "".join(p.read_text(encoding="utf-8", errors="replace") for p in (top / "meshLibrary").rglob("*.[CH]"))
+    rows = [r.split("|")[1] for r in page[: page.index("## Stopping half way")].splitlines() if r.startswith("| `")]
+    names = [n for r in rows for n in re.findall(r"`(\w+)`", r)]
+    unread = [n for n in names if f'"{n}"' not in source]
+    assert len(names) > 40 and not unread, unread
+    example = "".join(page.split("```")[3].splitlines(True)[2:]).replace("blade.*", "wall")  # without the surface
+    for old, new in (("0.02;", "0.1;"), ("0.01;", "0.05;"), ("0.002;", "0.05;"), ("0.005;", "0.05;"), ("1e-5", "2e-3")):
+        example = example.replace(old, new)
+    r = b.mesh("settings_page", "cartesianMesh", "pipe", example)
+    assert r["ok"], r["faults"]
+    kinds = (b.work / "settings_page" / "constant/polyMesh/boundary").read_text()
+    assert re.search(r"blades\s*\{\s*type\s+wall;", kinds), kinds[-900:]
 
 
 @feature

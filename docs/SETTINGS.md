@@ -1,6 +1,6 @@
 # Settings StokesMesh adds to `meshDict`
 
-Everything cfMesh's own user guide describes still works. This page has what is new. Each setting has a test in
+Everything cfMesh's own user guide describes still works, and [MESHDICT.md](MESHDICT.md) lists all of it. This page has what is new. Each setting has a test in
 [tests/run_features.py](../tests/run_features.py) that measures it in a finished mesh.
 
 ## Layers
@@ -37,6 +37,21 @@ The layers are cut from one row of cells, about half a cell high. `maxFirstLayer
 The log says at how many wall points the row was too low before and after. Layers together higher than about one cell seldom fit
 everywhere: ask for fewer, or for larger cells at the wall. Where walls meet at a sharp edge the height next to the edge
 is less exact.
+
+### Where layers do not fit
+
+The layers are cut from one row of cells on the wall. In a crack, behind a thin edge or on a rough scanned surface that row can be
+squeezed so much that slices of it would fold or fail `checkMesh`. The meshers look for that after cutting, put the row back whole
+at those places and cut again:
+
+```
+Layers folded or badly skewed at 913 faces: again, with whole cells there
+One whole cell instead of layers at 1115 of 77346 faces of the boundary
+```
+
+Nothing has to be set for it. On most parts there are none. On a car wrapped from its CAD model it was 2 % of the walls.
+`stokesmesh layers-seen .` shows how much of each wall has layers. Smaller cells there bring them back. When meshing over MPI the
+layers stay as they were cut.
 
 ### Smoothing the layers
 
@@ -212,6 +227,25 @@ Before `fill`, use it twice: on the part, and on what `surface-remesh` made of i
 heat exchanger block with steps of 0.008 to 0.12 mm and a `--length` of 0.4 mm, 17 to 22 inside-out faces became none, and
 `fill` took 22 to 50 s instead of 4 to 7 minutes.
 Gaps between separate pieces are for `surface-wrap`.
+
+## A leaky part in a large room
+
+```bash
+stokesmesh surface-wrap all.stl -o wrap.stl --size 0.6 --on motorBike 0.01 --inside 3,3,0.43
+stokesmesh surface-remesh wrap.stl -o even.stl --length 0.6 --on motorBike 0.02 --shortest 0.01
+stokesmesh surface-pinch even.stl -o even.stl --size 0.003
+```
+
+`all.stl` holds the vehicle, however open or overlapping its parts, and the box round it. `--on` wraps the one finely and
+leaves the box coarse; `--growth` says how fast the size grows in between. The result is closed and does not cross itself.
+Solids that the wrap does not follow are named: they lie inside another part, or `--gap` closed the way to them.
+
+A baffle drawn as a single sheet has the same fluid on both sides, and a wrap passes it by. Give it a thickness of two to three
+times the size there:
+
+```bash
+stokesmesh surface-wrap vessel.stl -o wrap.stl --size 0.004 --on baffles 0.002 --sheet baffles 0.005 --inside 0.15,0.1,0.5
+```
 
 ## Cells along a tilted face
 

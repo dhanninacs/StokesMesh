@@ -10,7 +10,7 @@ pub mod par;
 pub mod ring;
 pub mod tets;
 
-use crate::improve::{improve, repair, Limits};
+use crate::improve::{improve, repair, unfit, Limits, Outcome};
 use crate::mesh::*;
 use crate::sizes::Sizes;
 use crate::skin::folds;
@@ -269,11 +269,46 @@ fn fill_from(case: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>, 
         }
     };
     let front = Front { layers: grown.layers, rims: grown.rims, ..front };
-    let (mut parts, mut cells) = match wish.with {
-        With::Tetrahedra | With::Hexcore => tetrahedra(&tets, &front, core.as_ref(), wish.quads),
-        With::Polyhedra | With::PolyHexcore => dual::polyhedra(&tets, &front, core.as_ref(), &mut points, 30.0, &wish.shared, cut),
+    let held: Vec<&String> = surface.names.iter().zip(&wish.shared).filter(|x| *x.1).map(|x| x.0).collect();
+    let held = |p: &Patch| held.contains(&&p.name);
+    let tell = |said: &mut String, done: &Outcome| {
+        *said += &format!("  {} faces over the limits before, {} after\n", done.bad_before, done.bad_after);
+        if done.changed > 0 {
+            *said += &format!("  {} cells joined with a neighbour or divided\n", done.changed);
+        }
     };
-    if let Some(c) = core.filter(|_| wish.with == With::Hexcore) {
+    if matches!(wish.with, With::Polyhedra | With::PolyHexcore) {
+        let may = may_be_plain(&front, points.len(), wish);
+        let (old, mut plain) = (points.len(), vec![false; points.len()]);
+        let mut again = true;
+        let mesh = loop {
+            points.truncate(old);
+            let (parts, of) = sound_polyhedra(&tets, &front, core.as_ref(), &mut points, cut, wish, &may, &mut plain);
+            let many = plain.iter().filter(|p| **p).count();
+            if many > 0 {
+                said += &format!("  {many} points without a polyhedron: tetrahedra and prisms round them\n");
+            }
+            let (mesh, number) = parts.finish_numbered(points.clone(), of.len(), patches(surface, &wish.kinds));
+            time(&mut said, "putting together");
+            let Some(limits) = wish.repair else { break mesh };
+            // Polyhedra have small faces that are as they should be
+            let done = repair(&mesh, Limits { pyramid: 1e-3 * limits.pyramid, ..limits }, 12, held);
+            time(&mut said, "repairs");
+            tell(&mut said, &done);
+            // Where that was not enough once more without polyhedra
+            let stuck: HashSet<u32> = done.stuck.iter().copied().collect();
+            let fresh = number.iter().zip(&of).filter(|x| stuck.contains(x.0)).flat_map(|x| x.1.points(&tets, &front));
+            let fresh: Vec<u32> = fresh.filter(|p| may[*p as usize] && !plain[*p as usize]).collect();
+            if fresh.is_empty() || !std::mem::replace(&mut again, false) {
+                break done.mesh;
+            }
+            fresh.into_iter().for_each(|p| plain[p as usize] = true);
+        };
+        said += &format!("  {:<28} {:.2} s\n", "in all", start.elapsed().as_secs_f64());
+        return Ok((mesh, said));
+    }
+    let (mut parts, mut cells) = tetrahedra(&tets, &front, core.as_ref(), wish.quads);
+    if let Some(c) = core {
         let mut inner = c.inner;
         for s in &mut inner.sides {
             *s = (s.0 + cells as u32, if s.1 & PATCH == 0 { s.1 + cells as u32 } else { s.1 });
@@ -285,23 +320,66 @@ fn fill_from(case: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>, 
     time(&mut said, "putting together");
     let mesh = match wish.repair {
         Some(limits) => {
-            // Polyhedra have small faces that are as they should be
-            let small = matches!(wish.with, With::Polyhedra | With::PolyHexcore);
-            let limits = Limits { pyramid: if small { 1e-3 * limits.pyramid } else { limits.pyramid }, ..limits };
-            let held: Vec<&String> = surface.names.iter().zip(&wish.shared).filter(|x| *x.1).map(|x| x.0).collect();
-            let held = |p: &Patch| held.contains(&&p.name);
-            let done = if small { repair(&mesh, limits, 12, held) } else { improve(&mesh, limits, 12, held) };
+            let done = improve(&mesh, limits, 12, held);
             time(&mut said, "repairs");
-            said += &format!("  {} faces over the limits before, {} after\n", done.bad_before, done.bad_after);
-            if done.changed > 0 {
-                said += &format!("  {} cells joined with a neighbour or divided\n", done.changed);
-            }
+            tell(&mut said, &done);
             done.mesh
         }
         None => mesh,
     };
     said += &format!("  {:<28} {:.2} s\n", "in all", start.elapsed().as_secs_f64());
     Ok((mesh, said))
+}
+
+/// Which points can do without a polyhedron: not those on the cubes, nor on walls that have to come out the same twice.
+fn may_be_plain(front: &Front, points: usize, wish: &Wish) -> Vec<bool> {
+    let mut may = vec![true; points];
+    for (t, from) in front.triangles.iter().zip(&front.from) {
+        let solid = match from {
+            From::Patch(p) => Some(*p),
+            From::Layer(j) => front.layers.as_ref().map(|l| l.patch[*j as usize]),
+            From::Core(_) => None,
+        };
+        let twice = |s: u32| wish.shared[s as usize] || wish.same.is_some_and(|(a, b)| s == a || s == b);
+        if solid.is_none_or(twice) {
+            t.iter().for_each(|p| may[*p as usize] = false);
+        }
+    }
+    may
+}
+
+/// Polyhedra, but where they come out turned over or badly bent the points get none, and are marked in `plain`: the
+/// tetrahedra and prisms there stay. With the faces comes what each cell is made of.
+#[allow(clippy::too_many_arguments)]
+fn sound_polyhedra(
+    tets: &Tets,
+    front: &Front,
+    core: Option<&core::Core>,
+    points: &mut Vec<V3>,
+    cut: &HashSet<Edge>,
+    wish: &Wish,
+    may: &[bool],
+    plain: &mut [bool],
+) -> (Parts, Vec<dual::Of>) {
+    let old = points.len();
+    for round in 0.. {
+        points.truncate(old);
+        let (parts, of) = dual::polyhedra(tets, front, core, points, 30.0, &wish.shared, cut, plain);
+        let mut fresh = 0;
+        if let (Some(limits), true) = (wish.repair, round < 4) {
+            for c in unfit(&parts, points, of.len(), limits) {
+                for p in of[c as usize].points(tets, front) {
+                    if may[p as usize] && !std::mem::replace(&mut plain[p as usize], true) {
+                        fresh += 1;
+                    }
+                }
+            }
+        }
+        if fresh == 0 {
+            return (parts, of);
+        }
+    }
+    unreachable!()
 }
 
 /// A triangle's corners, or those of the square it makes with another. The two triangles meet at the second and fourth.

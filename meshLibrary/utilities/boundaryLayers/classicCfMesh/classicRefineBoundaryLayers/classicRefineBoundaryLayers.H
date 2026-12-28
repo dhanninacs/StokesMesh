@@ -95,6 +95,9 @@ class classicRefineBoundaryLayers
         //- no point of a wall may move
         bool holdWalls_;
 
+        //- wall faces whose cell is not to be split
+        labelLongList wholeAtBndFace_;
+
         //- allow discontinuous layers for patch
         std::set<word> discontinuousLayersForPatch_;
 
@@ -142,6 +145,10 @@ class classicRefineBoundaryLayers
     // Private member functions
         //- Return reference to meshSurfaceEngine
         const meshSurfaceEngine& surfaceEngine() const;
+
+        //- one layer at the faces in wholeAtBndFace_, and at those that have
+        //- to have as many
+        void leaveWhole();
 
         //- work out the points on the split edges from the heights asked for,
         //- and how many layers each wall face can hold
@@ -417,6 +424,9 @@ public:
 
         //- do not move points of walls to make room for the layers
         void holdWalls();
+
+        //- one whole cell instead of layers on these faces of the boundary
+        void keepWhole(const labelLongList& bndFaces);
 
         //- set whether the settings for a given patch are valid for the
         //- patch only, or whether they extend over th whole sheet

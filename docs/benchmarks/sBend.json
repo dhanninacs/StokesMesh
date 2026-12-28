@@ -1,0 +1,120 @@
+{
+ "case": "sBend",
+ "what": "a curved pipe on a symmetry plane",
+ "from": "cartesianMesh/sBendOctree",
+ "ways": {
+  "hexcore": {
+   "exit": 0,
+   "seconds": 1.6,
+   "memory_GB": 0.1,
+   "cells": 117557,
+   "check": "OK",
+   "non_orthogonality": "64.4177",
+   "average": "16.3897",
+   "skewness": "1.27104",
+   "volume": "3.39254",
+   "layers": [
+    {
+     "wall": "walls",
+     "faces": 12344,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.007504112,
+     "total": 0.0558355,
+     "bare_at": null
+    }
+   ]
+  },
+  "poly-hexcore": {
+   "exit": 0,
+   "seconds": 3.0,
+   "memory_GB": 0.1,
+   "cells": 46971,
+   "check": "OK",
+   "non_orthogonality": "64.9999",
+   "average": "11.5605",
+   "skewness": "1.84953",
+   "volume": "3.39341",
+   "layers": [
+    {
+     "wall": "walls",
+     "faces": 6618,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 3,
+     "most": 7,
+     "first": 0.007513949,
+     "total": 0.05840716,
+     "bare_at": [
+      0.9909545,
+      -0.03922571,
+      -0.07115505
+     ]
+    }
+   ]
+  },
+  "cartesianMesh": {
+   "exit": 0,
+   "seconds": 2.8,
+   "memory_GB": 0.07,
+   "cells": 51118,
+   "check": "OK",
+   "non_orthogonality": "43.8424",
+   "average": "8.27803",
+   "skewness": "1.32589",
+   "volume": "3.39303",
+   "layers": [
+    {
+     "wall": "walls",
+     "faces": 7476,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 6,
+     "first": 0.005235304,
+     "total": 0.03875878,
+     "bare_at": null
+    }
+   ]
+  },
+  "tutorial": {
+   "exit": 0,
+   "seconds": 6.8,
+   "memory_GB": 0.05,
+   "cells": 66776,
+   "check": "OK",
+   "non_orthogonality": "63.3713",
+   "average": "10.4548",
+   "skewness": "1.04385",
+   "volume": "3.3902"
+  }
+ },
+ "surface": {
+  "raw": {
+   "triangles": 1700,
+   "pieces": 1,
+   "closed": true,
+   "volume": 3.392938683770469,
+   "open_edges": 0,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 0
+  },
+  "even": {
+   "exit": 0,
+   "seconds": 0.9,
+   "memory_GB": 0.02,
+   "triangles": 19022,
+   "pieces": 1,
+   "closed": true,
+   "volume": 3.3925415183155616,
+   "open_edges": 0,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 0
+  }
+ },
+ "host": "Windows AMD64, 4 threads, 13 GB"
+}

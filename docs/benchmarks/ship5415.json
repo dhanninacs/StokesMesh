@@ -1,0 +1,142 @@
+{
+ "case": "ship5415",
+ "what": "the DTMB 5415 warship; its surface has open edges and crossings",
+ "from": "cartesianMesh/ship5415Octree",
+ "ways": {
+  "hexcore": {
+   "exit": 0,
+   "seconds": 6.5,
+   "memory_GB": 0.26,
+   "cells": 449910,
+   "check": "OK",
+   "non_orthogonality": "73.7952",
+   "average": "19.9589",
+   "skewness": "3.07283",
+   "volume": "4.7231e+10",
+   "layers": [
+    {
+     "wall": "HULL",
+     "faces": 27518,
+     "covered": 0.9981,
+     "layers": 5,
+     "fewest": 1,
+     "most": 5,
+     "first": 4.500006,
+     "total": 33.48728,
+     "bare_at": [
+      -209.5232,
+      92.40032,
+      646.2769
+     ]
+    }
+   ]
+  },
+  "poly-hexcore": {
+   "exit": 0,
+   "seconds": 26.0,
+   "memory_GB": 0.37,
+   "cells": 176947,
+   "check": "OK",
+   "non_orthogonality": "71.695",
+   "average": "14.4898",
+   "skewness": "3.29915",
+   "volume": "4.72307e+10",
+   "layers": [
+    {
+     "wall": "HULL",
+     "faces": 14649,
+     "covered": 0.9973,
+     "layers": 5,
+     "fewest": 1,
+     "most": 7,
+     "first": 4.500021,
+     "total": 34.57834,
+     "bare_at": [
+      5733.453,
+      -222.531,
+      411.1566
+     ]
+    }
+   ]
+  },
+  "cartesianMesh": {
+   "exit": 0,
+   "seconds": 38.9,
+   "memory_GB": 0.4,
+   "improved_in": 1.9,
+   "cells": 328372,
+   "check": "OK",
+   "non_orthogonality": "64.999",
+   "average": "7.74178",
+   "skewness": "3.49995",
+   "volume": "4.72302e+10",
+   "layers": [
+    {
+     "wall": "HULL",
+     "faces": 44919,
+     "covered": 0.9996,
+     "layers": 5,
+     "fewest": 1,
+     "most": 7,
+     "first": 1.870568,
+     "total": 13.88965,
+     "bare_at": [
+      376.4554,
+      267.0318,
+      606.1148
+     ]
+    }
+   ]
+  },
+  "tutorial": {
+   "exit": 0,
+   "seconds": 17.8,
+   "memory_GB": 0.09,
+   "cells": 36180,
+   "check": "OK",
+   "non_orthogonality": "76.5563",
+   "average": "13.182",
+   "skewness": "3.42333",
+   "volume": "4.72394e+10"
+  }
+ },
+ "surface": {
+  "raw": {
+   "triangles": 36282,
+   "pieces": 2,
+   "closed": false,
+   "volume": 47163763353.134865,
+   "open_edges": 244,
+   "crowded_edges": 6,
+   "turned_edges": 98,
+   "crossings": 466
+  },
+  "wrap": {
+   "exit": 0,
+   "seconds": 15.2,
+   "memory_GB": 0.27,
+   "triangles": 479432,
+   "pieces": 2,
+   "closed": true,
+   "volume": 47229924255.52929,
+   "open_edges": 0,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 0
+  },
+  "even": {
+   "exit": 0,
+   "seconds": 7.8,
+   "memory_GB": 0.23,
+   "triangles": 38680,
+   "pieces": 2,
+   "closed": true,
+   "volume": 47230977606.56889,
+   "open_edges": 0,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 0
+  }
+ },
+ "host": "Windows AMD64, 4 threads, 13 GB"
+}

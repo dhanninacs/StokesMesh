@@ -280,7 +280,7 @@ fn weld(s: &mut Surface, within: f64) -> usize {
 }
 
 /// Of triangles with the same corners one stays, or none when two of them face each other: a sheet folded flat.
-fn single(s: &mut Surface) {
+pub fn single(s: &mut Surface) {
     let mut seen: HashMap<[u32; 3], Vec<(usize, bool)>> = HashMap::new();
     for (i, t) in s.triangles.iter().enumerate() {
         let mut key = *t;
