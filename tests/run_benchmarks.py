@@ -163,7 +163,7 @@ CASES = {
                       {"buildings": 3, "ground": 8}, "buildings,ground", wrap=("--size", 20, "--on", "buildings", 1.5, "--inside", "1,1,100"),
                       tutorial=("snappyHexMesh",), note="a block of buildings, standing on the ground"),
     "terrain": Case("incompressibleFluid/turbineSiting",
-                    lambda f: read(f("terrain.stl")) | room((581321, 4785080, 930), (582290, 4786070, 1465)), 60, {"patch0": 15}, "patch0",
+                    lambda f: read(f("terrain.stl")) | room((581321, 4785370, 930), (582290, 4786240, 1500)), 60, {"patch0": 15}, "patch0",
                     wrap=("--size", 60, "--on", "patch0", 8, "--inside", "581770,4785800,1300"), tutorial=("snappyHexMesh",),
                     note="hills at map coordinates of millions of metres"),
 }
@@ -359,9 +359,10 @@ def table(folder):
         "The shapes that cfMesh and snappyHexMesh are shown with, meshed by StokesMesh. No official set exists; these are the ones their own",
         "tutorials ship. `tests/run_benchmarks.py` made this page and `docs/benchmarks/`, which has every number behind it. `tutorial` is the",
         "shape's own mesher with the settings it comes with, for scale: it has other cells and other layers, so it is no race. *Layers* is how",
-        "much of the walls' faces has them. Times are of the volume mesh alone.", "",
-        "| Shape | Mesh | Cells | Seconds | Worst angle | Skewness | Layers | `checkMesh`'s verdict |",
-        "|---|---|--:|--:|--:|--:|--:|---|",
+        "much of the walls' faces has them. Times and memory are of the volume mesh alone; what Gmsh",
+        "holds while it fills the last gap is not in them.", "",
+        "| Shape | Mesh | Cells | Seconds | GB | Angle, average | worst | Skewness | Layers | `checkMesh`'s verdict |",
+        "|---|---|--:|--:|--:|--:|--:|--:|--:|---|",
     ]
     hosts, surfaces = set(), []
     for path in sorted(folder.glob("*.json"), key=lambda p: list(CASES).index(p.stem) if p.stem in CASES else 99):
@@ -375,7 +376,8 @@ def table(folder):
             check = r.get("check")
             verdict = "OK" if check == "OK" else "; ".join(check) if isinstance(check, list) else r.get("said") or f"ended with {r['exit']}"
             what = way + (", then `improve`" if "improved_in" in r else "")
-            out.append(f"| {name} | {what} | {r.get('cells', 0):,} | {r.get('seconds', 0):g} | {float(r.get('non_orthogonality') or 0):.0f} | "
+            out.append(f"| {name} | {what} | {r.get('cells', 0):,} | {r.get('seconds', 0):g} | {r.get('memory_GB', 0):g} | "
+                       f"{float(r.get('average') or 0):.1f} | {float(r.get('non_orthogonality') or 0):.0f} | "
                        f"{float(r.get('skewness') or 0):.1f} | {covered} | {verdict[:160].replace('|', '/')} |")
             name = ""
         s = case.get("surface")

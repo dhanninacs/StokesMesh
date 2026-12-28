@@ -238,14 +238,56 @@ void reportMissingPlaces
     }
 }
 
+//- the middle of every face as checkMesh has it: parts of a bent face that
+//- look the other way count against it
+void signedFaceCentres(const polyMeshGen& mesh, vectorField& centres)
+{
+    const pointFieldPMG& points = mesh.points();
+    const faceListPMG& faces = mesh.faces();
+    const vectorField& fAreas = mesh.addressingData().faceAreas();
+
+    centres = mesh.addressingData().faceCentres();
+    # ifdef USE_OMP
+    # pragma omp parallel for schedule(static)
+    # endif
+    for(label faceI=0;faceI<faces.size();++faceI)
+    {
+        const face& f = faces[faceI];
+        const scalar size = mag(fAreas[faceI]);
+        if( f.size() == 3 || size < VSMALL )
+            continue;
+
+        const vector up = fAreas[faceI]/size;
+        point middle(vector::zero);
+        forAll(f, pI)
+            middle += points[f[pI]];
+        middle /= f.size();
+
+        scalar all(0.0);
+        vector moment(vector::zero);
+        forAll(f, pI)
+        {
+            const point& a = points[f[pI]];
+            const point& b = points[f.nextLabel(pI)];
+            const scalar part = ((b - a) ^ (middle - a)) & up;
+            all += part;
+            moment += part*(a + b + middle);
+        }
+        centres[faceI] = (all > VSMALL ? moment/(3.0*all) : middle);
+    }
+}
+
 //- the middle of every cell as checkMesh has it. The mesher's own leaves out
 //- parts of cells that are turned over, which keeps it inside the cell, but
 //- then a face can seem to be the right way round when checkMesh says no
-void signedCentres(const polyMeshGen& mesh, vectorField& centres)
+void signedCentres
+(
+    const polyMeshGen& mesh,
+    const vectorField& fCtrs,
+    vectorField& centres
+)
 {
-    const polyMeshGenAddressing& addressing = mesh.addressingData();
-    const vectorField& fCtrs = addressing.faceCentres();
-    const vectorField& fAreas = addressing.faceAreas();
+    const vectorField& fAreas = mesh.addressingData().faceAreas();
     const cellListPMG& cells = mesh.cells();
     const labelList& own = mesh.owner();
 
@@ -278,20 +320,16 @@ void signedCentres(const polyMeshGen& mesh, vectorField& centres)
     }
 }
 
-//- say which patches of the surface have no face in the mesh
-void reportEmptyPatches(const polyMeshGen& mesh, const triSurf& surface)
+//- say which patches have no face in the mesh
+void reportEmptyPatches(const polyMeshGen& mesh)
 {
-    wordHashSet drawn;
-    forAll(surface.patches(), patchI)
-        drawn.insert(surface.patches()[patchI].name());
-
     label nEmpty(0);
     forAll(mesh.boundaries(), patchI)
     {
         const boundaryPatch& bp = mesh.boundaries()[patchI];
         if
         (
-            !drawn.found(bp.patchName()) ||
+            bp.patchName() == "defaultFaces" ||
             returnReduce(bp.patchSize(), sumOp<label>()) > 0
         )
             continue;
@@ -308,10 +346,10 @@ void reportEmptyPatches(const polyMeshGen& mesh, const triSurf& surface)
 void reportFaults(const polyMeshGen& mesh, const dictionary& meshDict)
 {
     const polyMeshGenAddressing& addressing = mesh.addressingData();
-    const vectorField& fCtrs = addressing.faceCentres();
     const vectorField& fAreas = addressing.faceAreas();
-    vectorField cCtrs;
-    signedCentres(mesh, cCtrs);
+    vectorField fCtrs, cCtrs;
+    signedFaceCentres(mesh, fCtrs);
+    signedCentres(mesh, fCtrs, cCtrs);
     const faceListPMG& faces = mesh.faces();
     const pointFieldPMG& points = mesh.points();
     const labelList& own = mesh.owner();
@@ -473,7 +511,7 @@ void reportMesh
             reportMissingPlaces(mesh, surface, meshDict, canKeepCutCells);
     }
 
-    reportEmptyPatches(mesh, surface);
+    reportEmptyPatches(mesh);
     reportFaults(mesh, meshDict);
 }
 
