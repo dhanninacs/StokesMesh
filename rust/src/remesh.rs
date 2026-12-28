@@ -7,7 +7,7 @@ use crate::sizes::Sizes;
 use crate::surface::*;
 use crate::twins::{self, On, Twins};
 use crate::vec3::*;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Clone, Copy, PartialEq, PartialOrd, Debug)]
 pub enum Hold {
@@ -431,6 +431,8 @@ fn trees(list: &[(Surface, f64)]) -> Vec<(Tree<'_>, f64)> {
 }
 
 pub fn remesh(surface: &Surface, wish: &Wish) -> Result<Surface> {
+    let whole = crate::skin::without_needles(surface);
+    let surface = &whole;
     let alike;
     let surface = match wish.same {
         None => surface,
@@ -648,14 +650,21 @@ impl<'a> Guide<'a> {
         let (tree, to_line) = (self.tree, &self.to_line);
         // Split long edges, the longest first
         let (mut least, mut stuck) = (f64::MAX, 0);
-        // Beside a longer edge that has to stay, two others would be split in turn without end, flatter every time
-        let beside_longer = |w: &Work, (a, b): (u32, u32)| {
-            let long = |a: u32, b: u32| dist(w.points[a as usize], w.points[b as usize]);
-            let own = long(a, b);
-            w.on_edge(a, b).iter().any(|t| {
-                let q = w.triangles[*t as usize];
-                (0..3).map(|k| pair(q[k], q[(k + 1) % 3])).any(|e| still.contains(&e) && long(e.0, e.1) > own)
-            })
+        // Beside a longer edge that has to stay, two others would be split in turn without end, flatter every time. So they
+        // stay as well, and then the same holds for those beside them that are shorter yet
+        let free = |w: &Work, long: &mut Vec<(f64, (u32, u32))>| {
+            let of = |(a, b): (u32, u32)| dist(w.points[a as usize], w.points[b as usize]);
+            let mut order: Vec<(f64, (u32, u32))> = long.iter().map(|x| (of(x.1), x.1)).collect();
+            order.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+            let mut stay: HashSet<(u32, u32)> = HashSet::new();
+            for (own, e) in order {
+                let held = |x: (u32, u32)| (still.contains(&x) || stay.contains(&x)) && of(x) > own;
+                let sides = w.on_edge(e.0, e.1).into_iter().map(|t| w.triangles[t as usize]);
+                if sides.flat_map(|q| (0..3).map(move |k| pair(q[k], q[(k + 1) % 3]))).any(held) {
+                    stay.insert(e);
+                }
+            }
+            long.retain(|x| !stay.contains(&x.1));
         };
         loop {
             let edges: Vec<(u32, u32)> = w.edges().into_iter().filter(|e| !still.contains(e)).collect();
@@ -664,11 +673,14 @@ impl<'a> Guide<'a> {
                 let (a, b) = edges[i];
                 let (p, q) = (now.points[a as usize], now.points[b as usize]);
                 let r = dist(p, q) / self.length_of(now, (a, b));
-                (r > 4.0 / 3.0 && now.side(a, b) != On::Follower && !beside_longer(now, (a, b))).then_some((r, (a, b)))
+                (r > 4.0 / 3.0 && now.side(a, b) != On::Follower).then_some((r, (a, b)))
             })
             .into_iter()
             .flatten()
             .collect();
+            if !still.is_empty() {
+                free(w, &mut long);
+            }
             if long.is_empty() || w.points.len() > 20_000_000 {
                 break;
             }

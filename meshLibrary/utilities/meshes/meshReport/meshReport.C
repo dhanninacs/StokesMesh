@@ -238,13 +238,80 @@ void reportMissingPlaces
     }
 }
 
+//- the middle of every cell as checkMesh has it. The mesher's own leaves out
+//- parts of cells that are turned over, which keeps it inside the cell, but
+//- then a face can seem to be the right way round when checkMesh says no
+void signedCentres(const polyMeshGen& mesh, vectorField& centres)
+{
+    const polyMeshGenAddressing& addressing = mesh.addressingData();
+    const vectorField& fCtrs = addressing.faceCentres();
+    const vectorField& fAreas = addressing.faceAreas();
+    const cellListPMG& cells = mesh.cells();
+    const labelList& own = mesh.owner();
+
+    centres.setSize(cells.size());
+    # ifdef USE_OMP
+    # pragma omp parallel for schedule(static)
+    # endif
+    for(label cellI=0;cellI<cells.size();++cellI)
+    {
+        const cell& c = cells[cellI];
+
+        vector guess(vector::zero);
+        forAll(c, fI)
+            guess += fCtrs[c[fI]];
+        guess /= c.size();
+
+        vector moment(vector::zero);
+        scalar volume(0.0);
+        forAll(c, fI)
+        {
+            const label faceI = c[fI];
+            scalar v = fAreas[faceI] & (fCtrs[faceI] - guess);
+            if( own[faceI] != cellI )
+                v = -v;
+            moment += v*(0.75*fCtrs[faceI] + 0.25*guess);
+            volume += v;
+        }
+
+        centres[cellI] = (mag(volume) > VSMALL ? moment/volume : guess);
+    }
+}
+
+//- say which patches of the surface have no face in the mesh
+void reportEmptyPatches(const polyMeshGen& mesh, const triSurf& surface)
+{
+    wordHashSet drawn;
+    forAll(surface.patches(), patchI)
+        drawn.insert(surface.patches()[patchI].name());
+
+    label nEmpty(0);
+    forAll(mesh.boundaries(), patchI)
+    {
+        const boundaryPatch& bp = mesh.boundaries()[patchI];
+        if
+        (
+            !drawn.found(bp.patchName()) ||
+            returnReduce(bp.patchSize(), sumOp<label>()) > 0
+        )
+            continue;
+
+        Info << (nEmpty++ ? ", " : "Without a face in the mesh: ")
+             << bp.patchName();
+    }
+    if( nEmpty )
+        Info << nl << "What helps: smaller cells there, by hand in "
+             << "localRefinement or objectRefinements" << endl;
+}
+
 //- say which faces checkMesh will call wrong
 void reportFaults(const polyMeshGen& mesh, const dictionary& meshDict)
 {
     const polyMeshGenAddressing& addressing = mesh.addressingData();
     const vectorField& fCtrs = addressing.faceCentres();
     const vectorField& fAreas = addressing.faceAreas();
-    const vectorField& cCtrs = addressing.cellCentres();
+    vectorField cCtrs;
+    signedCentres(mesh, cCtrs);
     const faceListPMG& faces = mesh.faces();
     const pointFieldPMG& points = mesh.points();
     const labelList& own = mesh.owner();
@@ -406,6 +473,7 @@ void reportMesh
             reportMissingPlaces(mesh, surface, meshDict, canKeepCutCells);
     }
 
+    reportEmptyPatches(mesh, surface);
     reportFaults(mesh, meshDict);
 }
 

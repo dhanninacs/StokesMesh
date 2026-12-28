@@ -437,10 +437,23 @@ pub fn crossing(surface: &Surface) -> Vec<(u32, u32)> {
             let p = surface.corners(t);
             let (low, high) = bounds(p.into_iter());
             for u in tree.in_box(low, high) {
-                if u as usize <= t || surface.triangles[t].iter().any(|i| surface.triangles[u as usize].contains(i)) {
+                if u as usize <= t {
                     continue;
                 }
                 let q = surface.corners(u as usize);
+                let (own, other) = (surface.triangles[t], surface.triangles[u as usize]);
+                let shared = own.iter().filter(|i| other.contains(i)).count();
+                if shared > 0 {
+                    // With one corner the same, the edge across from it can still go through the other triangle
+                    let across = |a: &[V3; 3], i: &[u32; 3], b: &[V3; 3], j: &[u32; 3]| {
+                        let k = (0..3).find(|k| j.contains(&i[*k])).unwrap();
+                        crosses(a[(k + 1) % 3], a[(k + 2) % 3], b, 1e-6).is_some()
+                    };
+                    if shared == 1 && (across(&p, &own, &q, &other) || across(&q, &other, &p, &own)) {
+                        out.push((t as u32, u));
+                    }
+                    continue;
+                }
                 let through =
                     |a: &[V3; 3], b: &[V3; 3]| (0..3).any(|k| crosses(a[k], a[(k + 1) % 3], b, 1e-9).is_some());
                 if through(&p, &q) || through(&q, &p) {

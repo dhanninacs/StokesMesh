@@ -213,6 +213,18 @@ heat exchanger block with steps of 0.008 to 0.12 mm and a `--length` of 0.4 mm, 
 `fill` took 22 to 50 s instead of 4 to 7 minutes.
 Gaps between separate pieces are for `surface-wrap`.
 
+## A leaky part in a large room
+
+```bash
+stokesmesh surface-wrap all.stl -o wrap.stl --size 0.6 --on motorBike 0.01 --inside 3,3,0.43
+stokesmesh surface-remesh wrap.stl -o even.stl --length 0.6 --on motorBike 0.02 --shortest 0.01
+stokesmesh surface-pinch even.stl -o even.stl --size 0.003
+```
+
+`all.stl` holds the vehicle, however open or overlapping its parts, and the box round it. `--on` wraps the one finely and
+leaves the box coarse; `--growth` says how fast the size grows in between. The result is closed and does not cross itself.
+Solids that the wrap does not follow are named: they lie inside another part, or `--gap` closed the way to them.
+
 ## Cells along a tilted face
 
 ```bash

@@ -375,7 +375,7 @@ impl<'a> Near<'a> {
     }
 
     /// A better place for the point, looked for in steps that get smaller.
-    fn settle(&mut self, hold: &Hold, pass: usize) -> Option<V3> {
+    fn settle(&mut self, hold: &Hold, pass: usize, wide: bool) -> Option<V3> {
         let start = self.work.points[self.point as usize];
         let (folds, sum) = self.cost(start, (usize::MAX, f64::MAX));
         if sum <= 0.0 && folds == 0 {
@@ -396,10 +396,11 @@ impl<'a> Near<'a> {
         self.cost(start, (usize::MAX, f64::MAX));
         let upright = self.upright().min(0.3);
         let mut step = 0.3 * reach / (1.0 + pass as f64 * 0.3);
+        let last = if wide { 0.05 } else { 1e-3 } * reach;
         let mut here = start;
         // A step has to be worth it, or a point creeps along a flat stretch of the cost for ever
         for _ in 0..60 {
-            if step <= 1e-3 * reach || (cost.0 == 0 && cost.1 <= 0.0) {
+            if step <= last || (cost.0 == 0 && cost.1 <= 0.0) {
                 break;
             }
             let mut best = (cost, here);
@@ -630,13 +631,22 @@ fn improve_at(mesh: &Mesh, start: Limits, limits: Limits, passes: usize, held: i
 
     let mut moved: HashSet<u32> = HashSet::new();
     let mut holds: HashMap<u32, Hold> = HashMap::new();
-    for pass in 0..passes {
+    // Points that found no better place, and the cells that have changed since the pass they did so in
+    let mut settled: HashSet<u32> = HashSet::new();
+    let mut fresh: HashSet<u32> = HashSet::new();
+    let (mut pass, mut fewest, mut idle, mut wide) = (0, bad.len(), 0, true);
+    while pass < passes {
         if bad.is_empty() {
             break;
         }
-        // The points of both cells at each bad face, a little inside the limits so that they stay good
+        // The points of both cells at each bad face, a little inside the limits so that they stay good; the first passes
+        // those of the face alone in wide steps, which does most of it in a fraction of the time
         let mut points: BTreeSet<u32> = BTreeSet::new();
         for f in &bad {
+            if wide {
+                points.extend(&mesh.faces[*f as usize]);
+                continue;
+            }
             let sides = [Some(&mesh.owner[*f as usize]), mesh.neighbour.get(*f as usize)];
             for c in sides.into_iter().flatten() {
                 for (f, _) in &w.cells[*c as usize] {
@@ -654,19 +664,25 @@ fn improve_at(mesh: &Mesh, start: Limits, limits: Limits, passes: usize, held: i
                 for (f, _) in sides.into_iter().flatten().flat_map(|c| &w.cells[*c as usize]) {
                     for p in &mesh.faces[*f as usize] {
                         if let Some(Hold::Slides(wall)) = holds.get_mut(p) {
+                            if wall.most < f64::MAX {
+                                settled.remove(p);
+                            }
                             wall.most = f64::MAX;
                         }
                     }
                 }
             }
         }
-        let turns = in_turns(&w, points.into_iter().filter(|p| !matches!(holds[p], Hold::Fixed)));
+        let same = |p: &u32| settled.contains(p) && !w.around.of(*p).iter().any(|c| fresh.contains(c));
+        let todo: Vec<u32> = points.into_iter().filter(|p| !matches!(holds[p], Hold::Fixed) && !same(p)).collect();
+        let turns = in_turns(&w, todo.into_iter());
+        fresh.clear();
         let mut any = false;
         for turn in turns {
             let new = {
                 let (w, holds) = (&w, &holds);
                 par::ranges(turn.len(), 4, |r| {
-                    r.map(|i| Near::new(w, turn[i]).settle(&holds[&turn[i]], pass)).collect::<Vec<_>>()
+                    r.map(|i| Near::new(w, turn[i]).settle(&holds[&turn[i]], pass, wide)).collect::<Vec<_>>()
                 })
             };
             for (p, q) in turn.iter().zip(new.into_iter().flatten()) {
@@ -674,10 +690,19 @@ fn improve_at(mesh: &Mesh, start: Limits, limits: Limits, passes: usize, held: i
                     w.points[*p as usize] = q;
                     w.refresh(*p);
                     moved.insert(*p);
+                    settled.remove(p);
+                    fresh.extend(w.around.of(*p));
                     any = true;
+                } else {
+                    settled.insert(*p);
                 }
             }
         }
+        // The middle of a cell counts for the faces between its neighbours and theirs too
+        let beside = fresh.iter().flat_map(|c| &w.cells[*c as usize]).flat_map(|(f, _)| {
+            [Some(mesh.owner[*f as usize]), mesh.neighbour.get(*f as usize).copied()].into_iter().flatten()
+        });
+        fresh = beside.collect();
         // Only faces of cells that changed can have changed
         let mut look: BTreeSet<u32> = bad.iter().copied().collect();
         for p in &moved {
@@ -686,9 +711,25 @@ fn improve_at(mesh: &Mesh, start: Limits, limits: Limits, passes: usize, held: i
         w.limits = start;
         bad = look.into_iter().filter(|f| w.fault(*f as usize) > 0.0).collect();
         w.limits = limits;
+        if wide {
+            // As long as they settle a tenth of the faces at a time
+            wide = 10 * bad.len() < 9 * fewest;
+            fewest = bad.len();
+            if !wide {
+                settled.clear();
+            }
+            continue;
+        }
         if !any {
             break;
         }
+        // Passes that settle hardly any more faces: on to those that let walls give way, or done
+        (fewest, idle) = if 100 * bad.len() < 97 * fewest { (bad.len(), 0) } else { (fewest, idle + 1) };
+        let half = passes.div_ceil(2);
+        if idle == 3 && pass + 1 >= half {
+            break;
+        }
+        (pass, idle) = if idle == 3 || pass + 1 == half { (half, 0) } else { (pass + 1, idle) };
     }
     let folded = bad.iter().filter(|f| w.folded(&[**f]) > 0).count();
     let mut new = mesh.clone();

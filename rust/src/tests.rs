@@ -508,16 +508,62 @@ fn a_wrap_joins_boxes_that_cross() {
 }
 
 #[test]
+fn triangles_with_a_corner_in_common_can_cross() {
+    // The second one's far edge goes through the first; moved up it does not
+    let mut s = Surface {
+        points: vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.4, 0.2, -0.3], [0.2, 0.4, 0.3]],
+        triangles: vec![[0, 1, 2], [0, 3, 4]],
+        solid: vec![0, 0],
+        names: vec!["a".into()],
+    };
+    assert_eq!(surface::crossing(&s), vec![(0, 1)]);
+    s.points[3][2] = 0.1;
+    assert!(surface::crossing(&s).is_empty());
+}
+
+#[test]
+fn three_corners_on_a_line_are_no_fold() {
+    // A box with a point on one of its edges' lines inside the top, and a triangle without a height up to it that faces
+    // the other way by a rounding error
+    let mut s = skin(1);
+    let top = s.triangles.iter().position(|t| t.iter().all(|p| s.points[*p as usize][2] > 0.999)).unwrap();
+    let [a, b, c] = s.triangles[top];
+    // Its longest edge gets a needle
+    let q = [a, b, c];
+    let k = (0..3).max_by(|i, j| {
+        let long = |i: usize| dist(s.points[q[i] as usize], s.points[q[(i + 1) % 3] as usize]);
+        long(*i).total_cmp(&long(*j))
+    });
+    let (a, b, c) = (q[k.unwrap()], q[(k.unwrap() + 1) % 3], q[(k.unwrap() + 2) % 3]);
+    let m = s.points.len() as u32;
+    let (pa, pb, pc) = (s.points[a as usize], s.points[b as usize], s.points[c as usize]);
+    let at = add(add(pa, mul(sub(pb, pa), 0.4)), mul(sub(pc, pa), -1e-7));
+    s.points.push(at);
+    let solid = s.solid[top];
+    s.triangles[top] = [a, m, c];
+    s.triangles.extend([[m, b, c], [a, b, m]]);
+    s.solid.extend([solid, solid]);
+    closed(&s);
+    assert_eq!(folded::folds(&s).len(), 3, "the needle does not face the wrong way");
+    let flat = folded::without_needles(&s);
+    closed(&flat);
+    assert_eq!(folded::folds(&flat).len(), 0);
+    assert!((flat.volume() - s.volume()).abs() < 1e-6);
+    let even = remesh::remesh(&s, &wish(0.2)).unwrap();
+    assert_eq!(folded::folds(&even).len(), 0);
+}
+
+#[test]
 fn a_wrap_is_finer_round_one_solid() {
     // Two small boxes that cross, in a room fifty times as large. One size for all of it would take 10^9 grid points.
     let room = Surface { points: skin(1).points.iter().map(|p| mul(*p, 50.0)).collect(), ..skin(1) };
     let part = together(&skin(2), &shifted(&skin(2), [0.5, 0.0, 0.3]));
     let mut part = shifted(&part, [20.0, 20.0, 10.0]);
-    part.solid.fill(0);
-    part.names = vec!["part".into()];
+    let solid = room.names.len() as u32;
+    part.solid.fill(solid);
     part.triangles.iter_mut().for_each(|t| t.swap(1, 2));
-    let s = together(&room, &part);
-    let solid = s.names.iter().rposition(|n| n == "part").unwrap() as u32;
+    let mut s = together(&room, &part);
+    s.names.push("part".into());
     let finer = wrap::Finer { on: vec![(solid, 0.05)], growth: 0.3 };
     let inside = Some([5.0, 5.0, 5.0]);
     let e = wrap::wrap(&s, 0.05, &Default::default(), 0.0, inside, None).err().unwrap();
@@ -525,6 +571,10 @@ fn a_wrap_is_finer_round_one_solid() {
     let w = wrap::wrap(&s, 4.0, &finer, 0.0, inside, None).unwrap();
     closed(&w);
     assert_eq!(surface::check(&w).pieces, 2);
+    // Every solid is on it; from the room alone the part is not
+    assert!(wrap::followed(&s, &w, 4.0, &finer).iter().all(|x| *x > 0.6)); // part of the part lies inside itself
+    let empty = wrap::wrap(&room, 4.0, &Default::default(), 0.0, inside, None).unwrap();
+    assert_eq!(wrap::followed(&s, &empty, 4.0, &finer)[solid as usize], 0.0);
     let want = 125_000.0 - (2.0 - 0.5 * 0.7);
     assert!((w.volume() - want).abs() < 0.02, "volume {} instead of {want}", w.volume());
 }
@@ -1502,6 +1552,21 @@ fn blade() -> (Surface, usize) {
     s.names.extend(room.names.clone());
     assert!(blade.volume() < 0.0);
     (s, shift as usize)
+}
+
+#[test]
+fn walls_that_meet_may_have_any_number_of_layers() {
+    assert_eq!(layers::heights(1, 0.01, 0.03), vec![0.03]);
+    // One layer and none next to four: neither ends the program nor leaves a point without a place
+    let s = skin(6);
+    let how = |count: usize| Some(layers::How { count, first: 0.004, total: 0.004 * count as f64 });
+    let walls: Vec<_> = (0..s.names.len()).map(|i| [how(4), how(1), how(3), None, how(2), how(1)][i % 6]).collect();
+    let made = layers::grow(&s, &layers::Wish { held: vec![false; walls.len()], walls }, None).unwrap();
+    assert!(made.points.iter().flatten().all(|x| x.is_finite()));
+    let front = Surface { points: made.points.clone(), triangles: made.triangles.clone(), solid: vec![0; made.triangles.len()], names: vec!["front".into()] };
+    assert!(surface::crossing(&front).is_empty());
+    let high = made.layers.unwrap().high();
+    assert_eq!((high.iter().min(), high.iter().max()), (Some(&1), Some(&4)));
 }
 
 #[test]

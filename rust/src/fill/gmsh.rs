@@ -123,7 +123,14 @@ pub fn flat(folder: &Path, program: &str, script: &str, points: &mut Vec<V3>, us
 }
 
 fn errors(text: &str) -> String {
-    let lines: Vec<&str> = text.lines().filter(|l| l.contains("Error") && !l.contains("Reproducible")).take(3).collect();
+    // Without the colours meant for a terminal, and the lines that only frame the others
+    let plain = |l: &str| {
+        let parts = l.split('\u{1b}').enumerate();
+        let text: String = parts.map(|(i, p)| if i == 0 { p } else { p.split_once('m').map_or("", |x| x.1) }).collect();
+        text.trim().to_string()
+    };
+    let lines = text.lines().filter(|l| l.contains("Error") && !l.contains("Reproducible")).map(plain);
+    let lines: Vec<String> = lines.filter(|l| !l.trim_start_matches("Error").trim_matches([' ', ':', '-']).is_empty()).take(3).collect();
     if lines.is_empty() { "see its log".to_string() } else { lines.join("; ") }
 }
 

@@ -26,6 +26,13 @@ python3 tests/run_features.py parts features            # every feature, or name
 cargo test --release --manifest-path rust/Cargo.toml    # the stokesmesh tool
 ```
 
+```bash
+python3 tests/run_benchmarks.py work --against docs/benchmarks    # the shapes other meshers are shown with; --list names them
+```
+
+`run_benchmarks.py` meshes the tutorials' shapes in several ways, all asked for the same lengths and layers, and fails when one
+that passed `checkMesh` no longer does or its size changed by more than 15 %. `--save docs/benchmarks` records new figures.
+
 `run_features.py` has one small case per feature and measures the result in the finished mesh: the height of the first
 layer, the cells across a gap, the volume of a swept body.
 

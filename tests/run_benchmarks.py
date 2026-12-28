@@ -4,7 +4,7 @@
     python3 tests/run_benchmarks.py work --list
     python3 tests/run_benchmarks.py work motorBike elbow --ways hexcore poly-hexcore
     python3 tests/run_benchmarks.py work --against docs/benchmarks          # everything, and fail where it got worse
-    python3 tests/run_benchmarks.py work motorBike --save docs/benchmarks
+    python3 tests/run_benchmarks.py work motorBike --save docs/benchmarks   # and docs/BENCHMARKS.md, the table of all
 
 The shapes come from `tutorials/` here and from OpenFOAM's own tutorials ($FOAM_TUTORIALS, or --openfoam <folder>); none is
 copied into this repository. Every way of meshing a shape is asked for the same lengths and the same layers. `tutorial` is
@@ -87,6 +87,8 @@ class Case:
     layers: tuple = (5, 0.15, 1.2)  # how many, the first one's height as a share of the length there, ratio
     clean: tuple = ()  # words for surface-clean
     wrap: tuple = ()  # words for surface-wrap: for shapes that leak or run through each other
+    shortest: float = 0.0  # no edge below this, however the surface bends
+    pinch: float = 0.0  # steps and slivers up to this are closed
     largest: float = 0.0
     tutorial: tuple = ()  # the programs its Allrun has
     note: str = ""
@@ -122,30 +124,31 @@ CASES = {
                   tutorial=("cartesianMesh", "improveSymmetryPlanes"), note="a curved pipe on a symmetry plane"),
     "ship5415": Case(CFMESH + "ship5415Octree",
                      lambda f: turned(read(f("5415Joined1.stl"))) | room((-3309, -900, -497), (14690, 900, 1003)), 150, {"HULL": 30}, "HULL",
-                     wrap=("--size", 15, "--inside", "-2000,0,0"),
+                     wrap=("--size", 150, "--on", "HULL", 15, "--inside", "-2000,0,0"),
                      tutorial=("surfaceFeatureEdges 5415Joined2.stl 5415Joined3.ftr", "cartesianMesh"),
                      note="the DTMB 5415 warship; its surface has open edges and crossings"),
     "cutCube": Case("tetMesh/cutCubeOctree", lambda f: read(f("geom1.stl")), 0.1, {"patch0000": 0.05, "patch0007": 0.05},
                     ",".join(f"patch000{i}" for i in range(9)), tutorial=("tetMesh",), note="a cube with a corner cut out"),
     "socket": Case("tetMesh/socketOctree", lambda f: read(f("socket.fms")), 4.5, {}, "", tutorial=("tetMesh",), note="a socket"),
-    "flange": Case("mesh/snappyHexMesh/flange", lambda f: read(f("flange.stl")), 0.0012, {}, "", tutorial=("snappyHexMesh",),
+    "flange": Case("mesh/snappyHexMesh/flange", lambda f: read(f("flange.stl")), 0.0006, {}, "", tutorial=("snappyHexMesh",),
                    note="a flange with a bolt circle"),
     "motorBike": Case("incompressibleFluid/motorBike/motorBike",
                       lambda f: turned(one(read(f("motorBike.obj")), "motorBike")) | room((-5, -4, 0), (15, 4, 8), z0="ground"), 0.6,
-                      {"motorBike": 0.02, "ground": 0.3}, "motorBike", wrap=("--size", 0.01, "--inside", "3,3,0.43"),
+                      {"motorBike": 0.02, "ground": 0.3}, "motorBike", wrap=("--size", 0.6, "--on", "motorBike", 0.01, "--inside", "3,3,0.43"), shortest=0.01, pinch=0.003, layers=(3, 0.1, 1.2),
                       tutorial=("snappyHexMesh",), note="motorbike and rider: open, overlapping parts"),
     "drivaer": Case("incompressibleFluid/drivaerFastback",
                     lambda f: turned(one(read(f("body.obj")), "body") | read(f("frontWheels.obj")) | read(f("rearWheels.obj")))
                     | room((-6, -4, 0), (12, 4, 5), z0="ground"), 0.5, {"body": 0.04, "frontWheels": 0.03, "rearWheels": 0.03, "ground": 0.3},
-                    "body,frontWheels,rearWheels", wrap=("--size", 0.015, "--inside", "0,0,3"), tutorial=("snappyHexMesh",),
+                    "body,frontWheels,rearWheels", wrap=("--size", 0.5, "--on", "body", 0.015, "--on", "frontWheels", 0.015, "--on", "rearWheels", 0.015,
+                                                           "--inside", "0,0,3"), shortest=0.01, pinch=0.004, tutorial=("snappyHexMesh",),
                     note="the DrivAer fastback car on its wheels"),
     "DTCHull": Case("incompressibleVoF/DTCHull",
                     lambda f: turned(one(read(f("DTC-scaled.stl")), "hull")) | room((-6, -4, -3), (12, 4, 2)), 0.4, {"hull": 0.03}, "hull",
-                    wrap=("--size", 0.012, "--inside", "-3,0,0"), tutorial=("snappyHexMesh",), note="the Duisburg container ship"),
+                    wrap=("--size", 0.4, "--on", "hull", 0.012, "--inside", "-3,0,0"), tutorial=("snappyHexMesh",), note="the Duisburg container ship"),
     "propeller": Case("incompressibleFluid/propeller",
                       lambda f: turned(read(f("propeller.obj"))) | read(f("propeller-outerCylinder.obj")), 0.04,
                       {"propellerTip": 0.003, "propellerStem": 0.005}, "propellerTip,propellerStem",
-                      wrap=("--size", 0.0015, "--inside", "0.2,-0.4,0"), tutorial=("snappyHexMesh",),
+                      wrap=("--size", 0.02, "--on", "propellerTip", 0.0015, "--on", "propellerStem", 0.0015, "--inside", "0.2,-0.4,0"), tutorial=("snappyHexMesh",),
                       note="a ship's propeller in a cylinder; the shaft leaves through its end"),
     "cyclone": Case("incompressibleDenseParticleFluid/cyclone", lambda f: one(read(f("cyclone.stl")), "walls"), 0.03, {}, "walls",
                     clean=("--holes", 0.31), tutorial=("snappyHexMesh",),
@@ -157,11 +160,11 @@ CASES = {
                         note="a stirred vessel: shaft, turbines, sparger and thin baffles run through each other"),
     "buildings": Case("incompressibleFluid/windAroundBuildings",
                       lambda f: turned(one(read(f("buildings.obj")), "buildings")) | room((-20, -20, 0), (330, 230, 140), z0="ground"), 20,
-                      {"buildings": 3, "ground": 8}, "buildings,ground", wrap=("--size", 1.5, "--inside", "1,1,100"),
+                      {"buildings": 3, "ground": 8}, "buildings,ground", wrap=("--size", 20, "--on", "buildings", 1.5, "--inside", "1,1,100"),
                       tutorial=("snappyHexMesh",), note="a block of buildings, standing on the ground"),
     "terrain": Case("incompressibleFluid/turbineSiting",
                     lambda f: read(f("terrain.stl")) | room((581321, 4785080, 930), (582290, 4786070, 1465)), 60, {"patch0": 15}, "patch0",
-                    wrap=("--size", 8, "--inside", "581770,4785800,1300"), tutorial=("snappyHexMesh",),
+                    wrap=("--size", 60, "--on", "patch0", 8, "--inside", "581770,4785800,1300"), tutorial=("snappyHexMesh",),
                     note="hills at map coordinates of millions of metres"),
 }
 
@@ -220,7 +223,11 @@ class Bench:
                 if out[verb]["exit"] == 0:
                     out[verb] |= self.look(home, last)
         words = [w for solid, length in case.on.items() for w in ("--on", solid, length)]
+        words += ["--shortest", case.shortest] if case.shortest else []
         out["even"] = self.step(home, "log.even", "stokesmesh", "surface-remesh", last, "-o", "even.stl", "--length", case.length, *words)
+        if out["even"]["exit"] == 0 and case.pinch:
+            done = self.step(home, "log.pinch", "stokesmesh", "surface-pinch", "even.stl", "-o", "even.stl", "--size", case.pinch)
+            out["even"] |= {"exit": done["exit"], "seconds": round(out["even"]["seconds"] + done["seconds"], 1)}
         if out["even"]["exit"] == 0:
             out["even"] |= self.look(home, "even.stl")
         return out
@@ -258,7 +265,15 @@ class Bench:
         (at / "system/meshDict").write_text(
             HEAD % "meshDict" + f'surfaceFile "part.fms";\nmaxCellSize {case.largest or 4 * case.length};\nboundaryCellSize {case.length};\n'
             f"localRefinement {{ {finer} }}\nboundaryLayers {{ patchBoundaryLayers {{ {layers} }} }}\n")
-        return at, self.step(at, "log.mesh", "cartesianMesh")
+        done = self.step(at, "log.mesh", "cartesianMesh")
+        if done["exit"] == 0:
+            for wall in filter(None, case.walls.split(",")):
+                self.step(at, "log.type", "stokesmesh", "patch-type", ".", wall, "wall")
+            if "stokesmesh improve" in (at / "log.mesh").read_text(errors="replace"):
+                # As its log says to
+                more = self.step(at, "log.improve", "stokesmesh", "improve", ".")
+                done |= {"improved_in": more["seconds"], "seconds": round(done["seconds"] + more["seconds"], 1)}
+        return at, done
 
     def tutorial(self, name, case, way):
         """The case as it is shipped. OpenFOAM's are run by its own Allrun steps, on one core."""
@@ -294,7 +309,7 @@ class Bench:
             "non_orthogonality": get(r"non-orthogonality Max: ([\d.]+)"),
             "average": get(r"average: ([\d.]+)"),
             "skewness": get(r"[Ss]kewness = ([\d.e+-]+)"),
-            "volume": get(r"[Tt]otal volume = ([\d.e+-]+)"),
+            "volume": (get(r"[Tt]otal volume = ([\d.e+-]+)") or "").rstrip("."),
         }
         if walls and out["cells"]:
             self.step(at, "log.layers", "stokesmesh", "layers-seen", ".", "--json")
@@ -335,6 +350,44 @@ def worse(new, old):
         if was.get("cells") and now.get("cells") and abs(now["cells"] / was["cells"] - 1) > 0.15:
             out.append(f"{way}: {was['cells']} cells, now {now['cells']}")
     return out
+
+
+def table(folder):
+    """All the benchmarks in one page."""
+    out = [
+        "# Benchmarks", "",
+        "The shapes that cfMesh and snappyHexMesh are shown with, meshed by StokesMesh. No official set exists; these are the ones their own",
+        "tutorials ship. `tests/run_benchmarks.py` made this page and `docs/benchmarks/`, which has every number behind it. `tutorial` is the",
+        "shape's own mesher with the settings it comes with, for scale: it has other cells and other layers, so it is no race. *Layers* is how",
+        "much of the walls' faces has them. Times are of the volume mesh alone.", "",
+        "| Shape | Mesh | Cells | Seconds | Worst angle | Skewness | Layers | `checkMesh`'s verdict |",
+        "|---|---|--:|--:|--:|--:|--:|---|",
+    ]
+    hosts, surfaces = set(), []
+    for path in sorted(folder.glob("*.json"), key=lambda p: list(CASES).index(p.stem) if p.stem in CASES else 99):
+        case = json.loads(path.read_text())
+        hosts.add(case["host"])
+        name = f"**{case['case']}**: {case['what']}"
+        for way, r in case["ways"].items():
+            walls = [w for w in r.get("layers", []) if isinstance(w, dict)]
+            faces = sum(w["faces"] for w in walls)
+            covered = f"{100 * sum(w['covered'] * w['faces'] for w in walls) / faces:.0f} %" if faces else ""
+            check = r.get("check")
+            verdict = "OK" if check == "OK" else "; ".join(check) if isinstance(check, list) else r.get("said") or f"ended with {r['exit']}"
+            what = way + (", then `improve`" if "improved_in" in r else "")
+            out.append(f"| {name} | {what} | {r.get('cells', 0):,} | {r.get('seconds', 0):g} | {float(r.get('non_orthogonality') or 0):.0f} | "
+                       f"{float(r.get('skewness') or 0):.1f} | {covered} | {verdict[:160].replace('|', '/')} |")
+            name = ""
+        s = case.get("surface")
+        if s:
+            took = sum(v.get("seconds", 0) for v in s.values())
+            raw, even = s["raw"], s["even"]
+            surfaces.append(f"| {case['case']} | {raw.get('triangles') or 0:,} | {raw.get('open_edges')} | {raw.get('crossings')} | "
+                            f"{'wrapped' if 'wrap' in s else 'holes closed' if 'clean' in s else ''} | {even.get('triangles') or 0:,} | {took:g} |")
+    out += ["", "## The surfaces first", "", "What each shape came with, and what it took to get an even surface mesh from it.", "",
+            "| Shape | Triangles | Open edges | Crossings | Mended | Even triangles | Seconds |", "|---|--:|--:|--:|---|--:|--:|", *surfaces,
+            "", "Measured on: " + "; ".join(sorted(hosts)) + "."]
+    folder.with_name("BENCHMARKS.md").write_text("\n".join(out) + "\n", encoding="utf-8")
 
 
 def main():
@@ -381,6 +434,8 @@ def main():
                 shutil.rmtree(path, ignore_errors=True)
             for path in (a.work / name).glob("*.stl"):
                 path.unlink()
+    if a.save:
+        table(a.save)
     print("\n".join(["Worse than the benchmark:", *bad]) if bad else "Nothing worse than the benchmark" if a.against else "Done")
     return 1 if bad else 0
 

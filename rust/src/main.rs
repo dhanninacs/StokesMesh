@@ -663,7 +663,11 @@ fn run() -> Result<()> {
             std::process::exit(0)
         }
         "layers-seen" => {
-            println!("{}", layered::report(&mesh, json).trim_end());
+            let text = layered::report(&mesh, json);
+            if json && text == "[]" {
+                eprintln!("No patch of this mesh is of type wall; set it with patch-type");
+            }
+            println!("{}", text.trim_end());
             Ok(())
         }
         "advise" => {
@@ -1233,7 +1237,15 @@ fn on_surface(command: &str, args: &Args) -> Result<()> {
                 Ok((which as u32, number("--on", l)?))
             });
             let finer = wrap::Finer { on: on.collect::<Result<_>>()?, growth: args.number("--growth", 0.3)? };
-            return write(&wrap::wrap(&s, h, &finer, gap, args.point("--inside")?, only)?);
+            let new = wrap::wrap(&s, h, &finer, gap, args.point("--inside")?, only)?;
+            let followed = wrap::followed(&s, &new, h, &finer);
+            for (name, share) in s.names.iter().zip(followed).filter(|x| x.1 < 0.5) {
+                println!(
+                    "Left out: the wrap follows {:.0} % of {name}. It lies inside another part, or behind a covered gap (--gap)",
+                    100.0 * share
+                );
+            }
+            return write(&new);
         }
         "surface-pinch" => {
             let (new, said) = pinch::pinch(&s, size("--size")?, args.number("--angle", 30.0)?);

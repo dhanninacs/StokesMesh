@@ -6,6 +6,7 @@
 //! Transactions on Graphics 21, 2002).
 
 use crate::mesh::Result;
+use crate::fill::par;
 use crate::surface::*;
 use crate::vec3::*;
 use std::cmp::Reverse;
@@ -354,6 +355,39 @@ pub fn wrap(
         return Err("Nothing is left to wrap at this size".into());
     }
     Ok(out)
+}
+
+/// How much of each solid's area the wrap follows, 0 to 1. A solid can be out of its reach: behind a gap that was
+/// covered, or inside another one.
+pub fn followed(surface: &Surface, wrapped: &Surface, size: f64, finer: &Finer) -> Vec<f64> {
+    const SAMPLES: usize = 2000;
+    let tree = Tree::new(wrapped);
+    let mut of: Vec<Vec<u32>> = vec![vec![]; surface.names.len()];
+    for (t, s) in surface.solid.iter().enumerate() {
+        of[*s as usize].push(t as u32);
+    }
+    let share = |(solid, list): (usize, &Vec<u32>)| {
+        let area: Vec<f64> = list.iter().map(|t| norm(surface.area(*t as usize))).collect();
+        let step = area.iter().sum::<f64>() / SAMPLES as f64;
+        if step <= 0.0 {
+            return 1.0;
+        }
+        // Points spread evenly over the area, in the order of the triangles
+        let (mut at, mut done) = (vec![], 0.0);
+        for (t, a) in list.iter().zip(&area) {
+            let [p, q, r] = surface.corners(*t as usize);
+            while (at.len() as f64 + 0.5) * step < done + a {
+                let k = at.len() as f64;
+                let (u, v) = ((0.754_877_666 * k).fract().sqrt(), (0.569_840_291 * k).fract());
+                at.push(add(mul(p, 1.0 - u), add(mul(q, u * (1.0 - v)), mul(r, u * v))));
+            }
+            done += a;
+        }
+        let h = finer.on.iter().find(|x| x.0 as usize == solid).map_or(size, |x| x.1.min(size));
+        let near = par::map(at.len(), |i| tree.any_within(at[i], 1.5 * h));
+        near.iter().filter(|x| **x).count() as f64 / at.len().max(1) as f64
+    };
+    of.iter().enumerate().map(share).collect()
 }
 
 /// Solve a symmetric 3 x 3 system in the directions that matter, leaving the others alone.

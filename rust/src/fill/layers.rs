@@ -6,6 +6,7 @@
 
 use super::par;
 use crate::mesh::Result;
+use crate::skin::folds;
 use crate::remesh::{Guide, Hold, Work};
 use crate::surface::*;
 use crate::twins::{self, Twins};
@@ -666,6 +667,7 @@ pub fn grow(surface: &Surface, wish: &Wish, same: Option<(u32, u32)>) -> Result<
     even(&mut share);
     let mut kept = Kept { steps: vec![], levels: vec![wall.clone()], sound: 0 };
     let mut last: Vec<f64> = vec![];
+    let folded_before = !folds(surface).is_empty();
     for round in 0.. {
         let steps: Vec<Vec<f64>> = par::map(share.len(), |c| match last.get(c) {
             Some(s) if *s == share[c] => kept.steps[c].clone(),
@@ -711,12 +713,21 @@ pub fn grow(surface: &Surface, wish: &Wish, same: Option<(u32, u32)>) -> Result<
                 solid: vec![0; front.triangles.len()],
                 names: vec![String::new()],
             };
-            for (a, b) in crossing(&whole) {
-                for t in [a, b] {
-                    if let From::Layer(j) = front.from[t as usize] {
-                        bad.extend(zone.triangles[j as usize]);
-                    }
+            let folded = if folded_before { vec![] } else { folds(&whole) };
+            for (a, b) in crossing(&whole).into_iter().chain(folded) {
+                let of = |t: u32| match front.from[t as usize] {
+                    From::Layer(j) => Some(zone.triangles[j as usize]),
+                    _ => None,
+                };
+                let own: Vec<u32> = [a, b].into_iter().filter_map(of).flatten().collect();
+                if !own.is_empty() {
+                    bad.extend(own);
+                    continue;
                 }
+                // Two of an opening's own triangles: it had to make way for the layers that slide along it beside there
+                let at = mean(whole.corners(a as usize));
+                let slide = (0..share.len()).filter(|c| share[*c] > 0.0 && !zone.slides[*c].is_empty());
+                bad.extend(slide.min_by(|x, y| dist(wall[*x], at).total_cmp(&dist(wall[*y], at))).map(|c| c as u32));
             }
             made = Some(front);
         }
@@ -766,6 +777,50 @@ pub fn grow(surface: &Surface, wish: &Wish, same: Option<(u32, u32)>) -> Result<
     unreachable!()
 }
 
+/// Points of the openings near enough to the layers' rim for their triangles to make way: as far as it moves and half as
+/// far again, and a few triangles more.
+fn reached(
+    surface: &Surface,
+    levels: &[Vec<V3>],
+    feet: &[u32],
+    rim: &BTreeSet<(u32, u32)>,
+    on: &(dyn Fn(usize) -> bool + Sync),
+) -> Vec<bool> {
+    let mut next: Vec<Vec<u32>> = vec![vec![]; surface.points.len()];
+    for t in (0..surface.triangles.len()).filter(|t| !on(*t)) {
+        let q = surface.triangles[t];
+        for k in 0..3 {
+            next[q[k] as usize].push(q[(k + 1) % 3]);
+            next[q[(k + 1) % 3] as usize].push(q[k]);
+        }
+    }
+    let long = |a: u32, b: u32| dist(surface.points[a as usize], surface.points[b as usize]);
+    let moving: BTreeSet<u32> = rim.iter().flat_map(|e| [e.0, e.1]).collect();
+    let mut left = vec![0.0f64; surface.points.len()];
+    let mut heap = std::collections::BinaryHeap::new();
+    // How much further it may go from each point, the furthest first
+    let rank = |x: f64| x.to_bits();
+    for (c, p) in feet.iter().enumerate().filter(|(_, p)| moving.contains(p)) {
+        let list = &next[*p as usize];
+        let edge = list.iter().map(|q| long(*p, *q)).sum::<f64>() / list.len().max(1) as f64;
+        left[*p as usize] = 1.5 * dist(levels[levels.len() - 1][c], levels[0][c]) + 4.0 * edge;
+        heap.push((rank(left[*p as usize]), *p));
+    }
+    while let Some((far, p)) = heap.pop() {
+        if far != rank(left[p as usize]) {
+            continue;
+        }
+        for q in &next[p as usize] {
+            let there = left[p as usize] - long(p, *q);
+            if there > left[*q as usize] {
+                left[*q as usize] = there;
+                heap.push((rank(there), *q));
+            }
+        }
+    }
+    left.into_iter().map(|x| x > 0.0).collect()
+}
+
 /// The front of the layers with the openings' triangles moved out of their way.
 fn close(
     surface: &Surface,
@@ -794,11 +849,12 @@ fn close(
     let mut from: Vec<From> = (0..triangles.len() as u32).map(From::Layer).collect();
 
     // Only pieces of opening that the layers reach have to change
+    let reached = if zone.tied.is_some() { vec![true; surface.points.len()] } else { reached(surface, levels, feet, rim, on) };
     let mut part = Surface { points: surface.points.clone(), names: surface.names.clone(), ..Default::default() };
     let mut fixed: BTreeSet<(u32, u32)> = BTreeSet::new();
     for t in (0..surface.triangles.len()).filter(|t| !on(*t)) {
         let (q, s) = (surface.triangles[t], surface.solid[t]);
-        if held[s as usize] {
+        if held[s as usize] || !q.iter().any(|p| reached[*p as usize]) {
             triangles.push(q);
             from.push(From::Patch(s));
             fixed.extend((0..3).map(|k| (q[k].min(q[(k + 1) % 3]), q[k].max(q[(k + 1) % 3]))));
