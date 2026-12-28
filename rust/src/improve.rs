@@ -7,6 +7,9 @@ use crate::mesh::*;
 use crate::vec3::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+pub mod small;
+pub mod whole;
+
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
     /// Degrees between the line joining two cells and their common face's normal.
@@ -135,6 +138,8 @@ struct Work<'a> {
     centre: Vec<V3>,
     volume: Vec<f64>,
     limits: Limits,
+    /// What makes the whole better, when that is asked for and not only the faults.
+    whole: Option<whole::Goal>,
 }
 
 impl<'a> Work<'a> {
@@ -148,6 +153,7 @@ impl<'a> Work<'a> {
             centre: g.cell_centre.clone(),
             volume: g.cell_volume.clone(),
             limits,
+            whole: None,
         }
     }
 
@@ -209,6 +215,29 @@ impl<'a> Work<'a> {
     /// Folds count before all else: a cell turned right over can look better by its angles than one that is nearly flat.
     fn cost(&self, faces: &[u32]) -> (usize, f64) {
         (self.folded(faces), faces.iter().map(|f| self.fault(*f as usize)).sum())
+    }
+
+    /// The cost of two neighbours with the cells round them, as they are and as one cell.
+    fn together(&mut self, c: u32, n: u32) -> (Cost, Cost) {
+        let w = self;
+        let mine: BTreeSet<u32> = w.cells[c as usize].iter().map(|x| x.0).collect();
+        let theirs: BTreeSet<u32> = w.cells[n as usize].iter().map(|x| x.0).collect();
+        let all: Vec<u32> = mine.union(&theirs).copied().collect();
+        let before = w.cost(&all);
+        let kept = [w.centre[c as usize], w.centre[n as usize]];
+        let sizes = [w.volume[c as usize], w.volume[n as usize]];
+        let whole = std::mem::take(&mut w.cells[c as usize]);
+        w.cells[c as usize] =
+            whole.iter().chain(&w.cells[n as usize]).filter(|x| !(mine.contains(&x.0) && theirs.contains(&x.0))).copied().collect();
+        let (centre, volume) = w.cell(c);
+        w.cells[c as usize] = whole;
+        (w.centre[c as usize], w.centre[n as usize]) = (centre, centre);
+        (w.volume[c as usize], w.volume[n as usize]) = (volume, volume);
+        let left: Vec<u32> = mine.symmetric_difference(&theirs).copied().collect();
+        let after = w.cost(&left);
+        [w.centre[c as usize], w.centre[n as usize]] = kept;
+        [w.volume[c as usize], w.volume[n as usize]] = sizes;
+        (before, after)
     }
 }
 
@@ -278,7 +307,7 @@ impl<'a> Near<'a> {
         for (cell, middle) in self.cells.iter().zip(&self.middle) {
             sum += flat(cell.iter().map(|(f, _)| norm(self.shape[*f as usize].1)).sum(), middle.1);
         }
-        for ((f, sides, _), shape) in self.faces.iter().zip(&self.shape) {
+        for ((f, sides, on), shape) in self.faces.iter().zip(&self.shape) {
             let [own, other] = sides.map(|s| match s {
                 Side::Here(i) => Some(self.middle[i as usize]),
                 Side::There(c, v) => Some((c, v)),
@@ -291,6 +320,9 @@ impl<'a> Near<'a> {
             }
             let corners = || self.work.mesh.faces[*f as usize].iter().map(|p| at(*p));
             sum += fault(&self.work.limits, *shape, own.unwrap(), other, corners);
+            if let Some(goal) = &self.work.whole {
+                sum += goal.of(*shape, own.unwrap(), other, *on, corners);
+            }
             if folds > enough.0 || (folds == enough.0 && sum > enough.1) {
                 break;
             }
@@ -442,6 +474,89 @@ pub fn nearest_of(triangles: &[[V3; 3]], p: V3) -> V3 {
     triangles.iter().map(|t| nearest_on(t, p)).min_by(|a, b| dist(*a, p).total_cmp(&dist(*b, p))).unwrap_or(p)
 }
 
+/// The faces on the boundary round each of its points.
+struct Rim {
+    on: HashMap<u32, Vec<u32>>,
+}
+
+impl Rim {
+    fn new(mesh: &Mesh) -> Rim {
+        let mut on: HashMap<u32, Vec<u32>> = HashMap::new();
+        for f in mesh.n_internal()..mesh.faces.len() {
+            for p in &mesh.faces[f] {
+                on.entry(*p).or_default().push(f as u32);
+            }
+        }
+        Rim { on }
+    }
+
+    fn hold(&self, mesh: &Mesh, g: &Geometry, p: u32, held: &impl Fn(&Patch) -> bool) -> Hold {
+        let on = &self.on;
+        let Some(faces) = on.get(&p) else { return Hold::Free };
+        let patch = mesh.patch_of(faces[0] as usize);
+        let n = unit(g.face_area[faces[0] as usize]);
+        let smooth = faces
+            .iter()
+            .all(|f| mesh.patch_of(*f as usize) == patch && dot(unit(g.face_area[*f as usize]), n) > 0.9);
+        if held(&mesh.patches[patch]) || !smooth {
+            return Hold::Fixed;
+        }
+        let mut ring: BTreeSet<u32> = faces.iter().copied().collect();
+        for f in faces {
+            for q in &mesh.faces[*f as usize] {
+                ring.extend(on[q].iter().filter(|f| mesh.patch_of(**f as usize) == patch));
+            }
+        }
+        let mut triangles = vec![];
+        for f in ring {
+            let f = &mesh.faces[f as usize];
+            let at = |i: usize| mesh.points[f[i % f.len()] as usize];
+            if f.len() == 3 {
+                triangles.push([at(0), at(1), at(2)]);
+            } else {
+                let m = mean((0..f.len()).map(at));
+                triangles.extend((0..f.len()).map(|i| [at(i), at(i + 1), m]));
+            }
+        }
+        Hold::Slides(triangles)
+    }
+}
+
+/// In turns: points of one turn have no cell in common that either changes, so they can move at the same time.
+fn in_turns(w: &Work, points: impl Iterator<Item = u32>) -> Vec<Vec<u32>> {
+    let mut turns: Vec<Vec<u32>> = vec![];
+    let (mut change, mut look) = (vec![0u128; w.cells.len()], vec![0u128; w.cells.len()]);
+    let mut wide: Vec<u32> = vec![];
+    for p in points {
+        let own = w.around.of(p);
+        wide.clear();
+        wide.extend(own);
+        for c in own {
+            for (f, _) in &w.cells[*c as usize] {
+                wide.push(w.mesh.owner[*f as usize]);
+                wide.extend(w.mesh.neighbour.get(*f as usize));
+            }
+        }
+        let used = wide.iter().fold(0, |s, c| s | change[*c as usize]) | own.iter().fold(0, |s, c| s | look[*c as usize]);
+        // More turns than there are bits do not happen in practice; a point left out has the next pass
+        let turn = used.trailing_ones() as usize;
+        if turn > 127 {
+            continue;
+        }
+        if turns.len() <= turn {
+            turns.resize(turn + 1, vec![]);
+        }
+        turns[turn].push(p);
+        for c in own {
+            change[*c as usize] |= 1 << turn;
+        }
+        for c in &wide {
+            look[*c as usize] |= 1 << turn;
+        }
+    }
+    turns
+}
+
 pub struct Outcome {
     pub mesh: Mesh,
     pub bad_before: usize,
@@ -472,41 +587,8 @@ fn improve_at(mesh: &Mesh, start: Limits, limits: Limits, passes: usize, held: i
     w.limits = limits;
     w.cells = mesh.cells();
     w.around = Around::new(mesh, &w.cells);
-    let mut on: HashMap<u32, Vec<u32>> = HashMap::new();
-    for f in mesh.n_internal()..mesh.faces.len() {
-        for p in &mesh.faces[f] {
-            on.entry(*p).or_default().push(f as u32);
-        }
-    }
-    let hold = |p: u32| -> Hold {
-        let Some(faces) = on.get(&p) else { return Hold::Free };
-        let patch = mesh.patch_of(faces[0] as usize);
-        let n = unit(g.face_area[faces[0] as usize]);
-        let smooth = faces
-            .iter()
-            .all(|f| mesh.patch_of(*f as usize) == patch && dot(unit(g.face_area[*f as usize]), n) > 0.9);
-        if held(&mesh.patches[patch]) || !smooth {
-            return Hold::Fixed;
-        }
-        let mut ring: BTreeSet<u32> = faces.iter().copied().collect();
-        for f in faces {
-            for q in &mesh.faces[*f as usize] {
-                ring.extend(on[q].iter().filter(|f| mesh.patch_of(**f as usize) == patch));
-            }
-        }
-        let mut triangles = vec![];
-        for f in ring {
-            let f = &mesh.faces[f as usize];
-            let at = |i: usize| mesh.points[f[i % f.len()] as usize];
-            if f.len() == 3 {
-                triangles.push([at(0), at(1), at(2)]);
-            } else {
-                let m = mean((0..f.len()).map(at));
-                triangles.extend((0..f.len()).map(|i| [at(i), at(i + 1), m]));
-            }
-        }
-        Hold::Slides(triangles)
-    };
+    let rim = Rim::new(mesh);
+    let hold = |p: u32| rim.hold(mesh, &g, p, &held);
 
     let mut moved: HashSet<u32> = HashSet::new();
     let mut holds: HashMap<u32, Hold> = HashMap::new();
@@ -527,39 +609,7 @@ fn improve_at(mesh: &Mesh, start: Limits, limits: Limits, passes: usize, held: i
         for p in &points {
             holds.entry(*p).or_insert_with(|| hold(*p));
         }
-        // In turns: points of one turn have no cell in common that either changes, so they can move at the same time
-        let mut turns: Vec<Vec<u32>> = vec![];
-        let (mut change, mut look): (HashMap<u32, u128>, HashMap<u32, u128>) = Default::default();
-        for p in points {
-            if matches!(holds[&p], Hold::Fixed) {
-                continue;
-            }
-            let own = w.around.of(p);
-            let mut wide: Vec<u32> = own.to_vec();
-            for c in own {
-                for (f, _) in &w.cells[*c as usize] {
-                    wide.push(mesh.owner[*f as usize]);
-                    wide.extend(mesh.neighbour.get(*f as usize));
-                }
-            }
-            let of = |m: &HashMap<u32, u128>, c: &u32| m.get(c).copied().unwrap_or(0);
-            let used = wide.iter().fold(0, |s, c| s | of(&change, c)) | own.iter().fold(0, |s, c| s | of(&look, c));
-            // More turns than there are bits do not happen in practice; a point left out has the next pass
-            let turn = used.trailing_ones() as usize;
-            if turn > 127 {
-                continue;
-            }
-            if turns.len() <= turn {
-                turns.resize(turn + 1, vec![]);
-            }
-            turns[turn].push(p);
-            for c in own {
-                *change.entry(*c).or_default() |= 1 << turn;
-            }
-            for c in &wide {
-                *look.entry(*c).or_default() |= 1 << turn;
-            }
-        }
+        let turns = in_turns(&w, points.into_iter().filter(|p| !matches!(holds[p], Hold::Fixed)));
         let mut any = false;
         for turn in turns {
             let new = {
@@ -610,23 +660,7 @@ fn partners(w: &mut Work, bad: impl Iterator<Item = u32>) -> Vec<Option<u32>> {
                 .filter(|n| !taken[*n as usize])
                 .collect();
             for n in next {
-                let mine: BTreeSet<u32> = w.cells[c as usize].iter().map(|x| x.0).collect();
-                let theirs: BTreeSet<u32> = w.cells[n as usize].iter().map(|x| x.0).collect();
-                let all: Vec<u32> = mine.union(&theirs).copied().collect();
-                let before = w.cost(&all);
-                let kept = [w.centre[c as usize], w.centre[n as usize]];
-                let sizes = [w.volume[c as usize], w.volume[n as usize]];
-                let whole = std::mem::take(&mut w.cells[c as usize]);
-                w.cells[c as usize] =
-                    whole.iter().chain(&w.cells[n as usize]).filter(|x| !(mine.contains(&x.0) && theirs.contains(&x.0))).copied().collect();
-                let (centre, volume) = w.cell(c);
-                w.cells[c as usize] = whole;
-                (w.centre[c as usize], w.centre[n as usize]) = (centre, centre);
-                (w.volume[c as usize], w.volume[n as usize]) = (volume, volume);
-                let left: Vec<u32> = mine.symmetric_difference(&theirs).copied().collect();
-                let after = w.cost(&left);
-                [w.centre[c as usize], w.centre[n as usize]] = kept;
-                [w.volume[c as usize], w.volume[n as usize]] = sizes;
+                let (before, after) = w.together(c, n);
                 let less = |a: (usize, f64), b: (usize, f64)| a.0 < b.0 || (a.0 == b.0 && a.1 < b.1);
                 if less(after, (before.0, 0.8 * before.1)) && best.map_or(true, |b| less(after, b.0)) {
                     best = Some((after, c, n));
@@ -919,6 +953,11 @@ fn join_unfit(mesh: &Mesh, unfit: Limits, limits: Limits) -> Option<(Mesh, usize
     if many == 0 {
         return None;
     }
+    Some((take_in(mesh, &with), many))
+}
+
+/// Cells that go into others: for each the one it goes into.
+fn take_in(mesh: &Mesh, with: &[Option<u32>]) -> Mesh {
     let into = |c: u32| with[c as usize].unwrap_or(c);
     let mut parts = Parts::default();
     for (f, own) in mesh.owner.iter().enumerate() {
@@ -927,7 +966,7 @@ fn join_unfit(mesh: &Mesh, unfit: Limits, limits: Limits) -> Option<(Mesh, usize
             parts.face(&mesh.faces[f], into(*own), other);
         }
     }
-    Some((parts.finish(mesh.points.clone(), mesh.n_cells(), mesh.patches.clone()), many))
+    parts.finish(mesh.points.clone(), mesh.n_cells(), mesh.patches.clone())
 }
 
 /// Move points and join cells in turn, until every cell is within the limits or neither helps. Returns how many cells

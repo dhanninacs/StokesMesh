@@ -209,6 +209,56 @@ fn cells_are_written_with_their_corners_in_order() {
     }
 }
 
+/// A block whose inner points are each moved a little, the same way every time.
+fn shaken(n: usize, by: f64) -> Mesh {
+    let mut m = block(n);
+    for (i, p) in m.points.iter_mut().enumerate() {
+        if p.iter().all(|x| *x > 1e-9 && *x < 1.0 - 1e-9) {
+            let push = |k: usize| ((i * (7 + 6 * k) + k) as f64 * 0.618).fract() - 0.5;
+            *p = add(*p, [by * push(0), by * push(1), by * push(2)]);
+        }
+    }
+    m
+}
+
+fn average(m: &Mesh, name: &str) -> f64 {
+    let v = quality::measure(m).into_iter().find(|x| x.name == name).unwrap().values;
+    v.iter().sum::<f64>() / v.len() as f64
+}
+
+#[test]
+fn the_whole_gets_better_and_the_outside_stays() {
+    let m = shaken(6, 0.1);
+    let weights = improve::whole::Weights { angle: 1.0, skewness: 1.0, bent: 1.0, ratio: 1.0 };
+    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 3.5, pyramid: 0.01 };
+    let (new, moved) = improve::whole::settle(&m, &improve::whole::Wish { weights, limits, rounds: 5, walls_too: false });
+    assert!(moved > 100);
+    for name in ["non-orthogonality", "skewness", "face warpage"] {
+        assert!(average(&new, name) < 0.4 * average(&m, name), "{name}: {} {}", average(&new, name), average(&m, name));
+    }
+    let outer = (m.n_internal()..m.faces.len()).flat_map(|f| m.faces[f].to_vec());
+    assert!(outer.map(|p| p as usize).all(|p| m.points[p] == new.points[p]));
+    assert!((new.geometry().cell_volume.iter().sum::<f64>() - 1.0).abs() < 1e-12);
+}
+
+#[test]
+fn a_tiny_cell_goes() {
+    let mut m = block(5);
+    let least = |m: &Mesh| m.geometry().cell_volume.iter().copied().fold(f64::MAX, f64::min);
+    for p in m.points.iter_mut().filter(|p| p.iter().all(|x| (0.39..0.61).contains(x))) {
+        *p = add([0.5; 3], mul(sub(*p, [0.5; 3]), 0.1));
+    }
+    assert!(least(&m) < 1e-5);
+    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 3.5, pyramid: 0.01 };
+    let (new, taken) = improve::small::take_out(&m, 0.3, limits, false).unwrap();
+    assert!(taken.cells + taken.edges > 0 && least(&new) > 1e-3, "{} {} {}", taken.cells, taken.edges, least(&new));
+    assert!((new.geometry().cell_volume.iter().sum::<f64>() - 1.0).abs() < 1e-12);
+    assert_eq!(new.patches.iter().map(|p| p.size).sum::<usize>(), 150);
+    // Nothing is small where all are alike
+    let (same, taken) = improve::small::take_out(&block(4), 0.3, limits, false).unwrap();
+    assert_eq!((taken.cells, taken.edges, same.n_cells()), (0, 0, 64));
+}
+
 const LIMITS: improve::Limits = improve::Limits { non_orthogonality: 40.0, skewness: 1.0, pyramid: 0.05 };
 
 #[test]

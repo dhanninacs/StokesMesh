@@ -66,6 +66,10 @@ Making it better
   improve     [--non-orthogonality 65] [--skewness 3.5] [--pyramid 0.01] [--passes 20] [--hold-boundary] [--join]
                                                 points moved until no face is over the limits. With --join, cells that stay turned
                                                 over or skewed go into a neighbour or are divided
+              --whole [--weights 1,1,1,1] [--rounds 5]   all of the mesh, not only its faults: angle, skewness, bent faces and
+                                                jumps in size, as each counts. No measure gets a worse worst value
+              [--small 0.2]                  first take out edges and cells smaller than this share of those next to them
+              [--walls-too]                  layers and walls stay as they are without it
   morph       --patch name (--by x,y,z | --scale s|x,y,z [--about p] | --turn axis degrees [--about p])
               [--hold a,b]                   patches that stay; without it, those that do not touch this one
   refill      --around point --radius r      take out cells there and fill the hole again
@@ -191,12 +195,12 @@ fn words_after(option: &str) -> Option<usize> {
     Some(match option {
         "--box" | "--turn" | "--body" | "--improve" | "--on" | "--finer" => 2,
         "--layers-on" => 4,
-        "--hold-boundary" | "--join" | "--times" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" | "--quads" | "--only-surface" | "--regions-apart" | "--outer-only" | "--region" | "--check" | "--dry" | "--ascii" => 0,
+        "--hold-boundary" | "--join" | "--whole" | "--walls-too" | "--times" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" | "--quads" | "--only-surface" | "--regions-apart" | "--outer-only" | "--region" | "--check" | "--dry" | "--ascii" => 0,
         "-o" | "--worst" | "--json" | "--walls" | "--square" | "--mesh" | "--outer" | "--room" | "--rows" | "--layers" | "--cell-zone" | "--patch" | "--scale"
         | "--about" | "--by" | "--mirror" | "--count" | "--tolerance" | "--thickness" | "--ratio" | "--along"
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
         | "--fluent" | "--cgns" | "--non-orthogonality" | "--skewness" | "--pyramid" | "--passes" | "--around"
-        | "--hold" | "--within" | "--wall" | "--regions" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--radius" | "--to" | "--first" | "--zones" | "--most" | "--symmetry" | "--cores" | "--mark" | "--flat"
+        | "--hold" | "--within" | "--wall" | "--regions" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--radius" | "--to" | "--first" | "--zones" | "--most" | "--symmetry" | "--cores" | "--mark" | "--flat" | "--weights" | "--rounds" | "--small"
         | "--with" | "--bare" | "--cover" | "--gmsh" | "--growth" | "--largest" | "--near" | "--merge" | "--holes" | "--pieces" | "--levels" | "--labels" => 1,
         _ => return None,
     })
@@ -643,8 +647,33 @@ fn run() -> Result<()> {
         }
         "improve" => {
             let (limits, passes, hold) = (limits(&args)?, args.count("--passes", 20)?, args.has("--hold-boundary"));
+            let apart = !(mesh.cell_zones.is_empty() && mesh.face_zones.is_empty());
+            if let Some(share) = args.get("--small") {
+                let share = number("--small", share)?;
+                if !(share > 0.0 && share < 1.0) {
+                    return Err("--small is a share of the edges or cells next to it, between 0 and 1".into());
+                }
+                if apart {
+                    return Err("--small is for meshes without named sets of cells or faces: they would not fit the new cells".into());
+                }
+                let (new, taken) = improve::small::take_out(&mesh, share, limits, args.has("--walls-too"))?;
+                println!("{} short edges and {} small cells taken out", taken.edges, taken.cells);
+                mesh = new;
+            }
+            if args.has("--whole") {
+                let list = args.get("--weights").unwrap_or("1,1,1,1");
+                let of: Vec<f64> = list.split(',').map(|x| number("--weights", x)).collect::<Result<_>>()?;
+                let [angle, skewness, bent, ratio] = of[..] else {
+                    return Err("--weights takes four numbers: angle,skewness,bent faces,volume ratio".into());
+                };
+                let weights = improve::whole::Weights { angle, skewness, bent, ratio };
+                let wish = improve::whole::Wish { weights, limits, rounds: args.count("--rounds", 5)?, walls_too: args.has("--walls-too") };
+                let (new, moved) = improve::whole::settle(&mesh, &wish);
+                print!("{moved} points moved\n{}", improve::whole::compare(&mesh, &new));
+                return write(&new);
+            }
             let done = if args.has("--join") {
-                if !(mesh.cell_zones.is_empty() && mesh.face_zones.is_empty()) {
+                if apart {
                     return Err("--join is for meshes without named sets of cells or faces: they would not fit the new cells".into());
                 }
                 improve::repair(&mesh, limits, passes, |_| hold)
