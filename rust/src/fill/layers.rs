@@ -8,6 +8,7 @@ use super::par;
 use crate::mesh::Result;
 use crate::remesh::{Guide, Hold, Work};
 use crate::surface::*;
+use crate::twins::{self, Twins};
 use crate::vec3::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -128,6 +129,10 @@ struct Zone<'a> {
     /// Openings each column slides along.
     slides: Vec<Vec<usize>>,
     openings: Vec<Tree<'a>>,
+    /// On two sides that are each other's copy: the column that answers each one, and whether that one decides.
+    twins: Vec<Option<(u32, bool)>>,
+    /// The points behind that, for the surface.
+    tied: Option<Twins>,
 }
 
 /// The direction that looks away from all of these normals as well as possible.
@@ -170,6 +175,16 @@ impl Zone<'_> {
         q
     }
 
+    /// Of the triangles round a column, with those round the one that answers it.
+    fn normals(&self, c: usize, all: &[V3]) -> Vec<V3> {
+        let mut list: Vec<V3> = self.around[c].iter().map(|t| all[*t as usize]).collect();
+        if let (Some((other, follows)), Some(tied)) = (self.twins[c], &self.tied) {
+            let turn = |n: V3| if follows { tied.place.way_there(n) } else { tied.place.way_back(n) };
+            list.extend(self.around[other as usize].iter().map(|t| turn(all[*t as usize])));
+        }
+        list
+    }
+
     /// The triangles round these columns, in order.
     fn round(&self, columns: &[u32]) -> Vec<u32> {
         let mut out: Vec<u32> = columns.iter().flat_map(|c| self.around[*c as usize].iter().copied()).collect();
@@ -182,6 +197,10 @@ impl Zone<'_> {
     fn beside(&self, mut columns: Vec<u32>, rings: usize) -> Vec<u32> {
         for _ in 0..rings {
             columns.extend(self.round(&columns).iter().flat_map(|t| self.triangles[*t as usize]));
+            if self.tied.is_some() {
+                let twins: Vec<u32> = columns.iter().filter_map(|c| Some(self.twins[*c as usize]?.0)).collect();
+                columns.extend(twins);
+            }
             columns.sort_unstable();
             columns.dedup();
         }
@@ -214,7 +233,7 @@ impl Zone<'_> {
             }
             let way: Vec<(V3, f64, f64)> = par::map(wide.len(), |i| {
                 let c = wide[i] as usize;
-                let list: Vec<V3> = self.around[c].iter().map(|t| normals[*t as usize]).collect();
+                let list = self.normals(c, &normals);
                 let mut d = away(&list);
                 for _ in 0..2 {
                     for o in &self.slides[c] {
@@ -228,7 +247,15 @@ impl Zone<'_> {
                 (d, 1.0 / least.max(0.5), least)
             });
             let mut new = kept.levels[if again { k + 1 } else { k }].clone();
-            let put = |new: &mut Vec<V3>, list: Vec<V3>| wide.iter().zip(list).for_each(|(c, p)| new[*c as usize] = p);
+            let put = |new: &mut Vec<V3>, list: Vec<V3>| {
+                wide.iter().zip(list).for_each(|(c, p)| new[*c as usize] = p);
+                let Some(tied) = &self.tied else { return };
+                for c in &wide {
+                    if let Some((leader, true)) = self.twins[*c as usize] {
+                        new[*c as usize] = tied.place.there(new[leader as usize]);
+                    }
+                }
+            };
             let list = par::map(wide.len(), |i| {
                 let c = wide[i] as usize;
                 if steps[c][k] <= 0.0 {
@@ -253,7 +280,7 @@ impl Zone<'_> {
                     // On a sharp edge a column leans far over already: it must not lie down on one side
                     let e = unit(sub(p, at[c]));
                     let low = way[i].2.min(0.35);
-                    if self.around[c].iter().any(|t| dot(normals[*t as usize], e) < low) { new[c] } else { p }
+                    if self.normals(c, &normals).iter().any(|n| dot(*n, e) < low) { new[c] } else { p }
                 });
                 put(&mut new, list);
             }
@@ -293,6 +320,53 @@ impl Zone<'_> {
         }
         (kept.steps, kept.sound) = (steps, kept.levels.len() - 1);
         BTreeSet::new()
+    }
+}
+
+/// The triangles round each column in groups, divided where the wall is sharp or another one begins. Each group is a cell
+/// of its own when the mesh is made of polyhedra.
+fn groups(zone: &Zone, wall: &[V3], solid: impl Fn(u32) -> u32 + Sync) -> Vec<Vec<Vec<u32>>> {
+    par::map(zone.around.len(), |c| {
+        let mut left = zone.around[c].clone();
+        let mut groups = vec![];
+        while let Some(t) = left.pop() {
+            let mut group = vec![t];
+            let mut i = 0;
+            while i < group.len() {
+                let t = group[i];
+                let n = unit(zone.inward(wall, t as usize));
+                let beside = |o: u32| {
+                    let shared = zone.triangles[o as usize].iter().filter(|p| zone.triangles[t as usize].contains(p)).count();
+                    shared == 2 && solid(o) == solid(t) && dot(unit(zone.inward(wall, o as usize)), n) > 0.87
+                };
+                left.retain(|o| {
+                    let with = beside(*o);
+                    if with {
+                        group.push(*o);
+                    }
+                    !with
+                });
+                i += 1;
+            }
+            groups.push(group);
+        }
+        groups
+    })
+}
+
+/// Columns with more layers than any triangle in one of their groups goes on with, and how many are left: the cells above
+/// that would have the same face for a top and a bottom, and nothing between.
+fn alone(zone: &Zone, groups: &[Vec<Vec<u32>>], mut high: Vec<usize>) -> Vec<(usize, usize)> {
+    let old = high.clone();
+    loop {
+        let lower: Vec<usize> = par::map(high.len(), |c| {
+            let others = |t: &u32| zone.triangles[*t as usize].iter().filter(|o| **o as usize != c).map(|o| high[*o as usize]).min().unwrap();
+            groups[c].iter().map(|g| g.iter().map(others).max().unwrap()).min().unwrap_or(0).min(high[c])
+        });
+        if lower == high {
+            return (0..high.len()).filter(|c| high[*c] < old[*c]).map(|c| (c, high[c])).collect();
+        }
+        high = lower;
     }
 }
 
@@ -340,7 +414,10 @@ pub fn none(surface: &Surface) -> Front {
     }
 }
 
-pub fn grow(surface: &Surface, wish: &Wish) -> Result<Front> {
+pub fn grow(surface: &Surface, wish: &Wish, same: Option<(u32, u32)>) -> Result<Front> {
+    let tied = same.map(|(a, b)| twins::find(surface, a, b)).transpose()?;
+    let exact = tied.as_ref().map(|t| t.exact(surface));
+    let surface = exact.as_ref().unwrap_or(surface);
     let edges = surface.edges();
     if let Some(((a, _), l)) = edges.iter().find(|(_, l)| l.len() != 2) {
         let p = surface.points[*a as usize];
@@ -437,8 +514,29 @@ pub fn grow(surface: &Surface, wish: &Wish) -> Result<Front> {
             }
         })
         .collect();
-    let zone = Zone { triangles, around, near, slides, openings: apart.iter().map(Tree::new).collect() };
     let wall: Vec<V3> = feet.iter().map(|p| surface.points[*p as usize]).collect();
+    let mut twins = vec![None; feet.len()];
+    if let Some(tied) = &tied {
+        let which = |s: u32| solids.iter().position(|x| *x == s).unwrap();
+        let (leads, follows) = (which(tied.leads), which(tied.follows));
+        for (c, p) in feet.iter().enumerate() {
+            let Some(other) = tied.of(*p).map(|q| column[q as usize]).filter(|q| *q != u32::MAX) else { continue };
+            if slides[c].contains(&follows) {
+                twins[c] = Some((other, true));
+            } else if slides[c].contains(&leads) {
+                twins[c] = Some((other, false));
+            }
+        }
+    }
+    let zone = Zone { triangles, around, near, slides, openings: apart.iter().map(Tree::new).collect(), twins, tied };
+    // Two columns that answer each other have the smaller of two numbers
+    let both = |of: &mut dyn FnMut(usize, usize)| {
+        for (c, t) in zone.twins.iter().enumerate() {
+            if let Some((leader, true)) = t {
+                of(c, *leader as usize);
+            }
+        }
+    };
 
     // Where walls with different layers meet the fewest go on, and their number grows by one from point to point
     let most = wish.walls.iter().flatten().map(|h| h.count).max().unwrap();
@@ -450,6 +548,7 @@ pub fn grow(surface: &Surface, wish: &Wish) -> Result<Front> {
             own.iter().filter_map(|s| wish.walls[*s as usize]).collect()
         })
         .collect();
+    let groups = groups(&zone, &wall, |t| surface.solid[list[t as usize]]);
     let mut counts: Vec<usize> = hows.iter().map(|h| h.iter().map(|h| h.count).min().unwrap()).collect();
     if wish.walls.iter().flatten().any(|h| h.count != most) {
         loop {
@@ -460,6 +559,13 @@ pub fn grow(surface: &Surface, wish: &Wish) -> Result<Front> {
                     counts[*c as usize] = counts[*c as usize].min(least + 1);
                 }
             }
+            for (c, n) in alone(&zone, &groups, counts.clone()) {
+                counts[c] = n;
+            }
+            both(&mut |a, b| {
+                let least = counts[a].min(counts[b]);
+                (counts[a], counts[b]) = (least, least);
+            });
             if counts == old {
                 break;
             }
@@ -490,6 +596,8 @@ pub fn grow(surface: &Surface, wish: &Wish) -> Result<Front> {
         first[c] = mean(&first).powf(1.0 - part) * own.first.powf(part);
         total[c] = mean(&total) * (1.0 - part) + own.total * part;
     }
+
+    both(&mut |a, b| (first[a], total[a]) = (first[b], total[b]));
 
     // Room up to what lies opposite: two layers and something between them
     let tree = Tree::new(surface);
@@ -532,6 +640,11 @@ pub fn grow(surface: &Surface, wish: &Wish) -> Result<Front> {
                     }
                 }
             }
+            both(&mut |a, b| {
+                let least = share[a].min(share[b]);
+                changed |= share[a] != share[b];
+                (share[a], share[b]) = (least, least);
+            });
             if !changed {
                 break;
             }
@@ -562,6 +675,24 @@ pub fn grow(surface: &Surface, wish: &Wish) -> Result<Front> {
             bad = stubs(&zone, levels, &share);
             for c in &bad {
                 share[*c as usize] = 0.0;
+            }
+            let high = (0..share.len()).map(|c| if share[c] > 0.0 { counts[c] } else { 0 }).collect();
+            let lower = alone(&zone, &groups, high);
+            for (c, n) in &lower {
+                if *n == 0 {
+                    share[*c] = 0.0;
+                } else {
+                    counts[*c] = *n;
+                }
+            }
+            if !lower.is_empty() {
+                both(&mut |a, b| {
+                    let least = counts[a].min(counts[b]);
+                    (counts[a], counts[b]) = (least, least);
+                });
+                even(&mut share);
+                last.clear();
+                continue;
             }
         }
         if bad.is_empty() {
@@ -676,6 +807,9 @@ fn close(
             .map(|t| (0..3).map(|k| dist(part.points[t[k] as usize], part.points[t[(k + 1) % 3] as usize])).sum::<f64>() / 3.0)
             .collect();
         let mut w = Work::new(&part, 30.0);
+        if let Some(x) = &zone.tied {
+            w.tie(twins::find(surface, x.leads, x.follows)?);
+        }
         let lines: Vec<[V3; 2]> = w.kept.iter().map(|(a, b)| [*a, *b].map(|p| part.points[p as usize])).collect();
         let column: HashMap<u32, usize> = feet.iter().enumerate().map(|(c, p)| (*p, c)).collect();
         let moving: BTreeSet<u32> = rim.iter().flat_map(|e| [e.0, e.1]).collect();
@@ -779,7 +913,7 @@ mod tests {
                 near[t[k] as usize].push(t[(k + 1) % 3]);
             }
         }
-        let zone = Zone { triangles, around, near, slides: vec![vec![]; wall.len()], openings: vec![] };
+        let zone = Zone { triangles, around, near, twins: vec![None; wall.len()], tied: None, slides: vec![vec![]; wall.len()], openings: vec![] };
         let fresh = || Kept { steps: vec![], levels: vec![wall.clone()], sound: 0 };
         let mut kept = fresh();
         let mut share = vec![1.0; wall.len()];

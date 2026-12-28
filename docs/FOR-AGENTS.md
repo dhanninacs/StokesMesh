@@ -38,6 +38,7 @@ what was asked for.
 | Curves with corners | `--bend 15 --shortest l/5` |
 | A much larger or finer mesh than fits in memory | `multiply` after `decomposePar`: every cell of each piece split in eight, one piece at a time ([SCALING.md](SCALING.md)) |
 | The same body somewhere else | `insert`: its own mesh put into the background at another place or angle |
+| `pair-sides` says the sides do not have the same faces | `--same-sides a,b` for both `surface-remesh` and `fill` ([FILLING.md](FILLING.md)) |
 | Skewed or inside-out faces at one spot | `surface-pinch` before `surface-remesh`, and after it with a quarter of its `--length`; then `refill --around` that spot |
 | A dirty surface: holes, specks, cracks | `surface-details` says what is there, how large and where; `surface-clean --merge --holes --pieces` takes it away by size. Keep `--holes` below the inlets' width |
 | One bad cell left | `merge-cells --near` its place, or `merge-points --near` for a short edge; `check` again after each |

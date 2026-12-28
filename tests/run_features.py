@@ -1052,6 +1052,34 @@ def filled(b, name, part, length, *words, ok=True):
 
 
 @feature
+def one_passage_of_many(b):
+    """A twisted blade passage with a gap over the blade: its sides get the same faces, and OpenFOAM takes them as a pair.
+    Then the same mesh changed in place, and a pipe that repeats along itself."""
+    layers = ("--layers", 4, "--first", 0.01)
+
+    def paired(name, part, length, sides, walls, way, turned):
+        case = b.work / name
+        shutil.rmtree(case, ignore_errors=True)
+        run_parts.prepare(case)
+        run_tool("surface-remesh", b.parts / f"{part}.stl", "--length", length, "-o", case / "s.stl", "--same-sides", sides)
+        run_tool("fill", case, "--surface", case / "s.stl", "--with", way, "--walls", walls, *layers, "--same-sides", sides)
+        said = run_tool("pair-sides", case, "--patches", sides)
+        assert turned in said and "within 0.00 %" in said, said
+        r = run_parts.check(case)
+        assert r["ok"], (name, r["faults"])
+        close(cells(case)[1].sum(), b.facts[part]["volume"], 0.02)
+        print(f"    {part}, {way}: {r['cells']} cells, {said.split(';')[0]}")
+        return case
+
+    for way in ("tetrahedra", "hexcore", "polyhedra", "poly-hexcore"):
+        case = paired(f"passage_{way}", "passage", 0.1, "side_a,side_b", "hub,shroud,blade", way, "turned 40.0000 degrees")
+    run_tool("improve", case, "--small", 0.1, "--join")
+    r = run_parts.check(case)
+    assert r["ok"], r["faults"]
+    paired("pipe_repeats", "pipe", 0.12, "inlet,outlet", "wall", "polyhedra", "moved")
+
+
+@feature
 def filled_from_the_surface_mesh(b):
     """The four fills of one pipe. The first two have the surface mesh's own triangles on the outside."""
     cells = {}

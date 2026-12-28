@@ -86,8 +86,9 @@ its `boundaryLayers`, bring back what that fork did for blade passages. [tests](
 - `stokesmesh surface-wrap` can leave a few crossing triangles in very sharp clefts. Remeshing the result removes most.
 - The new layer and cell size settings need one process with threads. They are refused when meshing over MPI.
 - `pMesh` can miss a corner by part of a cell.
-- The Rotor 37 tutorial does not pass `checkMesh`, and did not with cfMesh-OpenFOAM13 either. `stokesmesh improve` leaves
-  one bad face of 5.8 million.
+- The Rotor 37 tutorial does not pass `checkMesh` with `cartesianMesh`, and did not with cfMesh-OpenFOAM13 either.
+  `stokesmesh improve` leaves one bad face of 5.8 million. Filled from its surface mesh it passes, with its sides as a
+  periodic pair: see [One passage of many](docs/FILLING.md#one-passage-of-many).
 
 ## What comes next
 

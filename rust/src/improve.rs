@@ -498,7 +498,7 @@ impl Rim {
         let smooth = faces
             .iter()
             .all(|f| mesh.patch_of(*f as usize) == patch && dot(unit(g.face_area[*f as usize]), n) > 0.9);
-        if held(&mesh.patches[patch]) || !smooth {
+        if held(&mesh.patches[patch]) || mesh.patches[patch].coupled() || !smooth {
             return Hold::Fixed;
         }
         let mut ring: BTreeSet<u32> = faces.iter().copied().collect();
@@ -866,7 +866,8 @@ fn divide_folded(mesh: &Mesh, unfit: Limits, held: impl Fn(&Patch) -> bool) -> O
     let may_cut = |f: u32| {
         let (c, a) = (g.face_centre[f as usize], g.face_area[f as usize]);
         let off = |p: &u32| dot(unit(a), sub(mesh.points[*p as usize], c)).abs();
-        boundary(f) && !held(&mesh.patches[mesh.patch_of(f as usize)]) && mesh.faces[f as usize].iter().all(|p| off(p) < 1e-3 * norm(a).sqrt())
+        let patch = |f: u32| &mesh.patches[mesh.patch_of(f as usize)];
+        boundary(f) && !held(patch(f)) && !patch(f).coupled() && mesh.faces[f as usize].iter().all(|p| off(p) < 1e-3 * norm(a).sqrt())
     };
     let mut points = mesh.points.clone();
     let mut parts = Parts::default();

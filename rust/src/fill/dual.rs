@@ -174,18 +174,27 @@ impl Middles {
         cut: &[[bool; 3]],
         rounds: &Rounds,
         at: impl Fn(u32) -> V3 + Sync,
+        // Where a point of the wall is without its layers, and which triangles are wall. Next to where the layers have run
+        // out the wall is as it always was, though its neighbours are lifted
+        foot: impl Fn(u32) -> V3 + Sync,
+        wall: impl Fn(u32) -> bool + Sync,
         shared: impl Fn(usize) -> bool,
+        ends_on: impl Fn(u32, u32) -> bool,
         points: &mut Vec<V3>,
     ) -> Middles {
         let mut m = Middles { centre: vec![], edge: vec![[u32::MAX; 3]; fans.triangles.len()] };
-        let normal = |t: u32| {
-            let [a, b, c] = fans.triangles[t as usize].map(&at);
+        let still = |p: u32| at(p) == foot(p);
+        let normal = |t: u32, low: bool| {
+            let [a, b, c] = fans.triangles[t as usize].map(|p| if low { foot(p) } else { at(p) });
             cross(sub(b, a), sub(c, a))
         };
         let up: Vec<Vec<V3>> = par::map(rounds.sectors.len(), |p| {
             rounds.sectors[p]
                 .iter()
-                .map(|s| unit(s.triangles.iter().fold([0.0; 3], |n, t| add(n, unit(normal(*t))))))
+                .map(|s| {
+                    let low = wall(s.triangles[0]) && still(p as u32);
+                    unit(s.triangles.iter().fold([0.0; 3], |n, t| add(n, unit(normal(*t, low)))))
+                })
                 .collect()
         });
         let shift = points.len() as u32;
@@ -202,7 +211,7 @@ impl Middles {
         }));
         m.centre = (shift..points.len() as u32).collect();
         // Along a cut edge that runs on smoothly
-        let direction = |p: u32, to: u32| -> V3 {
+        let direction = |p: u32, to: u32, low: bool| -> V3 {
             let ahead = unit(sub(at(to), at(p)));
             let mut others: Vec<u32> = vec![];
             for s in &rounds.sectors[p as usize] {
@@ -217,7 +226,8 @@ impl Middles {
             }
             match others[..] {
                 [a, b] => {
-                    let back = unit(sub(at(p), at(if a == to { b } else { a })));
+                    let other = if a == to { b } else { a };
+                    let back = unit(sub(at(p), if low { foot(other) } else { at(other) }));
                     if dot(ahead, back) > 0.8 { unit(add(ahead, back)) } else { ahead }
                 }
                 _ => ahead,
@@ -230,8 +240,9 @@ impl Middles {
                     let id = points.len() as u32;
                     let (a, b) = (t[k], t[(k + 1) % 3]);
                     // On a wall two bodies share the other one has to find the same middle, and it sees other edges here
-                    let plain = shared(i) || (o != u32::MAX && shared(o as usize));
-                    let bow = if plain { [0.0; 3] } else { add(direction(a, b), direction(b, a)) };
+                    let low = (wall(i as u32) || (o != u32::MAX && wall(o))) && still(a) && still(b);
+                    let plain = shared(i) || if o == u32::MAX { ends_on(a, b) } else { shared(o as usize) };
+                    let bow = if plain { [0.0; 3] } else { add(direction(a, b, low), direction(b, a, low)) };
                     points.push(add(mul(add(at(a), at(b)), 0.5), mul(bow, dist(at(a), at(b)) / 8.0)));
                     m.edge[i][k] = id;
                     if o != u32::MAX {
@@ -449,7 +460,14 @@ pub fn polyhedra(
     };
     // The front divides its sectors as the wall below does
     let rounds = Rounds::new(&fans, &cut, &OnWall { angle: &|t, k| wide(own(t), k), place: &|t| mean(own(t)) });
-    let mut middles = Middles::new(&fans, &cut, &rounds, |p| at[p as usize], both, points);
+    let walls: HashSet<u32> = front.layers.iter().flat_map(|l| &l.patch).copied().collect();
+    let on_wall = |t: u32| match front.from[t as usize] {
+        From::Patch(p) => walls.contains(&p),
+        From::Layer(_) => true,
+        From::Core(_) => false,
+    };
+    let on_foot = |p: u32| at[below[p as usize] as usize];
+    let mut middles = Middles::new(&fans, &cut, &rounds, |p| at[p as usize], on_foot, on_wall, both, |_, _| false, points);
     // Cells: round the points, then those of the layers, one for each sector so that none is bent round an edge
     let wall_rounds = wall.as_ref().zip(wall_cut.as_ref()).map(|(w, cut)| Rounds::new(w, cut, &OnWall { angle: &|j, k| wide(feet(j), k), place: &|j| mean(feet(j)) }));
     let high = front.layers.as_ref().map_or(vec![], |l| l.high());
@@ -470,8 +488,20 @@ pub fn polyhedra(
     let all = old + before[columns] * count;
     let levels = match (&front.layers, &wall, &wall_cut, &wall_rounds) {
         (Some(l), Some(w), Some(cut), Some(r)) => {
+            // Not only `front.rims`: those leave out edges that have no layers over them, beside a triangle that has some
+            let beside = front.triangles.iter().zip(&front.from).filter(|x| matches!(x.1, From::Patch(p) if shared[*p as usize]));
+            let edges: HashSet<(u32, u32)> =
+                beside.flat_map(|(t, _)| [0, 1, 2].map(|k| (t[k].min(t[(k + 1) % 3]), t[k].max(t[(k + 1) % 3])))).collect();
+            let ends_on = |a: u32, b: u32| {
+                let [a, b] = [a, b].map(|c| *l.columns[c as usize].last().unwrap());
+                edges.contains(&(a.min(b), a.max(b)))
+            };
             let mut levels: Vec<Middles> = (0..count)
-                .map(|k| Middles::new(w, cut, r, |c| at[l.columns[c as usize][k] as usize], |t| shared[l.patch[t] as usize], points))
+                .map(|k| {
+                    let at = &at;
+                    move |c: u32| at[l.columns[c as usize][k] as usize]
+                })
+                .map(|level| Middles::new(w, cut, r, level, level, |_| false, |t| shared[l.patch[t] as usize], ends_on, points))
                 .collect();
             let top = run_out(front, &fans, w, &mut levels, &mut middles, &high);
             levels.push(top);

@@ -54,6 +54,44 @@ def pipe(radius, length, around=96, along=48):
     return faces
 
 
+def passage(across=20, along=30, up=10, twist=0.35):
+    """One of nine passages between a hub and a shroud, its sides twisted along the axis, round a blade that stops short of
+    the shroud. The sides are each other turned by 40 degrees, but have different triangles."""
+
+    def at(i, j, k):
+        z, r = 3.0 * j / along, 1.0 + k / up
+        a = math.radians(40) * i / across + twist * z
+        return (r * math.cos(a), r * math.sin(a), z)
+
+    blade = lambda i, j, k: 9 <= i < 11 and 9 <= j < 21 and k < 9  # noqa: E731
+    inside = lambda i, j, k: 0 <= i < across and 0 <= j < along and 0 <= k < up and not blade(i, j, k)  # noqa: E731
+    ways = {(-1, 0, 0): "side_a", (1, 0, 0): "side_b", (0, -1, 0): "inlet", (0, 1, 0): "outlet", (0, 0, -1): "hub", (0, 0, 1): "shroud"}
+    faces = {n: [] for n in (*ways.values(), "blade")}
+    for i in range(across):
+        for j in range(along):
+            for k in range(up):
+                if not inside(i, j, k):
+                    continue
+                for way, name in ways.items():
+                    if inside(i + way[0], j + way[1], k + way[2]):
+                        continue
+                    axis = next(n for n in range(3) if way[n])
+                    u, v = (axis + 1) % 3, (axis + 2) % 3
+                    corners = []
+                    for a, b in ((0, 0), (1, 0), (1, 1), (0, 1)):
+                        p = [i, j, k]
+                        p[axis] += way[axis] > 0
+                        p[u] += a
+                        p[v] += b
+                        corners.append(at(*p))
+                    if way[axis] < 0:
+                        corners.reverse()
+                    a, b, c, d = corners
+                    where = "blade" if blade(i + way[0], j + way[1], k + way[2]) else name
+                    faces[where] += [(a, b, c), (a, c, d)] if name != "side_b" else [(b, c, d), (b, d, a)]
+    return faces
+
+
 def tetra_surface(value, points, inside_low=True):
     """Triangles of value = 0 over a grid split into tetrahedra: closed when the grid's rim is
     outside the body. `value` and `points` are (n, n, n) and (n, n, n, 3)."""
@@ -473,6 +511,7 @@ def main(folder):
         add(name, {k: [rotate(t) for t in v] for k, v in faces.items()})
     for name, faces in rows():
         add(name, {k: [rotate(t) for t in v] for k, v in faces.items()})
+    add("passage", {k: [rotate(t) for t in v] for k, v in passage().items()})
     add("gyroid", {"walls": list(gyroid())})
     block, core, corners = drilled()
     add("drilled", block, corners)

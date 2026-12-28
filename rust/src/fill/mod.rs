@@ -50,6 +50,8 @@ pub struct Wish {
     pub square: Vec<u32>,
     /// Move points where cells are worse than this.
     pub repair: Option<Limits>,
+    /// Two sides that are each other's copy and are to stay so.
+    pub same: Option<(u32, u32)>,
 }
 
 /// The front's pieces as shells, and the volumes they enclose.
@@ -126,8 +128,13 @@ pub fn grow(surface: &Surface, wish: &Wish) -> Result<Front> {
         }
     }
     match &wish.layers {
-        Some(l) => layers::grow(surface, l),
-        None => Ok(layers::none(surface)),
+        Some(l) => layers::grow(surface, l, wish.same),
+        None => {
+            if let Some((a, b)) = wish.same {
+                crate::twins::find(surface, a, b)?;
+            }
+            Ok(layers::none(surface))
+        }
     }
 }
 
