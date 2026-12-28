@@ -101,6 +101,41 @@ public:
         //- relocate the selected boundary vertex
         void moveBoundaryVertexNoUpdate(const label bpI, const point& newP);
         
+        //- order moves of boundary vertices in waves. A vertex comes after all
+        //- those before it in the list that share a cell with it, and no two
+        //- in one wave do. Work that reads and moves only points of a vertex's
+        //- own cells may do a whole wave at once, and ends up where doing the
+        //- list in turn would. inWaves holds positions in the list, and wave i
+        //- runs from startOfWave[i] to startOfWave[i+1]
+        void orderInWaves
+        (
+            const labelLongList& vertices,
+            labelList& inWaves,
+            labelList& startOfWave
+        ) const;
+
+        //- what moveVerticesKeepingVolumes did
+        struct movesMade
+        {
+            label nCandidates = 0;
+            label nAccepted = 0;
+            label nTouchingBad = 0;
+
+            //- the smallest share of its volume that a cell kept in one
+            //- move, -1 if there is none
+            scalar minRatio = -1;
+        };
+
+        //- relocate boundary vertices, each only if no cell of positive
+        //- volume loses it. The result is that of making the moves in turn,
+        //- on any number of threads
+        movesMade moveVerticesKeepingVolumes
+        (
+            const labelLongList& vertices,
+            const pointField& candidates,
+            boolList& accepted
+        );
+
         //- relocate the selected boundary vertex and update geometry data
         void moveBoundaryVertex(const label bpI, const point& newP);
         

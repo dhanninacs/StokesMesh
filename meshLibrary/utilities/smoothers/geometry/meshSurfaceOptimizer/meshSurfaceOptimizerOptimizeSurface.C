@@ -202,88 +202,35 @@ void meshSurfaceOptimizer::smoothEdgePoints
 
     if( !Pstream::parRun() )
     {
-        label nCandidates = 0;
-        label nAccepted = 0;
-        label nRejectedVolumeGate = 0;
-        label nTouchingExistingBad = 0;
-
-        scalar minAcceptedPositiveRatio = GREAT;
-
-        // Deterministic serial transaction for feature-edge smoothing.
-        // The edge proposal itself is unchanged here. This pass only
-        // prevents a currently-positive incident volume cell from being
-        // made non-positive by the proposed edge-point motion.
+        // Candidate positions were calculated above in parallel, but each
+        // is checked against the mesh as the moves before it left it
+        labelLongList vertices;
         forAll(newPositions, threadI)
-        {
-            const LongList<labelledPoint>& newPos =
-                newPositions[threadI];
+            forAll(newPositions[threadI], i)
+                vertices.append(newPositions[threadI][i].pointLabel());
 
-            forAll(newPos, i)
-            {
-                ++nCandidates;
+        pointField candidates(vertices.size());
+        label nPlaced(0);
+        forAll(newPositions, threadI)
+            forAll(newPositions[threadI], i)
+                candidates[nPlaced++] = newPositions[threadI][i].coordinates();
 
-                const label bpI =
-                    newPos[i].pointLabel();
-
-                const point& candidate =
-                    newPos[i].coordinates();
-
-                bool touchesExistingBad = false;
-                scalar minPositiveRatio = GREAT;
-
-                const bool preservesVolume =
-                    surfaceModifier.candidatePreservesPositiveCellVolumes
-                    (
-                        bpI,
-                        candidate,
-                        touchesExistingBad,
-                        minPositiveRatio
-                    );
-
-                if( touchesExistingBad )
-                {
-                    ++nTouchingExistingBad;
-                }
-
-                if( !preservesVolume )
-                {
-                    ++nRejectedVolumeGate;
-                    continue;
-                }
-
-                surfaceModifier.moveBoundaryVertexNoUpdate
-                (
-                    bpI,
-                    candidate
-                );
-
-                ++nAccepted;
-
-                if( minPositiveRatio < GREAT )
-                {
-                    minAcceptedPositiveRatio =
-                        Foam::min
-                        (
-                            minAcceptedPositiveRatio,
-                            minPositiveRatio
-                        );
-                }
-            }
-        }
+        boolList accepted;
+        const meshSurfaceEngineModifier::movesMade made =
+            surfaceModifier.moveVerticesKeepingVolumes
+            (
+                vertices,
+                candidates,
+                accepted
+            );
 
         Info
             << "[EDGE_SMOOTH_VOLUME_TRANSACTION]"
-            << " candidates=" << nCandidates
-            << " accepted=" << nAccepted
-            << " rejectedVolumeGate=" << nRejectedVolumeGate
-            << " touchingExistingBad=" << nTouchingExistingBad
-            << " minAcceptedPositiveRatio="
-            <<
-            (
-                minAcceptedPositiveRatio < GREAT
-              ? minAcceptedPositiveRatio
-              : scalar(-1)
-            )
+            << " candidates=" << made.nCandidates
+            << " accepted=" << made.nAccepted
+            << " rejectedVolumeGate=" << made.nCandidates - made.nAccepted
+            << " touchingExistingBad=" << made.nTouchingBad
+            << " minAcceptedPositiveRatio=" << made.minRatio
             << endl;
     }
     else
@@ -357,89 +304,36 @@ void meshSurfaceOptimizer::smoothLaplacianFC
 
     if( !Pstream::parRun() )
     {
-        label nCandidates = 0;
-        label nAccepted = 0;
-        label nRejectedVolumeGate = 0;
-        label nTouchingExistingBad = 0;
-
-        scalar minAcceptedPositiveRatio = GREAT;
-
-        // Deterministic serial transaction.
-        // Candidate positions were calculated above in parallel, but
-        // each commit is checked against the current live volume mesh,
-        // including all earlier accepted moves in this pass.
+        // Candidate positions were calculated above in parallel, but each
+        // is checked against the mesh as the moves before it left it
+        labelLongList vertices;
         forAll(newPositions, threadI)
-        {
-            const LongList<labelledPoint>& newPos =
-                newPositions[threadI];
+            forAll(newPositions[threadI], i)
+                vertices.append(newPositions[threadI][i].pointLabel());
 
-            forAll(newPos, i)
-            {
-                ++nCandidates;
+        pointField candidates(vertices.size());
+        label nPlaced(0);
+        forAll(newPositions, threadI)
+            forAll(newPositions[threadI], i)
+                candidates[nPlaced++] = newPositions[threadI][i].coordinates();
 
-                const label bpI =
-                    newPos[i].pointLabel();
-
-                const point& candidate =
-                    newPos[i].coordinates();
-
-                bool touchesExistingBad = false;
-                scalar minPositiveRatio = GREAT;
-
-                const bool preservesVolume =
-                    surfaceModifier.candidatePreservesPositiveCellVolumes
-                    (
-                        bpI,
-                        candidate,
-                        touchesExistingBad,
-                        minPositiveRatio
-                    );
-
-                if( touchesExistingBad )
-                {
-                    ++nTouchingExistingBad;
-                }
-
-                if( !preservesVolume )
-                {
-                    ++nRejectedVolumeGate;
-                    continue;
-                }
-
-                surfaceModifier.moveBoundaryVertexNoUpdate
-                (
-                    bpI,
-                    candidate
-                );
-
-                ++nAccepted;
-
-                if( minPositiveRatio < GREAT )
-                {
-                    minAcceptedPositiveRatio =
-                        Foam::min
-                        (
-                            minAcceptedPositiveRatio,
-                            minPositiveRatio
-                        );
-                }
-            }
-        }
+        boolList accepted;
+        const meshSurfaceEngineModifier::movesMade made =
+            surfaceModifier.moveVerticesKeepingVolumes
+            (
+                vertices,
+                candidates,
+                accepted
+            );
 
         Info
             << "[LAPLACIAN_FC_VOLUME_TRANSACTION]"
             << " transform=" << transform
-            << " candidates=" << nCandidates
-            << " accepted=" << nAccepted
-            << " rejectedVolumeGate=" << nRejectedVolumeGate
-            << " touchingExistingBad=" << nTouchingExistingBad
-            << " minAcceptedPositiveRatio="
-            <<
-            (
-                minAcceptedPositiveRatio < GREAT
-              ? minAcceptedPositiveRatio
-              : scalar(-1)
-            )
+            << " candidates=" << made.nCandidates
+            << " accepted=" << made.nAccepted
+            << " rejectedVolumeGate=" << made.nCandidates - made.nAccepted
+            << " touchingExistingBad=" << made.nTouchingBad
+            << " minAcceptedPositiveRatio=" << made.minRatio
             << endl;
     }
     else
@@ -493,79 +387,24 @@ void meshSurfaceOptimizer::smoothSurfaceOptimizer
 
     if( !Pstream::parRun() )
     {
-        label nCandidates = 0;
-        label nAccepted = 0;
-        label nRejectedVolumeGate = 0;
-        label nTouchingExistingBad = 0;
-
-        scalar minAcceptedPositiveRatio = GREAT;
-
-        // Deterministic serial transaction for surface-optimizer proposals.
-        // The optimization target itself is unchanged. Each candidate is
-        // evaluated against the current live volume state, including all
-        // earlier accepted moves in this pass.
-        forAll(newPositions, i)
-        {
-            ++nCandidates;
-
-            const label bpI = selectedPoints[i];
-            const point& candidate = newPositions[i];
-
-            bool touchesExistingBad = false;
-            scalar minPositiveRatio = GREAT;
-
-            const bool preservesVolume =
-                surfaceModifier.candidatePreservesPositiveCellVolumes
-                (
-                    bpI,
-                    candidate,
-                    touchesExistingBad,
-                    minPositiveRatio
-                );
-
-            if( touchesExistingBad )
-            {
-                ++nTouchingExistingBad;
-            }
-
-            if( !preservesVolume )
-            {
-                ++nRejectedVolumeGate;
-                continue;
-            }
-
-            surfaceModifier.moveBoundaryVertexNoUpdate
+        // Each candidate is checked against the mesh as the moves before it
+        // left it
+        boolList accepted;
+        const meshSurfaceEngineModifier::movesMade made =
+            surfaceModifier.moveVerticesKeepingVolumes
             (
-                bpI,
-                candidate
+                selectedPoints,
+                newPositions,
+                accepted
             );
-
-            ++nAccepted;
-
-            if( minPositiveRatio < GREAT )
-            {
-                minAcceptedPositiveRatio =
-                    Foam::min
-                    (
-                        minAcceptedPositiveRatio,
-                        minPositiveRatio
-                    );
-            }
-        }
 
         Info
             << "[SURFACE_OPT_VOLUME_TRANSACTION]"
-            << " candidates=" << nCandidates
-            << " accepted=" << nAccepted
-            << " rejectedVolumeGate=" << nRejectedVolumeGate
-            << " touchingExistingBad=" << nTouchingExistingBad
-            << " minAcceptedPositiveRatio="
-            <<
-            (
-                minAcceptedPositiveRatio < GREAT
-              ? minAcceptedPositiveRatio
-              : scalar(-1)
-            )
+            << " candidates=" << made.nCandidates
+            << " accepted=" << made.nAccepted
+            << " rejectedVolumeGate=" << made.nCandidates - made.nAccepted
+            << " touchingExistingBad=" << made.nTouchingBad
+            << " minAcceptedPositiveRatio=" << made.minRatio
             << endl;
     }
     else

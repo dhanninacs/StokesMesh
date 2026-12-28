@@ -1141,11 +1141,14 @@ bool checkFacePyramids
             continue;
         }
 
-        const scalar pyrVol = pyramidPointFaceRef
-        (
-            faces[faceI],
-            cOwn
-        ).mag(points);
+        // what pyramid::mag gives, which goes round the face three times for
+        // each of its two sides
+        const Tuple2<vector, point> areaAndCentre =
+            face::areaAndCentre(UIndirectList<point>(points, faces[faceI]));
+        const vector& area = areaAndCentre.first();
+        const point& centre = areaAndCentre.second();
+
+        const scalar pyrVol = (1.0/3.0)*(area & (cOwn - centre));
 
         bool badFace(false);
 
@@ -1193,12 +1196,7 @@ bool checkFacePyramids
                 continue;
             }
 
-            const scalar pyrVol =
-                pyramidPointFaceRef
-                (
-                    faces[faceI],
-                    cNei
-                ).mag(points);
+            const scalar pyrVol = (1.0/3.0)*(area & (cNei - centre));
 
             if( pyrVol < minPyrVol )
             {

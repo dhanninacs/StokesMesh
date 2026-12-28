@@ -1041,6 +1041,9 @@ static void evaluateOpenFOAMHardQuality
     vectorField faceCtrs(faces.size(), vector::zero);
     vectorField faceAreas(faces.size(), vector::zero);
 
+    # ifdef USE_OMP
+    # pragma omp parallel for schedule(static)
+    # endif
     forAll(faces, faceI)
     {
         const face& f = faces[faceI];
@@ -1119,20 +1122,43 @@ static void evaluateOpenFOAMHardQuality
     vectorField cEst(nCells, vector::zero);
     labelList nCellFaces(nCells, 0);
 
-    forAll(own, faceI)
+    // The faces of a cell in the order in which a loop over all owners and
+    // then all neighbours would reach them, so that every sum comes out the
+    // same to the last bit on any number of threads
+    const cellListPMG& cells = mesh.cells();
+
+    auto facesInOrder = [&](const label cellI, DynList<label, 32>& cFaces)
     {
-        const label cellI = own[faceI];
+        const cell& c = cells[cellI];
+        cFaces.clear();
+        for(label side=0; side<2; ++side)
+        {
+            const label start = cFaces.size();
+            forAll(c, i)
+                if( (own[c[i]] == cellI) == (side == 0) )
+                    cFaces.append(c[i]);
+            for(label i=start+1; i<cFaces.size(); ++i)
+            {
+                const label faceI = cFaces[i];
+                label j = i;
+                for(; j>start && cFaces[j-1]>faceI; --j)
+                    cFaces[j] = cFaces[j-1];
+                cFaces[j] = faceI;
+            }
+        }
+    };
 
-        cEst[cellI] += faceCtrs[faceI];
-        ++nCellFaces[cellI];
-    }
-
-    for(label faceI=0; faceI<nInternalFaces; ++faceI)
+    # ifdef USE_OMP
+    # pragma omp parallel for schedule(static)
+    # endif
+    for(label cellI=0; cellI<nCells; ++cellI)
     {
-        const label cellI = nei[faceI];
+        DynList<label, 32> cFaces;
+        facesInOrder(cellI, cFaces);
 
-        cEst[cellI] += faceCtrs[faceI];
-        ++nCellFaces[cellI];
+        forAll(cFaces, i)
+            cEst[cellI] += faceCtrs[cFaces[i]];
+        nCellFaces[cellI] = cFaces.size();
     }
 
     forAll(cEst, cellI)
@@ -1150,36 +1176,30 @@ static void evaluateOpenFOAMHardQuality
     vectorField cellCtrs(nCells, vector::zero);
     scalarField cellVol3(nCells, 0.0);
 
-    forAll(own, faceI)
+    # ifdef USE_OMP
+    # pragma omp parallel for schedule(static)
+    # endif
+    for(label cellI=0; cellI<nCells; ++cellI)
     {
-        const label cellI = own[faceI];
+        DynList<label, 32> cFaces;
+        facesInOrder(cellI, cFaces);
 
-        const scalar pyr3Vol =
-            faceAreas[faceI]
-          & (faceCtrs[faceI] - cEst[cellI]);
+        forAll(cFaces, i)
+        {
+            const label faceI = cFaces[i];
 
-        const vector pc =
-            (3.0/4.0)*faceCtrs[faceI]
-          + (1.0/4.0)*cEst[cellI];
+            const scalar pyr3Vol =
+                own[faceI] == cellI
+              ? (faceAreas[faceI] & (faceCtrs[faceI] - cEst[cellI]))
+              : (faceAreas[faceI] & (cEst[cellI] - faceCtrs[faceI]));
 
-        cellCtrs[cellI] += pyr3Vol*pc;
-        cellVol3[cellI] += pyr3Vol;
-    }
+            const vector pc =
+                (3.0/4.0)*faceCtrs[faceI]
+              + (1.0/4.0)*cEst[cellI];
 
-    for(label faceI=0; faceI<nInternalFaces; ++faceI)
-    {
-        const label cellI = nei[faceI];
-
-        const scalar pyr3Vol =
-            faceAreas[faceI]
-          & (cEst[cellI] - faceCtrs[faceI]);
-
-        const vector pc =
-            (3.0/4.0)*faceCtrs[faceI]
-          + (1.0/4.0)*cEst[cellI];
-
-        cellCtrs[cellI] += pyr3Vol*pc;
-        cellVol3[cellI] += pyr3Vol;
+            cellCtrs[cellI] += pyr3Vol*pc;
+            cellVol3[cellI] += pyr3Vol;
+        }
     }
 
     forAll(cellCtrs, cellI)
@@ -1215,37 +1235,39 @@ static void evaluateOpenFOAMHardQuality
     }
 
     // Stock checkMesh pyramid-orientation formula.
+    // Each loop below measures on all threads and then gathers the few
+    // faces that stand out on one, in the order of their labels
+    List<char> nBadPyramids(faces.size(), char(0));
+
+    # ifdef USE_OMP
+    # pragma omp parallel for schedule(static)
+    # endif
     forAll(faces, faceI)
     {
         const scalar ownPyrVol =
-            -pyramidPointFaceRef
-            (
-                faces[faceI],
-                cellCtrs[own[faceI]]
-            ).mag(points);
+           -(1.0/3.0)
+           *(faceAreas[faceI] & (cellCtrs[own[faceI]] - faceCtrs[faceI]));
 
         if( ownPyrVol < -SMALL )
-        {
-            result.badPyramidFaces.insert(faceI);
-            ++result.pyramidErrors;
-        }
+            ++nBadPyramids[faceI];
 
         if( faceI < nInternalFaces )
         {
             const scalar neiPyrVol =
-                pyramidPointFaceRef
-                (
-                    faces[faceI],
-                    cellCtrs[nei[faceI]]
-                ).mag(points);
+                (1.0/3.0)
+               *(faceAreas[faceI] & (cellCtrs[nei[faceI]] - faceCtrs[faceI]));
 
             if( neiPyrVol < -SMALL )
-            {
-                result.badPyramidFaces.insert(faceI);
-                ++result.pyramidErrors;
-            }
+                ++nBadPyramids[faceI];
         }
     }
+
+    forAll(nBadPyramids, faceI)
+        if( nBadPyramids[faceI] )
+        {
+            result.badPyramidFaces.insert(faceI);
+            result.pyramidErrors += nBadPyramids[faceI];
+        }
 
     // Stock primitiveMesh internal-face orthogonality.
     const scalar rootVSmall = Foam::sqrt(VSMALL);
@@ -1254,6 +1276,11 @@ static void evaluateOpenFOAMHardQuality
 
     scalar minOrtho = GREAT;
 
+    scalarField orthos(nInternalFaces);
+
+    # ifdef USE_OMP
+    # pragma omp parallel for schedule(static)
+    # endif
     for(label faceI=0; faceI<nInternalFaces; ++faceI)
     {
         const vector d =
@@ -1266,9 +1293,7 @@ static void evaluateOpenFOAMHardQuality
             (d & sA)
           / (mag(d)*mag(sA) + rootVSmall);
 
-        if( collectFanData && !std::isfinite(ortho) )
-            ++result.fanNonFinite;
-        minOrtho = Foam::min(minOrtho, ortho);
+        orthos[faceI] = ortho;
 
         if( collectFanData )
         {
@@ -1281,6 +1306,15 @@ static void evaluateOpenFOAMHardQuality
             result.fanAllNonOrthDegrees[faceI] =
                 Foam::acos(clampedOrtho)*180.0/M_PI;
         }
+    }
+
+    for(label faceI=0; faceI<nInternalFaces; ++faceI)
+    {
+        const scalar ortho = orthos[faceI];
+
+        if( collectFanData && !std::isfinite(ortho) )
+            ++result.fanNonFinite;
+        minOrtho = Foam::min(minOrtho, ortho);
 
         if( ortho < nonOrthThreshold )
         {
@@ -1324,6 +1358,11 @@ static void evaluateOpenFOAMHardQuality
     // also uses the result as a no-regression acceptance guard.
     const scalar skewThreshold = 4.0;
 
+    scalarField skews(faces.size());
+
+    # ifdef USE_OMP
+    # pragma omp parallel for schedule(static)
+    # endif
     forAll(faces, faceI)
     {
         scalar skew = 0.0;
@@ -1434,6 +1473,13 @@ static void evaluateOpenFOAMHardQuality
             skew = mag(sv)/fd;
         }
 
+        skews[faceI] = skew;
+    }
+
+    forAll(skews, faceI)
+    {
+        const scalar skew = skews[faceI];
+
         result.maxSkew =
             Foam::max(result.maxSkew, skew);
 
@@ -1471,6 +1517,12 @@ static void evaluateOpenFOAMHardQuality
     const scalar volRatioThreshold = 0.01;
     const scalar determinantThreshold = 1.0e-3;
 
+    scalarField faceWeights(nInternalFaces);
+    scalarField volRatios(nInternalFaces);
+
+    # ifdef USE_OMP
+    # pragma omp parallel for schedule(static)
+    # endif
     for(label faceI=0; faceI<nInternalFaces; ++faceI)
     {
         const label ownCell = own[faceI];
@@ -1491,9 +1543,23 @@ static void evaluateOpenFOAMHardQuality
               & (cellCtrs[neiCell] - faceCtrs[faceI])
             );
 
-        const scalar faceWeight =
+        faceWeights[faceI] =
             Foam::min(dNei, dOwn)
            /(dNei + dOwn + vSmall);
+
+        // OpenFOAM adjacent-cell volume ratio.
+        const scalar ownVol = cellVol3[ownCell]/3.0;
+        const scalar neiVol = cellVol3[neiCell]/3.0;
+
+        volRatios[faceI] =
+            Foam::min(ownVol, neiVol)
+           /(Foam::max(ownVol, neiVol) + vSmall);
+    }
+
+    for(label faceI=0; faceI<nInternalFaces; ++faceI)
+    {
+        const scalar faceWeight = faceWeights[faceI];
+        const scalar volRatio = volRatios[faceI];
 
         result.minFaceWeight =
             Foam::min(result.minFaceWeight, faceWeight);
@@ -1503,14 +1569,6 @@ static void evaluateOpenFOAMHardQuality
             ++result.smallWeightFaces;
             result.smallWeightFaceSet.insert(faceI);
         }
-
-        // OpenFOAM adjacent-cell volume ratio.
-        const scalar ownVol = cellVol3[ownCell]/3.0;
-        const scalar neiVol = cellVol3[neiCell]/3.0;
-
-        const scalar volRatio =
-            Foam::min(ownVol, neiVol)
-           /(Foam::max(ownVol, neiVol) + vSmall);
 
         result.minVolRatio =
             Foam::min(result.minVolRatio, volRatio);
@@ -1532,69 +1590,59 @@ static void evaluateOpenFOAMHardQuality
     //
     // Accumulate the symmetric area tensor component-wise to avoid
     // introducing a second mesh-geometry representation.
-    scalarField detAreaMagSum(nCells, 0.0);
-    labelList detFaceCount(nCells, 0);
+    scalarField determinants(nCells);
 
-    scalarField detXX(nCells, 0.0);
-    scalarField detXY(nCells, 0.0);
-    scalarField detXZ(nCells, 0.0);
-    scalarField detYY(nCells, 0.0);
-    scalarField detYZ(nCells, 0.0);
-    scalarField detZZ(nCells, 0.0);
-
-    for(label faceI=0; faceI<nInternalFaces; ++faceI)
-    {
-        const vector& a = faceAreas[faceI];
-        const scalar aMag = Foam::mag(a);
-
-        const scalar ax = a.x();
-        const scalar ay = a.y();
-        const scalar az = a.z();
-
-        const label ownCell = own[faceI];
-        const label neiCell = nei[faceI];
-
-        detAreaMagSum[ownCell] += aMag;
-        ++detFaceCount[ownCell];
-
-        detXX[ownCell] += ax*ax;
-        detXY[ownCell] += ax*ay;
-        detXZ[ownCell] += ax*az;
-        detYY[ownCell] += ay*ay;
-        detYZ[ownCell] += ay*az;
-        detZZ[ownCell] += az*az;
-
-        detAreaMagSum[neiCell] += aMag;
-        ++detFaceCount[neiCell];
-
-        detXX[neiCell] += ax*ax;
-        detXY[neiCell] += ax*ay;
-        detXZ[neiCell] += ax*az;
-        detYY[neiCell] += ay*ay;
-        detYZ[neiCell] += ay*az;
-        detZZ[neiCell] += az*az;
-    }
-
+    # ifdef USE_OMP
+    # pragma omp parallel for schedule(static)
+    # endif
     for(label cellI=0; cellI<nCells; ++cellI)
     {
+        DynList<label, 32> cFaces;
+        const cell& c = cells[cellI];
+        forAll(c, i)
+            if( c[i] < nInternalFaces )
+            {
+                label j = cFaces.size();
+                cFaces.append(c[i]);
+                for(; j>0 && cFaces[j-1]>c[i]; --j)
+                    cFaces[j] = cFaces[j-1];
+                cFaces[j] = c[i];
+            }
+
+        scalar areaMagSum = 0.0;
+        scalar sXX = 0.0, sXY = 0.0, sXZ = 0.0;
+        scalar sYY = 0.0, sYZ = 0.0, sZZ = 0.0;
+
+        forAll(cFaces, i)
+        {
+            const vector& a = faceAreas[cFaces[i]];
+
+            areaMagSum += Foam::mag(a);
+            sXX += a.x()*a.x();
+            sXY += a.x()*a.y();
+            sXZ += a.x()*a.z();
+            sYY += a.y()*a.y();
+            sYZ += a.y()*a.z();
+            sZZ += a.z()*a.z();
+        }
+
         scalar determinant = 0.0;
 
-        if( detFaceCount[cellI] > 0 )
+        if( cFaces.size() > 0 )
         {
-            const scalar avgArea =
-                detAreaMagSum[cellI]/scalar(detFaceCount[cellI]);
+            const scalar avgArea = areaMagSum/scalar(cFaces.size());
 
             if( avgArea > vSmall )
             {
                 const scalar invAvgArea2 =
                     1.0/(avgArea*avgArea);
 
-                const scalar xx = detXX[cellI]*invAvgArea2;
-                const scalar xy = detXY[cellI]*invAvgArea2;
-                const scalar xz = detXZ[cellI]*invAvgArea2;
-                const scalar yy = detYY[cellI]*invAvgArea2;
-                const scalar yz = detYZ[cellI]*invAvgArea2;
-                const scalar zz = detZZ[cellI]*invAvgArea2;
+                const scalar xx = sXX*invAvgArea2;
+                const scalar xy = sXY*invAvgArea2;
+                const scalar xz = sXZ*invAvgArea2;
+                const scalar yy = sYY*invAvgArea2;
+                const scalar yz = sYZ*invAvgArea2;
+                const scalar zz = sZZ*invAvgArea2;
 
                 const scalar det =
                     xx*(yy*zz - yz*yz)
@@ -1604,6 +1652,13 @@ static void evaluateOpenFOAMHardQuality
                 determinant = Foam::mag(det);
             }
         }
+
+        determinants[cellI] = determinant;
+    }
+
+    forAll(determinants, cellI)
+    {
+        const scalar determinant = determinants[cellI];
 
         if( collectFanData && !std::isfinite(determinant) )
             ++result.fanNonFinite;
