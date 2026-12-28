@@ -143,7 +143,7 @@ through the body between `empty` sides. Several bodies between the same two plan
 stokesmesh blocks . --surface constant/part.stl --size 0.002 --first 0.0001 --ratio 1.2 --walls walls,plate
 ```
 
-All hexahedra, straight from the surface and without a `meshDict`. Three kinds of body are taken:
+All hexahedra, straight from the surface and without a `meshDict`. Four kinds of body are taken:
 
 - **every face square to three directions**, turned or not: ducts, enclosures, heat sinks. The shape is met exactly. A block
   inside becomes a zone of regular cells with `--zones filter=constant/filter.stl`, as many as wanted;
@@ -151,7 +151,12 @@ All hexahedra, straight from the surface and without a `meshDict`. Three kinds o
   ring; or a ring between two outlines, whose hole may be off the middle;
 - **outlines one inside another along an axis**: stepped shafts, orifice plates, flanges, a pipe or duct that opens into a
   wider one. The smallest is round or has four corners. A stack of round plates is one such body, with each plate a zone;
-  the plates then have the same faces where they touch.
+  the plates then have the same faces where they touch;
+- **round pipes that meet**: a straight round pipe with one or more round branches, such as a tee, a lateral, a cross or a
+  header. Each has a square core, and one ring of cells with the layers goes from the pipe on into its branches. A branch
+  may be as wide as the pipe and lean by up to 45 degrees. Refused are axes that do not meet, branches that are not at
+  right angles round the pipe, one too near an end or another, and two opposite ones wider than 0.86 of the pipe or of
+  very different widths. A blend where they meet is refused too: the swept and free types take all of these.
 
 `--first` is the height of the first cell at the walls and `--ratio` how the next ones grow, up to `--size`. `--along` is the
 longest cell along a carried body. Anything else is refused with the reason, and the swept or free types take it.
