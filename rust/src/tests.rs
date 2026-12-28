@@ -1287,11 +1287,11 @@ fn tetrahedra_are_read_from_gmsh() {
     b.extend(b"\n$EndElements\n");
     let mut points = places[..4].to_vec();
     let sent = points.clone();
-    assert_eq!(fill::gmsh::read(&b, &mut points, &sent, &[0, 1, 2, 3]).unwrap(), [[0, 1, 2, 3], [0, 2, 1, 4]]);
+    assert_eq!(fill::gmsh::read(&b, &mut points, &sent, &[0, 1, 2, 3], 4).unwrap(), [[0, 1, 2, 3], [0, 2, 1, 4]]);
     assert_eq!(points, places);
     // Cut off anywhere it is refused, not read in part
     for n in 0..b.len() - 14 {
-        assert!(fill::gmsh::read(&b[..n], &mut sent.clone(), &sent, &[0, 1, 2, 3]).is_none(), "{n}");
+        assert!(fill::gmsh::read::<4>(&b[..n], &mut sent.clone(), &sent, &[0, 1, 2, 3], 4).is_none(), "{n}");
     }
 }
 
