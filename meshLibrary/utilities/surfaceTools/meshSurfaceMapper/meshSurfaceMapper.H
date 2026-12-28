@@ -253,6 +253,12 @@ class meshSurfaceMapper
         //- makes sense for parallel calculations, only
         void mapToSmallestDistance(LongList<parMapperHelper>&);
 
+        //- update the geometry after moving the given points. A process may
+        //- refuse or take back a move which another one made, so the points
+        //- at processor boundaries are brought together first.
+        //- Needs all processes
+        void updateGeometryOnAll(const labelLongList&);
+
         //- Disallow default bitwise copy construct
         meshSurfaceMapper(const meshSurfaceMapper&);
 

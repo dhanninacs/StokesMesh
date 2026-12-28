@@ -677,7 +677,8 @@ bool meshSurfaceOptimizer::untangleSurface
     labelLongList procBndPoints, movedPoints;
     labelLongList procEdgePoints, movedEdgePoints;
 
-    label minNumInverted(bPoints.size());
+    //- the same on all processes, for they have to stop together
+    label minNumInverted(returnReduce(bPoints.size(), sumOp<label>()));
     FIFOStack<label> nInvertedHistory;
     pointField minInvertedPoints(bPoints.size());
 

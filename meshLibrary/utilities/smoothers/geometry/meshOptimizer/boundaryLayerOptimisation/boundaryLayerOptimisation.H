@@ -144,6 +144,15 @@ class boundaryLayerOptimisation
         //- calculate hairEdges
         void calculateHairEdges();
 
+        //- add the vectors which other processes have for the hair edges
+        //- at processor boundaries. Needs all processes
+        void addHairVectorsOfOtherProcs
+        (
+            vectorField& hairVecs,
+            const direction include,
+            const direction exclude
+        ) const;
+
         //- calculate hair vectors at the boundary
         void calculateHairVectorsAtTheBoundary(vectorField&);
 

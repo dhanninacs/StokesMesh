@@ -29,6 +29,13 @@ cargo test --release --manifest-path rust/Cargo.toml    # the stokesmesh tool
 `run_features.py` has one small case per feature and measures the result in the finished mesh: the height of the first
 layer, the cells across a gap, the volume of a swept body.
 
+```bash
+python3 tests/run_parallel.py parts parallel
+```
+
+`run_parallel.py` meshes over MPI on up to eight processes, however few cores there are. It fails when a run hangs, or when
+its mesh is not as good as the one that a single process makes.
+
 ## The point optimiser
 
 ```bash

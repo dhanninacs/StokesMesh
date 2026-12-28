@@ -79,7 +79,8 @@ void meshSurfaceEdgeExtractorNonTopo::remapBoundaryPoints()
     mapper.mapVerticesOntoSurfacePatches();
 
     // GeomFix: project new centroid points onto STL
-    if( patchCorrectionPoints_.size() > 0 )
+    // the mapper needs all processes, also those without such points
+    if( returnReduce(patchCorrectionPoints_.size(), sumOp<label>()) > 0 )
     {
         const labelList& bPoints = mse.boundaryPoints();
         labelList meshToBnd(mesh_.points().size(), -1);
@@ -95,7 +96,7 @@ void meshSurfaceEdgeExtractorNonTopo::remapBoundaryPoints()
         Info << "[GeomFix] projecting "
              << bpToProject.size()
              << " centroid points onto STL" << endl;
-        if( bpToProject.size() > 0 )
+        if( returnReduce(bpToProject.size(), sumOp<label>()) > 0 )
             mapper.mapVerticesOntoSurface(bpToProject);
     }
 }

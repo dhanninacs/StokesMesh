@@ -39,6 +39,11 @@ jobs:
           python3 tests/make_parts.py parts
           python3 tests/run_parts.py parts work --against tests/expected.json --json results.json
         shell: bash
+      - name: Mesh over MPI
+        run: |
+          source /opt/openfoam14/etc/bashrc
+          python3 tests/run_parallel.py parts parallel
+        shell: bash
       - name: Test the stokesmesh tool
         run: cargo test --release --manifest-path rust/Cargo.toml
       - name: Compare the mesh check with checkMesh

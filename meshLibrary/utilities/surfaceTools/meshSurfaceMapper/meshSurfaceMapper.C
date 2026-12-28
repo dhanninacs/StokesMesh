@@ -133,6 +133,8 @@ meshSurfaceMapper::meshSurfaceMapper
         //- allocate bpAtProcs and other addressing
         //- this is done here to prevent possible deadlocks
         surfaceEngine_.bpAtProcs();
+        surfaceEngine_.pointPoints();
+        surfaceEngine_.boundaryPointEdges();
     }
 }
 
@@ -156,6 +158,8 @@ meshSurfaceMapper::meshSurfaceMapper
         //- allocate bpAtProcs and other addressing
         //- this is done here to prevent possible deadlocks
         surfaceEngine_.bpAtProcs();
+        surfaceEngine_.pointPoints();
+        surfaceEngine_.boundaryPointEdges();
     }
 }
 

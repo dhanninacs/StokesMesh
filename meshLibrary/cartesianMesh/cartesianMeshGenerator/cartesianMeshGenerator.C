@@ -70,6 +70,8 @@ Description
 #include "polyMeshGenChecks.H"
 #include "triSurfaceCleanupDuplicates.H"
 #include "polyMeshGenGeometryModification.H"
+#include "helperFunctionsPar.H"
+#include "helperFunctionsAllProcs.H"
 #include "surfaceMeshGeometryModification.H"
 
 //#define DEBUG
@@ -4942,7 +4944,8 @@ refLayers.setNeutralLayerScaleAtMeshPoint
         // pipeline needs addressing intact. checkFacePyramids works without it.
         {
             const labelList& prov = refLayers.cellToBaseBndFace();
-            if( prov.size() > 0 )
+            // the checks inside need every process, also one without layers
+            if( returnReduce(label(prov.size()), sumOp<label>()) > 0 )
             {
                 diagnosticFile provOs("postRefBL_cellProvenance.csv");
                 provOs << "cellI,primaryBfI" << nl;
@@ -11611,10 +11614,10 @@ refLayers3.setNeutralLayerScaleAtMeshPoint
 
                 Info << "Post-BL cleanup: removeUnusedVertices unusedPoints "
                      << "bad->" << (hasUnusedAfter ? "bad" : "ok")
-                     << " negVol " << negBefore.size() << "->" << negAfter.size()
+                     << " negVol " << help::sizeOnAll(negBefore) << "->" << help::sizeOnAll(negAfter)
                      << endl;
 
-                if( negAfter.size() > negBefore.size() )
+                if( help::sizeOnAll(negAfter) > help::sizeOnAll(negBefore) )
                     Info << "Post-BL cleanup warning: removeUnusedVertices "
                          << "worsened negative-volume count" << endl;
             }
@@ -11649,9 +11652,9 @@ refLayers3.setNeutralLayerScaleAtMeshPoint
                 (mesh_, false, 85.0, &nonOrthoFaces);
 
             Info << "3-gate diagnostic results:" << endl;
-            Info << "  Gate 1 (neg vol cells):    " << badCells.size() << endl;
-            Info << "  Gate 2 (bad pyramids):     " << badPyramidFaces.size() << endl;
-            Info << "  Gate 3 (non-ortho >85deg): " << nonOrthoFaces.size() << endl;
+            Info << "  Gate 1 (neg vol cells):    " << help::sizeOnAll(badCells) << endl;
+            Info << "  Gate 2 (bad pyramids):     " << help::sizeOnAll(badPyramidFaces) << endl;
+            Info << "  Gate 3 (non-ortho >85deg): " << help::sizeOnAll(nonOrthoFaces) << endl;
 
             // =========================================================
             // CFMITCH V10F FINAL INTERNAL SKEW PROVENANCE
@@ -12239,7 +12242,7 @@ refLayers3.setNeutralLayerScaleAtMeshPoint
             // This classifies the remaining post-refinement bad faces by
             // nearby patch contact so we know whether the residual defect is
             // periodic-transition, blade-wall, hub/shroud, or generic volume.
-            if( badPyramidFaces.size() > 0 )
+            if( help::sizeOnAll(badPyramidFaces) > 0 )
             {
                 const faceListPMG& faces = mesh_.faces();
                 const pointFieldPMG& points = mesh_.points();
@@ -12423,8 +12426,8 @@ refLayers3.setNeutralLayerScaleAtMeshPoint
                 }
 
                 Info << "CFMITCH V2.4 GATE2 TARGETS:"
-                     << " badPyramids=" << badPyramidFaces.size()
-                     << " repairFaces=" << gate2RepairBadFaces.size()
+                     << " badPyramids=" << help::sizeOnAll(badPyramidFaces)
+                     << " repairFaces=" << help::sizeOnAll(gate2RepairBadFaces)
                      << " periodicDiagnostic="
                      << gate2PeriodicBadFaces.size()
                      << endl;
@@ -12450,14 +12453,12 @@ refLayers3.setNeutralLayerScaleAtMeshPoint
                 scalarField gate2SkewBefore;
                 polyMeshGenChecks::checkFaceSkewness(mesh_, gate2SkewBefore);
                 const scalar gate2MaxSkewBefore =
-                    gate2SkewBefore.size() > 0
-                  ? max(gate2SkewBefore)
-                  : scalar(0.0);
+                    help::maxOnAll(gate2SkewBefore);
 
                 const pointField gate2PointsBefore(mesh_.points());
 
                 meshOptimizer gate2Optimizer(mesh_);
-                if( gate2RepairBadFaces.size() > 0 )
+                if( help::sizeOnAll(gate2RepairBadFaces) > 0 )
                 {
                     const faceListPMG& allFaces = mesh_.faces();
                     const labelList& own = mesh_.owner();
@@ -12623,7 +12624,7 @@ refLayers3.setNeutralLayerScaleAtMeshPoint
                     Info
                         << "CFMITCH V2.4 GATE2 LOCAL REGION:"
                         << " repairFaces="
-                        << gate2RepairBadFaces.size()
+                        << help::sizeOnAll(gate2RepairBadFaces)
                         << " cells=" << freeCells.size()
                         << " candidatePoints="
                         << candidatePoints.size()
@@ -12636,13 +12637,13 @@ refLayers3.setNeutralLayerScaleAtMeshPoint
                         << endl;
                 }
 
-                if( gate2NegBefore.size() > 0 )
+                if( help::sizeOnAll(gate2NegBefore) > 0 )
                 {
                     Info << "Gate2 local repair: skipped -- "
-                         << gate2NegBefore.size()
+                         << help::sizeOnAll(gate2NegBefore)
                          << " negVol cells present, optimizer unsafe" << endl;
                 }
-                else if( gate2RepairBadFaces.size() == 0 )
+                else if( help::sizeOnAll(gate2RepairBadFaces) == 0 )
                 {
                     Info << "Gate2 local repair: skipped -- "
                          << "no bad-pyramid faces to target" << endl;
@@ -12652,7 +12653,7 @@ refLayers3.setNeutralLayerScaleAtMeshPoint
                     Info
                         << "CFMITCH V2.4 GATE2 REPAIR:"
                         << " optimizing local interior neighborhoods of "
-                        << gate2RepairBadFaces.size()
+                        << help::sizeOnAll(gate2RepairBadFaces)
                         << " bad-pyramid faces"
                         << endl;
 
@@ -12679,31 +12680,29 @@ refLayers3.setNeutralLayerScaleAtMeshPoint
                 scalarField gate2SkewAfter;
                 polyMeshGenChecks::checkFaceSkewness(mesh_, gate2SkewAfter);
                 const scalar gate2MaxSkewAfter =
-                    gate2SkewAfter.size() > 0
-                  ? max(gate2SkewAfter)
-                  : scalar(0.0);
+                    help::maxOnAll(gate2SkewAfter);
 
                 const bool gate2SkewOK =
                     gate2MaxSkewAfter <= gate2MaxSkewBefore;
 
                 const bool gate2RepairOK =
-                    gate2BadAfter.size() < badPyramidFaces.size()
+                    help::sizeOnAll(gate2BadAfter) < help::sizeOnAll(badPyramidFaces)
                  && (!gate2UnusedAfter || gate2UnusedBefore)
-                 && gate2NegBefore.size() == 0
-                 && gate2NegAfter.size() == 0
-                 && gate2OpenAfter.size() <= gate2OpenBefore.size()
-                 && gate2NonOrthoAfter.size() <= gate2NonOrthoBefore.size()
+                 && help::sizeOnAll(gate2NegBefore) == 0
+                 && help::sizeOnAll(gate2NegAfter) == 0
+                 && help::sizeOnAll(gate2OpenAfter) <= help::sizeOnAll(gate2OpenBefore)
+                 && help::sizeOnAll(gate2NonOrthoAfter) <= help::sizeOnAll(gate2NonOrthoBefore)
                  && gate2SkewOK;
 
                 if( gate2RepairOK )
                 {
                     Pout << "  Gate2 final repair accepted: badPyramids "
-                         << badPyramidFaces.size() << "->" << gate2BadAfter.size()
+                         << help::sizeOnAll(badPyramidFaces) << "->" << help::sizeOnAll(gate2BadAfter)
                          << " unusedPoints " << (gate2UnusedBefore ? "bad" : "ok")
                          << "->" << (gate2UnusedAfter ? "bad" : "ok")
-                         << " negVol " << gate2NegBefore.size() << "->" << gate2NegAfter.size()
-                         << " openCells " << gate2OpenBefore.size() << "->" << gate2OpenAfter.size()
-                         << " nonOrtho85 " << gate2NonOrthoBefore.size() << "->" << gate2NonOrthoAfter.size()
+                         << " negVol " << help::sizeOnAll(gate2NegBefore) << "->" << help::sizeOnAll(gate2NegAfter)
+                         << " openCells " << help::sizeOnAll(gate2OpenBefore) << "->" << help::sizeOnAll(gate2OpenAfter)
+                         << " nonOrtho85 " << help::sizeOnAll(gate2NonOrthoBefore) << "->" << help::sizeOnAll(gate2NonOrthoAfter)
                          << " skew " << gate2MaxSkewBefore << "->" << gate2MaxSkewAfter
                          << endl;
 
@@ -12713,12 +12712,12 @@ refLayers3.setNeutralLayerScaleAtMeshPoint
                 else
                 {
                     Pout << "  Gate2 final repair rejected: badPyramids "
-                         << badPyramidFaces.size() << "->" << gate2BadAfter.size()
+                         << help::sizeOnAll(badPyramidFaces) << "->" << help::sizeOnAll(gate2BadAfter)
                          << " unusedPoints " << (gate2UnusedBefore ? "bad" : "ok")
                          << "->" << (gate2UnusedAfter ? "bad" : "ok")
-                         << " negVol " << gate2NegBefore.size() << "->" << gate2NegAfter.size()
-                         << " openCells " << gate2OpenBefore.size() << "->" << gate2OpenAfter.size()
-                         << " nonOrtho85 " << gate2NonOrthoBefore.size() << "->" << gate2NonOrthoAfter.size()
+                         << " negVol " << help::sizeOnAll(gate2NegBefore) << "->" << help::sizeOnAll(gate2NegAfter)
+                         << " openCells " << help::sizeOnAll(gate2OpenBefore) << "->" << help::sizeOnAll(gate2OpenAfter)
+                         << " nonOrtho85 " << help::sizeOnAll(gate2NonOrthoBefore) << "->" << help::sizeOnAll(gate2NonOrthoAfter)
                          << " skew " << gate2MaxSkewBefore << "->" << gate2MaxSkewAfter
                          << " -- rolling back"
                          << endl;
@@ -12798,11 +12797,11 @@ refLayers3.setNeutralLayerScaleAtMeshPoint
             &blUntangleNegBefore
         );
 
-        if( blUntangleNegBefore.size() > 0 )
+        if( help::sizeOnAll(blUntangleNegBefore) > 0 )
         {
             Info
                 << "BL_UNTANGLE_TRANSACTION skipped: incoming negVol="
-                << blUntangleNegBefore.size()
+                << help::sizeOnAll(blUntangleNegBefore)
                 << " (untangleBoundaryLayer will perform no point motion)"
                 << endl;
 
@@ -12853,17 +12852,15 @@ refLayers3.setNeutralLayerScaleAtMeshPoint
             );
 
             const scalar blUntangleMaxSkewBefore =
-                blUntangleSkewBefore.size() > 0
-              ? max(blUntangleSkewBefore)
-              : scalar(0);
+                help::maxOnAll(blUntangleSkewBefore);
 
 
             Info
                 << "BL_UNTANGLE_TRANSACTION before:"
-                << " negVol=" << blUntangleNegBefore.size()
-                << " badPyr=" << blUntangleBadPyrBefore.size()
-                << " openCells=" << blUntangleOpenBefore.size()
-                << " nonOrtho85=" << blUntangleNonOrthoBefore.size()
+                << " negVol=" << help::sizeOnAll(blUntangleNegBefore)
+                << " badPyr=" << help::sizeOnAll(blUntangleBadPyrBefore)
+                << " openCells=" << help::sizeOnAll(blUntangleOpenBefore)
+                << " nonOrtho85=" << help::sizeOnAll(blUntangleNonOrthoBefore)
                 << " maxSkew=" << blUntangleMaxSkewBefore
                 << " unusedPoints="
                 << (blUntangleUnusedBefore ? "bad" : "ok")
@@ -12946,9 +12943,7 @@ refLayers3.setNeutralLayerScaleAtMeshPoint
             );
 
             const scalar blUntangleMaxSkewAfter =
-                blUntangleSkewAfter.size() > 0
-              ? max(blUntangleSkewAfter)
-              : scalar(0);
+                help::maxOnAll(blUntangleSkewAfter);
 
 
             // Permit only roundoff-scale equality in max skew.
@@ -12961,28 +12956,28 @@ refLayers3.setNeutralLayerScaleAtMeshPoint
                 );
 
             const bool hardSafe =
-                blUntangleNegAfter.size()
-                    <= blUntangleNegBefore.size()
-             && blUntangleBadPyrAfter.size()
-                    <= blUntangleBadPyrBefore.size()
-             && blUntangleOpenAfter.size()
-                    <= blUntangleOpenBefore.size()
-             && blUntangleNonOrthoAfter.size()
-                    <= blUntangleNonOrthoBefore.size()
+                help::sizeOnAll(blUntangleNegAfter)
+                    <= help::sizeOnAll(blUntangleNegBefore)
+             && help::sizeOnAll(blUntangleBadPyrAfter)
+                    <= help::sizeOnAll(blUntangleBadPyrBefore)
+             && help::sizeOnAll(blUntangleOpenAfter)
+                    <= help::sizeOnAll(blUntangleOpenBefore)
+             && help::sizeOnAll(blUntangleNonOrthoAfter)
+                    <= help::sizeOnAll(blUntangleNonOrthoBefore)
              && blUntangleMaxSkewAfter
                     <= blUntangleMaxSkewBefore + skewTol
              && (!blUntangleUnusedAfter || blUntangleUnusedBefore);
 
 
             const bool improved =
-                blUntangleNegAfter.size()
-                    < blUntangleNegBefore.size()
-             || blUntangleBadPyrAfter.size()
-                    < blUntangleBadPyrBefore.size()
-             || blUntangleOpenAfter.size()
-                    < blUntangleOpenBefore.size()
-             || blUntangleNonOrthoAfter.size()
-                    < blUntangleNonOrthoBefore.size()
+                help::sizeOnAll(blUntangleNegAfter)
+                    < help::sizeOnAll(blUntangleNegBefore)
+             || help::sizeOnAll(blUntangleBadPyrAfter)
+                    < help::sizeOnAll(blUntangleBadPyrBefore)
+             || help::sizeOnAll(blUntangleOpenAfter)
+                    < help::sizeOnAll(blUntangleOpenBefore)
+             || help::sizeOnAll(blUntangleNonOrthoAfter)
+                    < help::sizeOnAll(blUntangleNonOrthoBefore)
              || blUntangleMaxSkewAfter
                     < blUntangleMaxSkewBefore - skewTol
              || (blUntangleUnusedBefore && !blUntangleUnusedAfter);
@@ -12993,21 +12988,21 @@ refLayers3.setNeutralLayerScaleAtMeshPoint
                 Info
                     << "BL_UNTANGLE_TRANSACTION accepted:"
                     << " negVol "
-                    << blUntangleNegBefore.size()
+                    << help::sizeOnAll(blUntangleNegBefore)
                     << "->"
-                    << blUntangleNegAfter.size()
+                    << help::sizeOnAll(blUntangleNegAfter)
                     << " badPyr "
-                    << blUntangleBadPyrBefore.size()
+                    << help::sizeOnAll(blUntangleBadPyrBefore)
                     << "->"
-                    << blUntangleBadPyrAfter.size()
+                    << help::sizeOnAll(blUntangleBadPyrAfter)
                     << " openCells "
-                    << blUntangleOpenBefore.size()
+                    << help::sizeOnAll(blUntangleOpenBefore)
                     << "->"
-                    << blUntangleOpenAfter.size()
+                    << help::sizeOnAll(blUntangleOpenAfter)
                     << " nonOrtho85 "
-                    << blUntangleNonOrthoBefore.size()
+                    << help::sizeOnAll(blUntangleNonOrthoBefore)
                     << "->"
-                    << blUntangleNonOrthoAfter.size()
+                    << help::sizeOnAll(blUntangleNonOrthoAfter)
                     << " maxSkew "
                     << blUntangleMaxSkewBefore
                     << "->"
@@ -13023,21 +13018,21 @@ refLayers3.setNeutralLayerScaleAtMeshPoint
                 Info
                     << "BL_UNTANGLE_TRANSACTION rejected:"
                     << " negVol "
-                    << blUntangleNegBefore.size()
+                    << help::sizeOnAll(blUntangleNegBefore)
                     << "->"
-                    << blUntangleNegAfter.size()
+                    << help::sizeOnAll(blUntangleNegAfter)
                     << " badPyr "
-                    << blUntangleBadPyrBefore.size()
+                    << help::sizeOnAll(blUntangleBadPyrBefore)
                     << "->"
-                    << blUntangleBadPyrAfter.size()
+                    << help::sizeOnAll(blUntangleBadPyrAfter)
                     << " openCells "
-                    << blUntangleOpenBefore.size()
+                    << help::sizeOnAll(blUntangleOpenBefore)
                     << "->"
-                    << blUntangleOpenAfter.size()
+                    << help::sizeOnAll(blUntangleOpenAfter)
                     << " nonOrtho85 "
-                    << blUntangleNonOrthoBefore.size()
+                    << help::sizeOnAll(blUntangleNonOrthoBefore)
                     << "->"
-                    << blUntangleNonOrthoAfter.size()
+                    << help::sizeOnAll(blUntangleNonOrthoAfter)
                     << " maxSkew "
                     << blUntangleMaxSkewBefore
                     << "->"
@@ -13095,9 +13090,9 @@ refLayers3.setNeutralLayerScaleAtMeshPoint
                 Info
                     << "BL_UNTANGLE_TRANSACTION rollback:"
                     << " negVol="
-                    << blUntangleRollbackNeg.size()
+                    << help::sizeOnAll(blUntangleRollbackNeg)
                     << " badPyr="
-                    << blUntangleRollbackBadPyr.size()
+                    << help::sizeOnAll(blUntangleRollbackBadPyr)
                     << endl;
             }
         }
@@ -19451,9 +19446,9 @@ void cartesianMeshGenerator::optimiseFinalMesh()
         labelHashSet negVolCheck;
         polyMeshGenChecks::checkCellVolumes(mesh_, false, &negVolCheck);
 
-        if( negVolCheck.size() > 0 )
+        if( help::sizeOnAll(negVolCheck) > 0 )
         {
-            Info << "optimiseFinalMesh: " << negVolCheck.size()
+            Info << "optimiseFinalMesh: " << help::sizeOnAll(negVolCheck)
                  << " negVol cells present -- skipping constrained optimizer, "
                  << "falling through to plain optimizeMeshFV" << endl;
 
@@ -19601,7 +19596,7 @@ void cartesianMeshGenerator::optimiseFinalMesh()
             polyMeshGenChecks::checkCellVolumes
                 (mesh_, false, &negVolAfterPlain);
 
-            if( negVolAfterPlain.size() == 0 )
+            if( help::sizeOnAll(negVolAfterPlain) == 0 )
             {
                 Info << "Surface-constrained optimizer: attempting second "
                      << "pass after plain optimizer cleared negVol" << endl;
@@ -19723,17 +19718,17 @@ void cartesianMeshGenerator::optimiseFinalMesh()
                 }
 
                 const bool secondPassBad =
-                    negAfter2.size() > 0
-                 || label(pyrAfter2.size()) >
-                    label(pyrBefore2.size()) + secondPassAllowedPyrIncrease;
+                    help::sizeOnAll(negAfter2) > 0
+                 || label(help::sizeOnAll(pyrAfter2)) >
+                    label(help::sizeOnAll(pyrBefore2)) + secondPassAllowedPyrIncrease;
 
                 if( secondPassBad )
                 {
                     Info << "Surface-constrained optimizer: second pass "
                          << "rejected: negVol "
-                         << negBefore2.size() << "->" << negAfter2.size()
+                         << help::sizeOnAll(negBefore2) << "->" << help::sizeOnAll(negAfter2)
                          << " badPyramids "
-                         << pyrBefore2.size() << "->" << pyrAfter2.size()
+                         << help::sizeOnAll(pyrBefore2) << "->" << help::sizeOnAll(pyrAfter2)
                          << " -- rolling back" << endl;
 
                     polyMeshGenModifier rbMod2(mesh_);
@@ -19759,16 +19754,16 @@ void cartesianMeshGenerator::optimiseFinalMesh()
                 {
                     Info << "Surface-constrained optimizer: second pass "
                          << "accepted: negVol "
-                         << negBefore2.size() << "->" << negAfter2.size()
+                         << help::sizeOnAll(negBefore2) << "->" << help::sizeOnAll(negAfter2)
                          << " badPyramids "
-                         << pyrBefore2.size() << "->" << pyrAfter2.size()
+                         << help::sizeOnAll(pyrBefore2) << "->" << help::sizeOnAll(pyrAfter2)
                          << endl;
                 }
             }
             else
             {
                 Info << "Surface-constrained optimizer: second pass skipped"
-                     << " -- " << negVolAfterPlain.size()
+                     << " -- " << help::sizeOnAll(negVolAfterPlain)
                      << " negVol cells remain after plain optimizer" << endl;
             }
         }
@@ -19867,6 +19862,43 @@ void cartesianMeshGenerator::optimiseFinalMesh()
                     protectedPts.insert(ptPts(it.key(), nI));
             }
         }
+        // A point on a boundary between processes is left alone, or blocked, on
+        // both sides of it
+        const auto shareWithNeighbours = [&](labelHashSet& meshPts)
+        {
+            if( !Pstream::parRun() )
+                return;
+
+            const VRWGraph& bpAtProcs = mseReproj.bpAtProcs();
+            const labelList& globalLabel = mseReproj.globalBoundaryPointLabel();
+            const Map<label>& globalToLocal =
+                mseReproj.globalToLocalBndPointAddressing();
+            const DynList<label>& neiProcs = mseReproj.bpNeiProcs();
+
+            std::map<label, labelLongList> exchangeData;
+            forAll(neiProcs, i)
+                exchangeData[neiProcs[i]].clear();
+
+            forAll(bPtsR, bpI)
+            {
+                if( !meshPts.found(bPtsR[bpI]) )
+                    continue;
+                forAllRow(bpAtProcs, bpI, i)
+                {
+                    const label neiProc = bpAtProcs(bpI, i);
+                    if( neiProc != Pstream::myProcNo() )
+                        exchangeData[neiProc].append(globalLabel[bpI]);
+                }
+            }
+
+            labelLongList received;
+            help::exchangeMap(exchangeData, received);
+            forAll(received, i)
+                if( globalToLocal.found(received[i]) )
+                    meshPts.insert(bPtsR[globalToLocal[received[i]]]);
+        };
+        shareWithNeighbours(protectedPts);
+
         Info << "Post-optimizer re-projection: protecting "
              << protectedPts.size()
              << " points near existing bad cells/faces (incl. 1-ring)" << endl;
@@ -19954,7 +19986,8 @@ void cartesianMeshGenerator::optimiseFinalMesh()
         }
 
         Info << "Post-optimizer re-projection candidates: "
-             << reprojPoints.size() << endl;
+             << returnReduce(label(reprojPoints.size()), sumOp<label>())
+             << endl;
 
         // Limited-displacement re-projection: move each drifted point
         // a fraction of the way to the STL per pass. Cells gradually
@@ -19974,7 +20007,9 @@ void cartesianMeshGenerator::optimiseFinalMesh()
                     readLabel(bndLR2.lookup("postOptimizerReprojPasses"));
         }
 
-        if( reprojPoints.size() > 0 )
+        // Every process takes part when any of them has points to move: the
+        // checks below need them all
+        if( returnReduce(label(reprojPoints.size()), sumOp<label>()) > 0 )
         {
             // Default 0: any pyramid increase during re-projection triggers
             // rollback. Prevents surface snap from inverting face pyramids
@@ -20027,16 +20062,16 @@ void cartesianMeshGenerator::optimiseFinalMesh()
                 (mesh_, false, -SMALL, &pyrReprojBaseline);
 
             Info << "Post-optimizer re-projection baseline: negVol="
-                 << negReprojBaseline.size()
-                 << " badPyramids=" << pyrReprojBaseline.size()
+                 << help::sizeOnAll(negReprojBaseline)
+                 << " badPyramids=" << help::sizeOnAll(pyrReprojBaseline)
                  << endl;
 
             bool reprojSkipped = false;
-            if( negReprojBaseline.size() > 0 )
+            if( help::sizeOnAll(negReprojBaseline) > 0 )
             {
                 reprojSkipped = true;
                 Info << "Post-optimizer re-projection skipped: baseline has "
-                     << negReprojBaseline.size()
+                     << help::sizeOnAll(negReprojBaseline)
                      << " negVol cells -- re-projection unsafe on dirty mesh"
                      << endl;
             }
@@ -20134,6 +20169,14 @@ void cartesianMeshGenerator::optimiseFinalMesh()
                         movedNewPt.append(limitedPt);
                         ++nMoved;
                     }
+                    reduce(nMoved, sumOp<label>());
+
+                    // The same place on both sides of a boundary between
+                    // processes
+                    meshSurfaceEngineModifier
+                    (
+                        mseReproj
+                    ).syncVerticesAtParallelBoundaries();
 
                     mesh_.clearAddressingData();
 
@@ -20147,10 +20190,10 @@ void cartesianMeshGenerator::optimiseFinalMesh()
                     // snapshot. Prevents ratcheting up bad pyramids across
                     // accepted passes.
                     const bool negVolWorsened =
-                        negPassAfter.size() > negReprojBaseline.size();
+                        help::sizeOnAll(negPassAfter) > help::sizeOnAll(negReprojBaseline);
                     const bool pyrWorsened =
-                        label(pyrPassAfter.size()) >
-                        label(pyrReprojBaseline.size()) + reprojAllowedPyrIncrease;
+                        label(help::sizeOnAll(pyrPassAfter)) >
+                        label(help::sizeOnAll(pyrReprojBaseline)) + reprojAllowedPyrIncrease;
 
                     if( !negVolWorsened && !pyrWorsened )
                     {
@@ -20160,11 +20203,11 @@ void cartesianMeshGenerator::optimiseFinalMesh()
                                  word(" (retry ") + name(nRetries) + ")" : "")
                              << " accepted: moved " << nMoved
                              << " negVol "
-                             << negPassBefore.size() << "->"
-                             << negPassAfter.size()
+                             << help::sizeOnAll(negPassBefore) << "->"
+                             << help::sizeOnAll(negPassAfter)
                              << " badPyramids "
-                             << pyrPassBefore.size() << "->"
-                             << pyrPassAfter.size()
+                             << help::sizeOnAll(pyrPassBefore) << "->"
+                             << help::sizeOnAll(pyrPassAfter)
                              << endl;
                         passAccepted = true;
                         ++totalAccepted;
@@ -20176,11 +20219,11 @@ void cartesianMeshGenerator::optimiseFinalMesh()
                          << passI
                          << " attempt " << nRetries
                          << " rejected: negVol "
-                         << negPassBefore.size() << "->"
-                         << negPassAfter.size()
+                         << help::sizeOnAll(negPassBefore) << "->"
+                         << help::sizeOnAll(negPassAfter)
                          << " badPyramids "
-                         << pyrPassBefore.size() << "->"
-                         << pyrPassAfter.size()
+                         << help::sizeOnAll(pyrPassBefore) << "->"
+                         << help::sizeOnAll(pyrPassAfter)
                          << (negVolWorsened ? " [negVol]" : "")
                          << (pyrWorsened ? " [badPyramids]" : "")
                          << endl;
@@ -20277,14 +20320,14 @@ void cartesianMeshGenerator::optimiseFinalMesh()
                         polyMeshGenChecks::checkFacePyramids
                             (mesh_, false, -SMALL, &pyrRB);
                         const bool rollbackIncomplete =
-                            negRB.size() != negPassBefore.size()
-                         || pyrRB.size() != pyrPassBefore.size();
+                            help::sizeOnAll(negRB) != help::sizeOnAll(negPassBefore)
+                         || help::sizeOnAll(pyrRB) != help::sizeOnAll(pyrPassBefore);
 
                         Info << "Post-optimizer re-projection rollback check"
                              << " pass=" << passI
                              << " attempt=" << nRetries
-                             << ": negVol=" << negRB.size()
-                             << " badPyramids=" << pyrRB.size()
+                             << ": negVol=" << help::sizeOnAll(negRB)
+                             << " badPyramids=" << help::sizeOnAll(pyrRB)
                              << (rollbackIncomplete ?
                                  " FATAL: rollback incomplete" : " OK")
                              << endl;
@@ -20295,22 +20338,24 @@ void cartesianMeshGenerator::optimiseFinalMesh()
                                 << "Post-optimizer re-projection rollback "
                                 << "did not restore pre-attempt state. "
                                 << "pre-attempt negVol="
-                                << negPassBefore.size()
+                                << help::sizeOnAll(negPassBefore)
                                 << " badPyramids="
-                                << pyrPassBefore.size()
-                                << " rollback negVol=" << negRB.size()
-                                << " badPyramids=" << pyrRB.size()
+                                << help::sizeOnAll(pyrPassBefore)
+                                << " rollback negVol=" << help::sizeOnAll(negRB)
+                                << " badPyramids=" << help::sizeOnAll(pyrRB)
                                 << abort(FatalError);
                         }
                     }
 
-                    // Intersect moved points with bad face points
+                    // Intersect moved points with bad face points. The bad
+                    // face may be on the other side of a boundary
+                    shareWithNeighbours(badFacePts);
                     labelHashSet newCausal;
                     forAll(movedMeshPtI, i)
                         if( badFacePts.found(movedMeshPtI[i]) )
                             newCausal.insert(movedMeshPtI[i]);
 
-                    if( newCausal.empty() )
+                    if( help::sizeOnAll(newCausal) == 0 )
                     {
                         Info << "Post-optimizer re-projection pass "
                              << passI
@@ -20414,9 +20459,9 @@ void cartesianMeshGenerator::optimiseFinalMesh()
         labelHashSet badFaces;
         polyMeshGenChecks::checkFacePyramids(mesh_, false, -SMALL, &badFaces);
 
-        if( badFaces.size() > 0 )
+        if( help::sizeOnAll(badFaces) > 0 )
         {
-            Info << "Post-BL audit: " << badFaces.size()
+            Info << "Post-BL audit: " << help::sizeOnAll(badFaces)
                  << " incorrectly oriented faces -- attempting validated face-flip repair"
                  << endl;
 
@@ -20431,7 +20476,7 @@ void cartesianMeshGenerator::optimiseFinalMesh()
                 scalarField skewS1Before;
                 polyMeshGenChecks::checkFaceSkewness(mesh_, skewS1Before);
                 const scalar maxSkewS1Before =
-                    skewS1Before.size() > 0 ? max(skewS1Before) : scalar(0.0);
+                    help::maxOnAll(skewS1Before);
 
                 const pointField pointsBefore(mesh_.points());
                 optimizer.optimizeLowQualityFaces(3);
@@ -20445,21 +20490,21 @@ void cartesianMeshGenerator::optimiseFinalMesh()
                 scalarField skewS1After;
                 polyMeshGenChecks::checkFaceSkewness(mesh_, skewS1After);
                 const scalar maxSkewS1After =
-                    skewS1After.size() > 0 ? max(skewS1After) : scalar(0.0);
+                    help::maxOnAll(skewS1After);
 
                 const bool stage1SkewOK =
                     maxSkewS1After <= maxSkewS1Before;
 
                 const bool stage1OK =
-                    badStage1.size() <= badFaces.size()
-                 && negStage1.size() <= negBefore.size()
-                 && openStage1.size() <= openBefore.size()
+                    help::sizeOnAll(badStage1) <= help::sizeOnAll(badFaces)
+                 && help::sizeOnAll(negStage1) <= help::sizeOnAll(negBefore)
+                 && help::sizeOnAll(openStage1) <= help::sizeOnAll(openBefore)
                  && stage1SkewOK;
 
                 if( stage1OK )
                 {
                     Info << "Post-BL stage1 Laplacian accepted: bad "
-                         << badFaces.size() << "->" << badStage1.size()
+                         << help::sizeOnAll(badFaces) << "->" << help::sizeOnAll(badStage1)
                          << " skew " << maxSkewS1Before << "->" << maxSkewS1After
                          << endl;
                     badFaces   = badStage1;
@@ -20469,7 +20514,7 @@ void cartesianMeshGenerator::optimiseFinalMesh()
                 else
                 {
                     Info << "Post-BL stage1 rejected: bad "
-                         << badFaces.size() << "->" << badStage1.size()
+                         << help::sizeOnAll(badFaces) << "->" << help::sizeOnAll(badStage1)
                          << " skew " << maxSkewS1Before << "->" << maxSkewS1After
                          << " -- rolling back" << endl;
                     polyMeshGenModifier meshModifier2(mesh_);
@@ -20487,9 +20532,9 @@ void cartesianMeshGenerator::optimiseFinalMesh()
             label nRejected(0);
             label nInvalid(0);
 
-            label currentBad  = badFaces.size();
-            label currentNeg  = negBefore.size();
-            label currentOpen = openBefore.size();
+            label currentBad  = help::sizeOnAll(badFaces);
+            label currentNeg  = help::sizeOnAll(negBefore);
+            label currentOpen = help::sizeOnAll(openBefore);
 
             const labelList& owner = mesh_.owner();
             const labelList& neighbour = mesh_.neighbour();
@@ -20568,6 +20613,7 @@ void cartesianMeshGenerator::optimiseFinalMesh()
 
             label nPeriodicTransitionSkipped(0);
 
+            labelLongList candidates;
             forAllConstIter(labelHashSet, badFaces, it)
             {
                 const label faceI = it.key();
@@ -20616,7 +20662,24 @@ void cartesianMeshGenerator::optimiseFinalMesh()
                     continue;
                 }
 
-                faces[faceI] = faces[faceI].reverseFace();
+                candidates.append(faceI);
+            }
+
+            // One face at a time over all processes, as each flip is judged by
+            // checks that need them all
+            labelList nCandidates(Pstream::nProcs(), 0);
+            nCandidates[Pstream::myProcNo()] = candidates.size();
+            Pstream::gatherList(nCandidates);
+            Pstream::scatterList(nCandidates);
+
+            forAll(nCandidates, procI)
+            for(label cI=0; cI<nCandidates[procI]; ++cI)
+            {
+                const bool mine = procI == Pstream::myProcNo();
+                const label faceI = mine ? candidates[cI] : -1;
+
+                if( mine )
+                    faces[faceI] = faces[faceI].reverseFace();
                 mesh_.clearAddressingData();
 
                 labelHashSet badAfter;
@@ -20628,42 +20691,44 @@ void cartesianMeshGenerator::optimiseFinalMesh()
                 labelHashSet openAfter;
                 polyMeshGenChecks::checkClosedCells(mesh_, false, 0.5, &openAfter);
 
-                const bool acceptFlip =
-                    badAfter.size() < currentBad
-                 && negAfter.size() <= currentNeg
-                 && openAfter.size() <= currentOpen;
+                const label nBad = help::sizeOnAll(badAfter);
+                const label nNeg = help::sizeOnAll(negAfter);
+                const label nOpen = help::sizeOnAll(openAfter);
 
-                if( acceptFlip )
+                if( nBad < currentBad && nNeg <= currentNeg && nOpen <= currentOpen )
                 {
-                    ++nFixed;
-                    currentBad  = badAfter.size();
-                    currentNeg  = negAfter.size();
-                    currentOpen = openAfter.size();
-                    Info << "Post-BL audit: accepted flip faceI=" << faceI
+                    nFixed += mine;
+                    currentBad  = nBad;
+                    currentNeg  = nNeg;
+                    currentOpen = nOpen;
+                    Info << "Post-BL audit: accepted flip faceI="
+                         << returnReduce(faceI, maxOp<label>())
                          << " bad=" << currentBad
                          << " neg=" << currentNeg
                          << " open=" << currentOpen << endl;
                 }
                 else
                 {
-                    if( nRejected < 5 )
+                    if( mine )
                     {
-                        const labelList& own = mesh_.owner();
-                        const labelList& nei = mesh_.neighbour();
-                        Info << "Post-BL audit: rejected flip faceI=" << faceI
-                             << " bad " << currentBad << "->" << badAfter.size()
-                             << " neg " << currentNeg << "->" << negAfter.size()
-                             << " open " << currentOpen << "->" << openAfter.size()
-                             << " owner=" << own[faceI]
-                             << " neighbour="
-                             << (faceI < label(nei.size()) ? nei[faceI] : -1)
-                             << endl;
+                        faces[faceI] = faces[faceI].reverseFace();
+                        ++nRejected;
                     }
-                    faces[faceI] = faces[faceI].reverseFace();
                     mesh_.clearAddressingData();
-                    ++nRejected;
+                    if( cI < 5 )
+                        Info << "Post-BL audit: rejected flip faceI="
+                             << returnReduce(faceI, maxOp<label>())
+                             << " bad " << currentBad << "->" << nBad
+                             << " neg " << currentNeg << "->" << nNeg
+                             << " open " << currentOpen << "->" << nOpen
+                             << endl;
                 }
             }
+
+            reduce(nFixed, sumOp<label>());
+            reduce(nRejected, sumOp<label>());
+            reduce(nInvalid, sumOp<label>());
+            reduce(nPeriodicTransitionSkipped, sumOp<label>());
 
             Info << "Post-BL audit: fixed=" << nFixed
                  << " rejected=" << nRejected
@@ -20702,7 +20767,7 @@ void cartesianMeshGenerator::optimiseFinalMesh()
         scalarField skewBefore;
         polyMeshGenChecks::checkFaceSkewness(mesh_, skewBefore);
         const scalar maxSkewBefore =
-            skewBefore.size() > 0 ? max(skewBefore) : scalar(0.0);
+            help::maxOnAll(skewBefore);
 
         const pointField pointsBefore(mesh_.points());
 
@@ -20711,8 +20776,8 @@ void cartesianMeshGenerator::optimiseFinalMesh()
             dirtyRecoverableMaxNegVol =
                 readLabel(meshDict_.lookup("dirtyRecoverableMaxNegVol"));
 
-        if( negBefore.size() > 0
-         && label(negBefore.size()) <= dirtyRecoverableMaxNegVol )
+        if( help::sizeOnAll(negBefore) > 0
+         && label(help::sizeOnAll(negBefore)) <= dirtyRecoverableMaxNegVol )
         {
             //- DIRTY_RECOVERABLE cleanup branch.
             //- Residual cells are typically epsilon-scale and the
@@ -20726,7 +20791,7 @@ void cartesianMeshGenerator::optimiseFinalMesh()
             //- skip BL entirely). Failed cleanup must return to dirty,
             //- not escalate to hard-rejected.
             Info << "optimiseFinalMesh: DIRTY_RECOVERABLE -- attempting "
-                 << "untangle cleanup on " << negBefore.size()
+                 << "untangle cleanup on " << help::sizeOnAll(negBefore)
                  << " residual negVol cell(s) (<= threshold "
                  << dirtyRecoverableMaxNegVol << ")" << endl;
 
@@ -20743,7 +20808,7 @@ void cartesianMeshGenerator::optimiseFinalMesh()
             scalarField dcSkewAfter;
             polyMeshGenChecks::checkFaceSkewness(mesh_, dcSkewAfter);
             const scalar dcMaxSkewAfter =
-                dcSkewAfter.size() > 0 ? max(dcSkewAfter) : scalar(0.0);
+                help::maxOnAll(dcSkewAfter);
             const bool dcSkewOK =
                 dcMaxSkewAfter <= scalar(20.0)
              && dcMaxSkewAfter <= scalar(2.0) *
@@ -20752,17 +20817,17 @@ void cartesianMeshGenerator::optimiseFinalMesh()
             //- Strict success: cleanup only counts if it reaches
             //- negVol == 0 AND does not worsen pyramids/openCells/skew.
             const bool dirtyCleanupOK =
-                dcNegAfter.size() == 0
-             && dcBadAfter.size() <= badBefore.size()
-             && dcOpenAfter.size() <= openBefore.size()
+                help::sizeOnAll(dcNegAfter) == 0
+             && help::sizeOnAll(dcBadAfter) <= help::sizeOnAll(badBefore)
+             && help::sizeOnAll(dcOpenAfter) <= help::sizeOnAll(openBefore)
              && dcSkewOK;
 
             if( dirtyCleanupOK )
             {
                 Info << "DIRTY_RECOVERABLE cleanup ACCEPTED: negVol "
-                     << negBefore.size() << "->" << dcNegAfter.size()
-                     << " badPyr " << badBefore.size() << "->"
-                     << dcBadAfter.size()
+                     << help::sizeOnAll(negBefore) << "->" << help::sizeOnAll(dcNegAfter)
+                     << " badPyr " << help::sizeOnAll(badBefore) << "->"
+                     << help::sizeOnAll(dcBadAfter)
                      << " -- promoted to CLEAN" << endl;
                 meshHistory_ = MeshHistory::CleanPromoted;
                 //- No flag changes needed: downstream sees negVol=0.
@@ -20770,7 +20835,7 @@ void cartesianMeshGenerator::optimiseFinalMesh()
             else
             {
                 Info << "DIRTY_RECOVERABLE cleanup REJECTED: negVol "
-                     << negBefore.size() << "->" << dcNegAfter.size()
+                     << help::sizeOnAll(negBefore) << "->" << help::sizeOnAll(dcNegAfter)
                      << " -- Rung1 stalled, attempting Rung2 TJ smoother"
                      << endl;
                 //- Trap 4 fix: do NOT roll back before Rung2.
@@ -20877,7 +20942,7 @@ void cartesianMeshGenerator::optimiseFinalMesh()
                          << " cellsToLock="
                          << label(r2Cells.size()) - label(repairZone.size())
                          << endl;
-                    if( movablePts > 0 && repairZone.size() > 0 )
+                    if( returnReduce(movablePts, sumOp<label>()) > 0 )
                     {
                         //- No local snapshot needed: rollback uses
                         //- pointsBefore (combined Rung1+Rung2 transaction)
@@ -20999,20 +21064,19 @@ void cartesianMeshGenerator::optimiseFinalMesh()
                         polyMeshGenChecks::checkFaceSkewness
                             (mesh_, r2SkewAfter);
                         const scalar r2MaxSkew =
-                            r2SkewAfter.size() > 0 ?
-                            max(r2SkewAfter) : scalar(0);
+                            help::maxOnAll(r2SkewAfter);
                         const bool r2OK =
-                            r2NegAfter.size() == 0
-                         && label(r2BadAfter.size()) <=
-                            label(r2BadBefore.size()) + rung2AllowedPyrIncrease
-                         && r2OpenAfter.size() <= r2OpenBefore.size()
+                            help::sizeOnAll(r2NegAfter) == 0
+                         && label(help::sizeOnAll(r2BadAfter)) <=
+                            label(help::sizeOnAll(r2BadBefore)) + rung2AllowedPyrIncrease
+                         && help::sizeOnAll(r2OpenAfter) <= help::sizeOnAll(r2OpenBefore)
                          && r2MaxSkew <= scalar(20.0);
                         if( r2OK )
                         {
                             Info << "Rung2 TJ smoother ACCEPTED: negVol "
-                                 << dcNegAfter.size() << "->0"
-                                 << " badPyr " << r2BadBefore.size()
-                                 << "->" << r2BadAfter.size()
+                                 << help::sizeOnAll(dcNegAfter) << "->0"
+                                 << " badPyr " << help::sizeOnAll(r2BadBefore)
+                                 << "->" << help::sizeOnAll(r2BadAfter)
                                  << " maxSkew=" << r2MaxSkew
                                  << " -- promoted to CleanPromoted" << endl;
                             meshHistory_ = MeshHistory::CleanPromoted;
@@ -21020,10 +21084,10 @@ void cartesianMeshGenerator::optimiseFinalMesh()
                         else
                         {
                             Info << "Rung2 TJ smoother REJECTED: negVol "
-                                 << dcNegAfter.size() << "->"
-                                 << r2NegAfter.size()
-                                 << " badPyr " << r2BadBefore.size()
-                                 << "->" << r2BadAfter.size()
+                                 << help::sizeOnAll(dcNegAfter) << "->"
+                                 << help::sizeOnAll(r2NegAfter)
+                                 << " badPyr " << help::sizeOnAll(r2BadBefore)
+                                 << "->" << help::sizeOnAll(r2BadAfter)
                                  << " maxSkew=" << r2MaxSkew
                                  << " -- rolling back combined Rung1+Rung2"
                                  << " transaction to pointsBefore" << endl;
@@ -21055,11 +21119,11 @@ void cartesianMeshGenerator::optimiseFinalMesh()
                 //- state; downstream reprojUnsafe_ logic handles it.
             }
         }
-        else if( negBefore.size() > 0 )
+        else if( help::sizeOnAll(negBefore) > 0 )
         {
             meshHistory_ = MeshHistory::DirtyUnsafe;
             Info << "optimiseFinalMesh: skipping untangleMeshFV -- "
-                 << negBefore.size()
+                 << help::sizeOnAll(negBefore)
                  << " negVol cells present (> " << dirtyRecoverableMaxNegVol
                  << " threshold) -- proceeding to BL" << endl;
             // Large residual negVol: untangle is unlikely to help and may
@@ -21079,23 +21143,23 @@ void cartesianMeshGenerator::optimiseFinalMesh()
             scalarField skewAfter;
             polyMeshGenChecks::checkFaceSkewness(mesh_, skewAfter);
             const scalar maxSkewAfter =
-                skewAfter.size() > 0 ? max(skewAfter) : scalar(0.0);
+                help::maxOnAll(skewAfter);
             const bool skewOK =
                 maxSkewAfter <= scalar(20.0)
              && maxSkewAfter <= scalar(2.0) *
                     Foam::max(maxSkewBefore, scalar(1.0));
             const bool untangleOK =
-                badAfter.size() <= badBefore.size()
-             && negAfter.size() <= negBefore.size()
-             && openAfter.size() <= openBefore.size()
+                help::sizeOnAll(badAfter) <= help::sizeOnAll(badBefore)
+             && help::sizeOnAll(negAfter) <= help::sizeOnAll(negBefore)
+             && help::sizeOnAll(openAfter) <= help::sizeOnAll(openBefore)
              && skewOK;
             if( !untangleOK )
             {
                 Info << "Final untangle rejected: badFaces "
-                     << badBefore.size() << "->" << badAfter.size()
-                     << " negVol " << negBefore.size() << "->" << negAfter.size()
+                     << help::sizeOnAll(badBefore) << "->" << help::sizeOnAll(badAfter)
+                     << " negVol " << help::sizeOnAll(negBefore) << "->" << help::sizeOnAll(negAfter)
                      << " openCells "
-                     << openBefore.size() << "->" << openAfter.size()
+                     << help::sizeOnAll(openBefore) << "->" << help::sizeOnAll(openAfter)
                      << " -- rolling back" << endl;
                 polyMeshGenModifier meshModifier(mesh_);
                 pointFieldPMG& pts = meshModifier.pointsAccess();
@@ -21107,10 +21171,10 @@ void cartesianMeshGenerator::optimiseFinalMesh()
             else
             {
                 Info << "Final untangle accepted: badFaces "
-                     << badBefore.size() << "->" << badAfter.size()
-                     << " negVol " << negBefore.size() << "->" << negAfter.size()
+                     << help::sizeOnAll(badBefore) << "->" << help::sizeOnAll(badAfter)
+                     << " negVol " << help::sizeOnAll(negBefore) << "->" << help::sizeOnAll(negAfter)
                      << " openCells "
-                     << openBefore.size() << "->" << openAfter.size()
+                     << help::sizeOnAll(openBefore) << "->" << help::sizeOnAll(openAfter)
                      << endl;
             }
         }
@@ -21278,7 +21342,7 @@ void cartesianMeshGenerator::snapSurfaceBeforeBLRefinement()
          << " snapCandidates=" << nSnapCandidates
          << endl;
 
-    if( snapPoints.size() == 0 )
+    if( returnReduce(label(snapPoints.size()), sumOp<label>()) == 0 )
     {
         deleteDemandDrivenData(snapOctreePtr);
         return;
@@ -21298,7 +21362,7 @@ void cartesianMeshGenerator::snapSurfaceBeforeBLRefinement()
     polyMeshGenChecks::checkFacePyramids(mesh_, false, -SMALL, &pyrAfter);
 
     const label pyrIncrease =
-        label(pyrAfter.size()) - label(pyrBefore.size());
+        label(help::sizeOnAll(pyrAfter)) - label(help::sizeOnAll(pyrBefore));
     label allowedPyrMin = 25;
     scalar allowedPyrFrac = 0.001;
     if( bndL.found("postBLSnapAllowedPyramidIncrease") )
@@ -21311,14 +21375,14 @@ void cartesianMeshGenerator::snapSurfaceBeforeBLRefinement()
         Foam::max
         (
             allowedPyrMin,
-            label(allowedPyrFrac * Foam::max(label(1), label(pyrBefore.size())))
+            label(allowedPyrFrac * Foam::max(label(1), label(help::sizeOnAll(pyrBefore))))
         );
-    if( negAfter.size() > negBefore.size()
+    if( help::sizeOnAll(negAfter) > help::sizeOnAll(negBefore)
      || pyrIncrease > allowedPyrIncrease )
     {
         Info << "Pre-BL snap rejected: negVol "
-             << negBefore.size() << "->" << negAfter.size()
-             << " badPyramids " << pyrBefore.size() << "->" << pyrAfter.size()
+             << help::sizeOnAll(negBefore) << "->" << help::sizeOnAll(negAfter)
+             << " badPyramids " << help::sizeOnAll(pyrBefore) << "->" << help::sizeOnAll(pyrAfter)
              << " allowedPyrIncrease " << allowedPyrIncrease
              << " -- rolling back" << endl;
         pointField& pts = mesh_.points();
@@ -21328,8 +21392,8 @@ void cartesianMeshGenerator::snapSurfaceBeforeBLRefinement()
     else
     {
         Info << "Pre-BL snap accepted: negVol "
-             << negBefore.size() << "->" << negAfter.size()
-             << " badPyramids " << pyrBefore.size() << "->" << pyrAfter.size()
+             << help::sizeOnAll(negBefore) << "->" << help::sizeOnAll(negAfter)
+             << " badPyramids " << help::sizeOnAll(pyrBefore) << "->" << help::sizeOnAll(pyrAfter)
              << " allowedPyrIncrease " << allowedPyrIncrease
              << endl;
     }
@@ -21751,8 +21815,8 @@ void cartesianMeshGenerator::generateMesh()
             polyMeshGenChecks::checkCellVolumes(mesh_, false, &meshOptNegBefore);
             const pointField meshOptPointsBefore(mesh_.points());
             Info << "MESHOPTDIAG before: badPyramids="
-                 << meshOptBadBefore.size()
-                 << " negVol=" << meshOptNegBefore.size()
+                 << help::sizeOnAll(meshOptBadBefore)
+                 << " negVol=" << help::sizeOnAll(meshOptNegBefore)
                  << endl;
             CFMitchOFHardQuality preFinalOptOF;
             if( diagnosticFile::enabled() )
@@ -21804,12 +21868,12 @@ void cartesianMeshGenerator::generateMesh()
             labelHashSet meshOptNegAfter;
             polyMeshGenChecks::checkCellVolumes(mesh_, false, &meshOptNegAfter);
             Info << "MESHOPTDIAG after: badPyramids="
-                 << meshOptBadAfter.size()
-                 << " negVol=" << meshOptNegAfter.size()
+                 << help::sizeOnAll(meshOptBadAfter)
+                 << " negVol=" << help::sizeOnAll(meshOptNegAfter)
                  << endl;
             // Capture post-optimizer bad pyramid faces for pre-refBL retraction.
             // Only store if mesh is valid (0 negVol).
-            if( meshOptNegAfter.size() == 0 && meshOptBadAfter.size() > 0 )
+            if( help::sizeOnAll(meshOptNegAfter) == 0 && help::sizeOnAll(meshOptBadAfter) > 0 )
             {
                 postOptBadFaces_ = meshOptBadAfter;
                 Info << "postOptBadFaces captured: "
@@ -21838,14 +21902,14 @@ void cartesianMeshGenerator::generateMesh()
             }
 
             const bool meshOptNegWorse =
-                meshOptNegAfter.size() > meshOptNegBefore.size();
+                help::sizeOnAll(meshOptNegAfter) > help::sizeOnAll(meshOptNegBefore);
             const bool meshOptNegImproved =
-                meshOptNegAfter.size() < meshOptNegBefore.size();
+                help::sizeOnAll(meshOptNegAfter) < help::sizeOnAll(meshOptNegBefore);
             const bool meshOptNegNonZero =
-                meshOptNegAfter.size() > 0;
+                help::sizeOnAll(meshOptNegAfter) > 0;
             const bool meshOptPyrTooMuchWorse =
-                label(meshOptBadAfter.size()) >
-                label(meshOptBadBefore.size()) + meshOptAllowedPyrIncrease
+                label(help::sizeOnAll(meshOptBadAfter)) >
+                label(help::sizeOnAll(meshOptBadBefore)) + meshOptAllowedPyrIncrease
              && !meshOptNegImproved;
 
             if( meshOptNegNonZero && !meshOptNegWorse && !meshOptPyrTooMuchWorse )
@@ -21857,14 +21921,14 @@ void cartesianMeshGenerator::generateMesh()
                             readLabel(meshDict_.lookup("dirtyRecoverableMaxNegVol"));
 
                     const word candidateState =
-                        label(meshOptNegAfter.size()) <= dirtyRecoverableMaxNegVol
+                        label(help::sizeOnAll(meshOptNegAfter)) <= dirtyRecoverableMaxNegVol
                       ? word("DIRTY_RECOVERABLE_CANDIDATE")
                       : word("DIRTY_UNSAFE_CANDIDATE");
 
                     Info << "MESHOPTDIAG improved-but-dirty: negVol "
-                         << meshOptNegBefore.size() << "->" << meshOptNegAfter.size()
+                         << help::sizeOnAll(meshOptNegBefore) << "->" << help::sizeOnAll(meshOptNegAfter)
                          << " badPyramids "
-                         << meshOptBadBefore.size() << "->" << meshOptBadAfter.size()
+                         << help::sizeOnAll(meshOptBadBefore) << "->" << help::sizeOnAll(meshOptBadAfter)
                          << " candidateState=" << candidateState
                          << " threshold=" << dirtyRecoverableMaxNegVol
                          << " -- keeping improved points, marking re-projection unsafe"
@@ -21879,9 +21943,9 @@ void cartesianMeshGenerator::generateMesh()
             if( meshOptNegWorse || meshOptPyrTooMuchWorse )
             {
                 Info << "MESHOPTDIAG rejected: badPyramids "
-                     << meshOptBadBefore.size() << "->" << meshOptBadAfter.size()
-                     << ", negVol " << meshOptNegBefore.size()
-                     << "->" << meshOptNegAfter.size()
+                     << help::sizeOnAll(meshOptBadBefore) << "->" << help::sizeOnAll(meshOptBadAfter)
+                     << ", negVol " << help::sizeOnAll(meshOptNegBefore)
+                     << "->" << help::sizeOnAll(meshOptNegAfter)
                      << " -- restoring pre-meshOptimisation points" << endl;
                 polyMeshGenModifier meshModifier(mesh_);
                 pointFieldPMG& pts = meshModifier.pointsAccess();
@@ -21893,8 +21957,8 @@ void cartesianMeshGenerator::generateMesh()
                 labelHashSet rbNeg;
                 polyMeshGenChecks::checkCellVolumes(mesh_, false, &rbNeg);
                 Info << "MESHOPTDIAG after rollback: badPyramids="
-                     << rbBad.size()
-                     << " negVol=" << rbNeg.size()
+                     << help::sizeOnAll(rbBad)
+                     << " negVol=" << help::sizeOnAll(rbNeg)
                      << endl;
             }
             writeLineageCSV("postOptimize");
@@ -23911,8 +23975,8 @@ void cartesianMeshGenerator::generateMesh()
             labelHashSet pyrBeforeRenumber;
             polyMeshGenChecks::checkCellVolumes(mesh_, false, &negBeforeRenumber);
             polyMeshGenChecks::checkFacePyramids(mesh_, false, -SMALL, &pyrBeforeRenumber);
-            Info << "Pre-renumber validation: negVol=" << negBeforeRenumber.size()
-                 << " badPyramids=" << pyrBeforeRenumber.size() << endl;
+            Info << "Pre-renumber validation: negVol=" << help::sizeOnAll(negBeforeRenumber)
+                 << " badPyramids=" << help::sizeOnAll(pyrBeforeRenumber) << endl;
 
             CFMitchOFHardQuality preRenumberOF;
             if( diagnosticFile::enabled() )
@@ -23923,7 +23987,7 @@ void cartesianMeshGenerator::generateMesh()
 
             // Print pre-renumber bad pyramid face/cell IDs so they can be
             // queried against postRefBL_cellProvenance.csv (also pre-renumber).
-            if( pyrBeforeRenumber.size() > 0 )
+            if( help::sizeOnAll(pyrBeforeRenumber) > 0 )
             {
                 const labelList& own = mesh_.owner();
                 const labelList& nei = mesh_.neighbour();
@@ -26510,8 +26574,8 @@ void cartesianMeshGenerator::generateMesh()
             labelHashSet pyrAfterRenumber;
             polyMeshGenChecks::checkCellVolumes(mesh_, false, &negAfterRenumber);
             polyMeshGenChecks::checkFacePyramids(mesh_, false, -SMALL, &pyrAfterRenumber);
-            Info << "Post-renumber validation: negVol=" << negAfterRenumber.size()
-                 << " badPyramids=" << pyrAfterRenumber.size() << endl;
+            Info << "Post-renumber validation: negVol=" << help::sizeOnAll(negAfterRenumber)
+                 << " badPyramids=" << help::sizeOnAll(pyrAfterRenumber) << endl;
 
             CFMitchOFHardQuality postRenumberOF;
             evaluateOpenFOAMHardQuality
@@ -26556,8 +26620,8 @@ void cartesianMeshGenerator::generateMesh()
             );
 
             Info << "FINAL internal validation after replaceBoundaries: "
-                 << "negVol=" << finalNegCells.size()
-                 << " badPyramids=" << finalBadPyrFaces.size()
+                 << "negVol=" << help::sizeOnAll(finalNegCells)
+                 << " badPyramids=" << help::sizeOnAll(finalBadPyrFaces)
                  << endl;
 
 
@@ -27444,13 +27508,13 @@ void cartesianMeshGenerator::generateMesh()
                     postBLRescueMaxSkew =
                         readScalar(meshDict_.lookup("postBLRescueMaxSkew"));
                 if( enablePostBLRescue
-                 && finalNegCells.size() > 0
-                 && label(finalNegCells.size()) <= postBLRescueMaxNegVol
+                 && help::sizeOnAll(finalNegCells) > 0
+                 && label(help::sizeOnAll(finalNegCells)) <= postBLRescueMaxNegVol
                  && octreePtr_ )
                 {
                     Info << "POSTBLRESCUE before: negVol="
-                         << finalNegCells.size()
-                         << " badPyr=" << finalBadPyrFaces.size()
+                         << help::sizeOnAll(finalNegCells)
+                         << " badPyr=" << help::sizeOnAll(finalBadPyrFaces)
                          << endl;
                     const cellListPMG& pbrCells = mesh_.cells();
                     const faceListPMG& pbrFaces = mesh_.faces();
@@ -27525,7 +27589,7 @@ void cartesianMeshGenerator::generateMesh()
                          << " movablePts=" << pbrMovable
                          << " rings=" << postBLRescueMaxRings
                          << endl;
-                    if( pbrMovable > 0 )
+                    if( returnReduce(pbrMovable, sumOp<label>()) > 0 )
                     {
                         const pointField pbrSnapBefore(mesh_.points());
                         labelHashSet pbrBadBefore;
@@ -27621,25 +27685,24 @@ void cartesianMeshGenerator::generateMesh()
                         polyMeshGenChecks::checkFaceSkewness
                             (mesh_, pbrSkewAfter);
                         const scalar pbrMaxSkew =
-                            pbrSkewAfter.size() > 0 ?
-                            max(pbrSkewAfter) : scalar(0);
+                            help::maxOnAll(pbrSkewAfter);
                         const bool pbrOK =
-                            pbrNegAfter.size() == 0
-                         && label(pbrBadAfter.size()) <=
-                            label(pbrBadBefore.size()) + postBLRescueAllowedPyrIncrease
-                         && pbrOpenAfter.size() <= pbrOpenBefore.size()
+                            help::sizeOnAll(pbrNegAfter) == 0
+                         && label(help::sizeOnAll(pbrBadAfter)) <=
+                            label(help::sizeOnAll(pbrBadBefore)) + postBLRescueAllowedPyrIncrease
+                         && help::sizeOnAll(pbrOpenAfter) <= help::sizeOnAll(pbrOpenBefore)
                          && pbrMaxSkew <= postBLRescueMaxSkew;
                         Info << "POSTBLRESCUE after: negVol="
-                             << pbrNegAfter.size()
-                             << " badPyr=" << pbrBadAfter.size()
+                             << help::sizeOnAll(pbrNegAfter)
+                             << " badPyr=" << help::sizeOnAll(pbrBadAfter)
                              << " maxSkew=" << pbrMaxSkew
                              << endl;
                         if( pbrOK )
                         {
                             Info << "POSTBLRESCUE ACCEPTED: negVol "
-                                 << finalNegCells.size() << "->0"
-                                 << " badPyr " << pbrBadBefore.size()
-                                 << "->" << pbrBadAfter.size()
+                                 << help::sizeOnAll(finalNegCells) << "->0"
+                                 << " badPyr " << help::sizeOnAll(pbrBadBefore)
+                                 << "->" << help::sizeOnAll(pbrBadAfter)
                                  << " maxSkew=" << pbrMaxSkew
                                  << endl;
                             //- Recompute final sets so downstream
@@ -27651,10 +27714,10 @@ void cartesianMeshGenerator::generateMesh()
                         else
                         {
                             Info << "POSTBLRESCUE REJECTED: negVol "
-                                 << finalNegCells.size() << "->"
-                                 << pbrNegAfter.size()
-                                 << " badPyr " << pbrBadBefore.size()
-                                 << "->" << pbrBadAfter.size()
+                                 << help::sizeOnAll(finalNegCells) << "->"
+                                 << help::sizeOnAll(pbrNegAfter)
+                                 << " badPyr " << help::sizeOnAll(pbrBadBefore)
+                                 << "->" << help::sizeOnAll(pbrBadAfter)
                                  << " maxSkew=" << pbrMaxSkew
                                  << " -- rolling back point motion" << endl;
                             polyMeshGenModifier pbrMod(mesh_);
@@ -27671,7 +27734,7 @@ void cartesianMeshGenerator::generateMesh()
                              << endl;
                     }
                 }
-                else if( enablePostBLRescue && finalNegCells.size() > 0
+                else if( enablePostBLRescue && help::sizeOnAll(finalNegCells) > 0
                       && !octreePtr_ )
                 {
                     Info << "POSTBLRESCUE skipped: no octreePtr_ for"
@@ -27680,7 +27743,7 @@ void cartesianMeshGenerator::generateMesh()
             }
             //- MESHHISTORY logged here -- after BL and replaceBoundaries
             //- so it reflects true final mesh state.
-            if( finalNegCells.size() > 0
+            if( help::sizeOnAll(finalNegCells) > 0
              && (
                     meshHistory_ == MeshHistory::CleanNatural
                  || meshHistory_ == MeshHistory::CleanPromoted
@@ -27688,7 +27751,7 @@ void cartesianMeshGenerator::generateMesh()
             )
             {
                 Info << "MESHHISTORY: final validation found "
-                     << finalNegCells.size()
+                     << help::sizeOnAll(finalNegCells)
                      << " negVol cells after BL/replaceBoundaries -- demoting "
                      << meshHistoryName(meshHistory_)
                      << " to DirtyRecoverable" << endl;
@@ -27700,7 +27763,7 @@ void cartesianMeshGenerator::generateMesh()
             writeLineageCSV("final");
 
             // Write final negative-volume cell centres for spatial diagnostics.
-            if( finalNegCells.size() > 0 )
+            if( help::sizeOnAll(finalNegCells) > 0 )
             {
                 const pointFieldPMG& pts = mesh_.points();
                 const cellListPMG& cells = mesh_.cells();
@@ -27856,7 +27919,7 @@ void cartesianMeshGenerator::generateMesh()
             // Defect atlas: bad pyramid face centroids with full patch
             // attribution (direct + nearest boundary for internal faces).
             // Mirrors negVol dump strategy so both CSVs are joinable.
-            if( finalBadPyrFaces.size() > 0 )
+            if( help::sizeOnAll(finalBadPyrFaces) > 0 )
             {
                 const pointFieldPMG& ptsBP  = mesh_.points();
                 const faceListPMG&   facesBP = mesh_.faces();
