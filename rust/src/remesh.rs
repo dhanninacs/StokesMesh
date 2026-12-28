@@ -2,8 +2,10 @@
 //! Kobbelt, Symposium on Geometry Processing, 2004). Sharp edges, open rims and borders between solids are kept.
 
 use crate::fill::par;
+use crate::mesh::Result;
 use crate::sizes::Sizes;
 use crate::surface::*;
+use crate::twins::{self, On, Twins};
 use crate::vec3::*;
 use std::collections::{BTreeSet, HashMap};
 
@@ -24,6 +26,7 @@ pub struct Work {
     pub hold: Vec<Hold>,
     /// Kept edges, lower point first.
     pub kept: BTreeSet<(u32, u32)>,
+    pub twins: Option<Twins>,
 }
 
 fn pair(a: u32, b: u32) -> (u32, u32) {
@@ -44,6 +47,7 @@ impl Work {
             around: vec![BTreeSet::new(); surface.points.len()],
             hold: vec![Hold::Free; surface.points.len()],
             kept: BTreeSet::new(),
+            twins: None,
         };
         for (i, t) in surface.triangles.iter().enumerate() {
             for p in t {
@@ -167,24 +171,40 @@ impl Work {
             self.around[p as usize].insert(t);
         }
     }
+    /// The two triangles at an edge, and what they would be with the edge between their other two corners.
+    fn swapped(&self, a: u32, b: u32) -> Option<(u32, u32, [[u32; 3]; 2])> {
+        let sides = self.on_edge(a, b);
+        let [s, t] = sides[..] else { return None };
+        let far = |t: u32| self.triangles[t as usize].into_iter().find(|p| *p != a && *p != b).unwrap();
+        let (c, d) = (far(s), far(t));
+        if c == d || !self.on_edge(c, d).is_empty() {
+            return None;
+        }
+        // s runs p, q, c with (p, q) the edge
+        let ts = self.triangles[s as usize];
+        let k = ts.iter().position(|x| *x == c).unwrap();
+        let (p, q) = (ts[(k + 1) % 3], ts[(k + 2) % 3]);
+        Some((s, t, [[c, p, d], [c, d, q]]))
+    }
     /// Edges swapped for more even angles, but for those in `still`.
     fn swap(&mut self, still: &BTreeSet<(u32, u32)>) {
         for (a, b) in self.edges() {
             if self.kept.contains(&(a, b)) || still.contains(&(a, b)) {
                 continue;
             }
-            let sides = self.on_edge(a, b);
-            let [s, t] = sides[..] else { continue };
-            let far = |t: u32| self.triangles[t as usize].into_iter().find(|p| *p != a && *p != b).unwrap();
-            let (c, d) = (far(s), far(t));
-            if c == d || !self.on_edge(c, d).is_empty() {
+            let on = self.side(a, b);
+            if on == On::Follower {
                 continue;
             }
-            // s runs p, q, c with (p, q) the edge
+            let Some((s, t, new)) = self.swapped(a, b) else { continue };
             let ts = self.triangles[s as usize];
-            let k = ts.iter().position(|x| *x == c).unwrap();
-            let (p, q) = (ts[(k + 1) % 3], ts[(k + 2) % 3]);
-            let new = [[c, p, d], [c, d, q]];
+            let other = match on {
+                On::Leader => match self.swapped(self.twin(a).unwrap(), self.twin(b).unwrap()) {
+                    None => continue,
+                    x => x,
+                },
+                _ => None,
+            };
             let old = add(self.normal(ts), self.normal(self.triangles[t as usize]));
             let n = new.map(|x| self.normal(x));
             if n.iter().any(|m| dot(unit(*m), unit(old)) < 0.8) {
@@ -201,8 +221,10 @@ impl Work {
             };
             let before = least(ts).min(least(self.triangles[t as usize]));
             if least(new[0]).min(least(new[1])) > before + 1e-6 {
-                self.place(s, new[0]);
-                self.place(t, new[1]);
+                for (s, t, new) in [Some((s, t, new)), other].into_iter().flatten() {
+                    self.place(s, new[0]);
+                    self.place(t, new[1]);
+                }
             }
         }
     }
@@ -235,6 +257,8 @@ pub struct Wish {
     pub growth: f64,
     /// Places with shorter edges.
     pub finer: Sizes,
+    /// Two solids that are the same but for a turn or a shift, and are to have the same triangles.
+    pub same: Option<(u32, u32)>,
 }
 
 /// What a surface that is being changed has to follow: the one it was made from, its kept edges and the lengths wanted.
@@ -284,9 +308,20 @@ fn trees(list: &[(Surface, f64)]) -> Vec<(Tree<'_>, f64)> {
     list.iter().map(|(s, l)| (Tree::new(s), *l)).collect()
 }
 
-pub fn remesh(surface: &Surface, wish: &Wish) -> Surface {
+pub fn remesh(surface: &Surface, wish: &Wish) -> Result<Surface> {
+    let alike;
+    let surface = match wish.same {
+        None => surface,
+        Some((a, b)) => {
+            alike = twins::same(surface, a, b)?;
+            &alike
+        }
+    };
     let tree = Tree::new(surface);
     let (mut w, bend) = Work::with_bends(surface, wish.angle);
+    if let Some((a, b)) = wish.same {
+        w.tie(twins::find(surface, a, b)?);
+    }
     // Kept edges as they were, to slide along
     let lines: Vec<[V3; 2]> = w.kept.iter().map(|(a, b)| [*a, *b].map(|p| surface.points[p as usize])).collect();
     let only = |mine: &dyn Fn(usize) -> bool| {
@@ -369,7 +404,7 @@ pub fn remesh(surface: &Surface, wish: &Wish) -> Surface {
     for _ in 0..wish.passes {
         guide.pass(&mut w, &BTreeSet::new());
     }
-    w.surface(surface)
+    Ok(w.surface(surface))
 }
 
 impl<'a> Guide<'a> {
@@ -377,20 +412,29 @@ impl<'a> Guide<'a> {
         Guide { tree, to_line: along(lines, reach), length_at: Box::new(length_at) }
     }
 
+    /// The length wanted for an edge. One of two sides that are to stay alike has the shorter of what both want.
+    fn length_of(&self, w: &Work, (a, b): (u32, u32)) -> f64 {
+        let at = mul(add(w.points[a as usize], w.points[b as usize]), 0.5);
+        let own = (self.length_at)(at);
+        match &w.twins {
+            Some(x) if w.side(a, b) == On::Leader => own.min((self.length_at)(x.place.there(at))),
+            _ => own,
+        }
+    }
+
     /// Short edges taken away, where what is left is no worse for it. No edge gets longer than those there already,
     /// or half as long again as wanted.
     fn remove(&self, w: &mut Work, still: &BTreeSet<(u32, u32)>) {
-        let length_at = &self.length_at;
         let edges: Vec<(u32, u32)> = w.edges().into_iter().filter(|e| !still.contains(e)).collect();
         let now = &*w;
         let short = |w: &Work, (a, b): (u32, u32)| {
             let (p, q) = (w.points[a as usize], w.points[b as usize]);
-            dist(p, q) <= 0.8 * length_at(mul(add(p, q), 0.5))
+            dist(p, q) <= 0.8 * self.length_of(w, (a, b))
         };
         let list = par::map(edges.len(), |i| short(now, edges[i]).then_some(edges[i]));
         for (a, b) in list.into_iter().flatten() {
-            let sides = w.on_edge(a, b);
-            if sides.is_empty() {
+            let on = w.side(a, b);
+            if w.on_edge(a, b).is_empty() || on == On::Follower {
                 continue;
             }
             let (p, q) = (w.points[a as usize], w.points[b as usize]);
@@ -400,48 +444,64 @@ impl<'a> Guide<'a> {
             // Onto the one that may move least
             let (stay, go) = if w.hold[a as usize] >= w.hold[b as usize] { (a, b) } else { (b, a) };
             let (hs, hg) = (w.hold[stay as usize], w.hold[go as usize]);
-            let on = w.kept.contains(&pair(a, b));
-            if hg == Hold::Corner || (hg == Hold::Edge && !on) {
-                continue;
-            }
-            // The two may only share the points across the edge, or the surface would fold onto itself
-            let common = w.neighbours(stay).intersection(&w.neighbours(go)).count();
-            if common != sides.len() {
+            if hg == Hold::Corner || (hg == Hold::Edge && !w.kept.contains(&pair(a, b))) {
                 continue;
             }
             let to = if hs == hg && hs == Hold::Free { mul(add(p, q), 0.5) } else { w.points[stay as usize] };
-            // No longer than wanted, or than what is there now and still to be split. Moving a point sideways makes
-            // the long ones a little longer
-            let length = length_at(to);
-            let there = [stay, go].into_iter().flat_map(|x| &w.around[x as usize]).map(|t| w.longest(w.triangles[*t as usize]));
-            let there = there.fold(1.5 * length, f64::max);
-            let most = if there > 2.0 * length { there + 0.5 * length } else { there };
-            let good = [stay, go].iter().all(|x| {
-                w.around[*x as usize].iter().filter(|t| !sides.contains(t)).all(|t| {
-                    let old = w.triangles[*t as usize];
-                    let before = w.normal(old);
-                    let was = w.longest(old);
-                    let [a, b, c] = old.map(|i| if i == *x { to } else { w.points[i as usize] });
-                    let after = cross(sub(b, a), sub(c, a));
-                    let longest = dist(a, b).max(dist(b, c)).max(dist(c, a));
-                    // One that was narrow before may stay so for now, as long as it does not turn
-                    let narrow = norm(before) / (was * was).max(1e-300);
-                    let (flat, shape) = (dot(unit(before), unit(after)), norm(after) / (longest * longest).max(1e-300));
-                    let fine = (flat > 0.5 && shape > 0.02) || (flat > 0.95 && shape > 0.3 * narrow);
-                    fine && longest <= most
-                })
-            });
-            if !good {
+            let mut all = vec![(stay, go, to)];
+            if on == On::Leader {
+                let (s, g) = (w.twin(stay).unwrap(), w.twin(go).unwrap());
+                // On a body one triangle wide the one would change what the other was judged by
+                if [stay, go].iter().any(|p| w.neighbours(*p).iter().any(|n| *n == s || *n == g)) {
+                    continue;
+                }
+                all.push((s, g, w.twins.as_ref().unwrap().place.there(to)));
+            }
+            if !all.iter().all(|x| self.may_merge(w, *x)) {
                 continue;
             }
-            w.points[stay as usize] = to;
-            w.merge(stay, go, &sides);
+            for (stay, go, to) in all {
+                w.points[stay as usize] = to;
+                let sides = w.on_edge(stay, go);
+                w.merge(stay, go, &sides);
+            }
         }
+    }
+
+    /// Whether the triangles round an edge are still good when `stay`, then at `to`, is all that is left of it.
+    fn may_merge(&self, w: &Work, (stay, go, to): (u32, u32, V3)) -> bool {
+        let sides = w.on_edge(stay, go);
+        // The two may only share the points across the edge, or the surface would fold onto itself
+        let common = w.neighbours(stay).intersection(&w.neighbours(go)).count();
+        if common != sides.len() {
+            return false;
+        }
+        // No longer than wanted, or than what is there now and still to be split. Moving a point sideways makes
+        // the long ones a little longer
+        let length = (self.length_at)(to);
+        let there = [stay, go].into_iter().flat_map(|x| &w.around[x as usize]).map(|t| w.longest(w.triangles[*t as usize]));
+        let there = there.fold(1.5 * length, f64::max);
+        let most = if there > 2.0 * length { there + 0.5 * length } else { there };
+        [stay, go].iter().all(|x| {
+            w.around[*x as usize].iter().filter(|t| !sides.contains(t)).all(|t| {
+                let old = w.triangles[*t as usize];
+                let before = w.normal(old);
+                let was = w.longest(old);
+                let [a, b, c] = old.map(|i| if i == *x { to } else { w.points[i as usize] });
+                let after = cross(sub(b, a), sub(c, a));
+                let longest = dist(a, b).max(dist(b, c)).max(dist(c, a));
+                // One that was narrow before may stay so for now, as long as it does not turn
+                let narrow = norm(before) / (was * was).max(1e-300);
+                let (flat, shape) = (dot(unit(before), unit(after)), norm(after) / (longest * longest).max(1e-300));
+                let fine = (flat > 0.5 && shape > 0.02) || (flat > 0.95 && shape > 0.3 * narrow);
+                fine && longest <= most
+            })
+        })
     }
 
     /// Split, remove, swap and smooth once. The edges in `still` stay as they are; their points are to be held.
     pub fn pass(&self, w: &mut Work, still: &BTreeSet<(u32, u32)>) {
-        let (tree, to_line, length_at) = (self.tree, &self.to_line, &self.length_at);
+        let (tree, to_line) = (self.tree, &self.to_line);
         // Split long edges, the longest first
         let (mut least, mut stuck) = (f64::MAX, 0);
         loop {
@@ -450,8 +510,8 @@ impl<'a> Guide<'a> {
             let mut long: Vec<(f64, (u32, u32))> = par::map(edges.len(), |i| {
                 let (a, b) = edges[i];
                 let (p, q) = (now.points[a as usize], now.points[b as usize]);
-                let r = dist(p, q) / length_at(mul(add(p, q), 0.5));
-                (r > 4.0 / 3.0).then_some((r, (a, b)))
+                let r = dist(p, q) / self.length_of(now, (a, b));
+                (r > 4.0 / 3.0 && now.side(a, b) != On::Follower).then_some((r, (a, b)))
             })
             .into_iter()
             .flatten()
@@ -465,7 +525,14 @@ impl<'a> Guide<'a> {
                 if w.on_edge(a, b).is_empty() {
                     continue;
                 }
-                w.split(a, b, mul(add(w.points[a as usize], w.points[b as usize]), 0.5));
+                let twins = (w.side(a, b) == On::Leader).then(|| (w.twin(a).unwrap(), w.twin(b).unwrap()));
+                let at = mul(add(w.points[a as usize], w.points[b as usize]), 0.5);
+                let m = w.split(a, b, at);
+                if let Some((c, d)) = twins {
+                    let there = w.twins.as_ref().unwrap().place.there(at);
+                    let n = w.split(c, d, there);
+                    w.twins.as_mut().unwrap().link(m, n);
+                }
             }
             // Cutting long thin triangles shorter leaves many that are far too narrow, so those go as they come. Where the
             // size changes faster than the triangles can follow, that makes the same long edges again without end: once
@@ -483,7 +550,7 @@ impl<'a> Guide<'a> {
         let now = &*w;
         let old = &now.points;
         let new: Vec<Option<V3>> = par::map(old.len(), |i| {
-            if now.around[i].is_empty() || now.hold[i] == Hold::Corner {
+            if now.around[i].is_empty() || now.hold[i] == Hold::Corner || now.follows(i as u32) {
                 return None;
             }
             let p = i as u32;
@@ -501,14 +568,20 @@ impl<'a> Guide<'a> {
         for (i, new) in new.into_iter().enumerate() {
             let Some(new) = new else { continue };
             let p = i as u32;
-            let turned = w.around[i].iter().any(|t| {
-                let t = w.triangles[*t as usize];
-                let before = w.normal(t);
-                let [a, b, c] = t.map(|k| if k == p { new } else { w.points[k as usize] });
-                dot(unit(before), unit(cross(sub(b, a), sub(c, a)))) < 0.5
-            });
-            if !turned {
+            let turned = |p: u32, new: V3| {
+                w.around[p as usize].iter().any(|t| {
+                    let t = w.triangles[*t as usize];
+                    let before = w.normal(t);
+                    let [a, b, c] = t.map(|k| if k == p { new } else { w.points[k as usize] });
+                    dot(unit(before), unit(cross(sub(b, a), sub(c, a)))) < 0.5
+                })
+            };
+            let twin = w.twin(p).map(|q| (q, w.twins.as_ref().unwrap().place.there(new)));
+            if !turned(p, new) && !twin.is_some_and(|(q, there)| turned(q, there)) {
                 w.points[i] = new;
+                if let Some((q, there)) = twin {
+                    w.points[q as usize] = there;
+                }
             }
         }
     }

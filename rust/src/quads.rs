@@ -201,7 +201,7 @@ fn squareness(q: [V3; 4]) -> f64 {
 
 /// The surface in even triangles that lie on a square grid as far as it can go, both halves of a square beside each other.
 pub fn squares(surface: &Surface, wish: &Wish) -> Surface {
-    let fine = remesh(surface, &Wish { length: wish.length / 3.0, shortest: wish.shortest / 3.0, on: vec![], ..wish.clone() });
+    let fine = remesh(surface, &Wish { length: wish.length / 3.0, shortest: wish.shortest / 3.0, on: vec![], same: None, ..wish.clone() }).unwrap();
     let tree = Tree::new(surface);
     let mut w = Work::new(&fine, wish.angle);
     let mut f = field(&w, wish.length);

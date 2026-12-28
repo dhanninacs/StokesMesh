@@ -90,6 +90,43 @@ of the smallest size, so cubes come out at that size and not at half of it. Give
 reach the surface, its triangles set how small the cells next to it can be. With layers, the layers keep their own heights.
 `fill-bodies` takes the option too, for the surface and all the bodies at once.
 
+## One passage of many
+
+A blade passage, or any other part that repeats, is meshed once, and its two sides become a periodic pair. For that they need
+the same faces, and `--same-sides` gives them those, whether one side is the other turned about an axis or moved along a line:
+
+```bash
+S="--same-sides periodic_1,periodic_2"
+stokesmesh surface-remesh passage.stl -o surface.stl --length 0.003 --on blade 0.001 $S
+stokesmesh fill . --surface surface.stl --with poly-hexcore --walls hub,shroud,blade --layers 5 --first 3e-5 $S
+stokesmesh pair-sides . --patches periodic_1,periodic_2
+```
+
+The second side becomes a copy of the first, and whatever happens to one happens to the other in the same step: every edge
+that is split, every point that moves, and the layers that end on them. Sides may be curved and lean, and need not have the
+same triangles to begin with, but their outlines have to agree. How one lies to the other is found from those. They may not
+touch, so not for a wedge that reaches its axis, and not with `--with hexahedra`. `improve` and `multiply` keep a pair a pair.
+
+`tutorials/rotor37` has such a passage. Its surface has gaps of up to 0.1 mm, which `surface-clean` closes first:
+
+```bash
+stokesmesh surface-clean constant/triSurface/Rotor37_cfmesh.stl -o clean.stl --merge 1.2e-4 --holes 3e-4
+stokesmesh surface-remesh clean.stl -o surface.stl --length 0.0015 --bend 12 --shortest 0.0002 \
+    --on blade_1 0.0005 --on blade_2 0.0005 --on blade_3 0.0005 --on blade_4 0.0005 $S
+stokesmesh fill . --surface surface.stl --with hexcore --walls hub,shroud,blade_1,blade_2,blade_3,blade_4 \
+    --layers 5 --first 3e-5 $S
+```
+
+Both of these pass `checkMesh` as a periodic pair, on four cores of an Intel N95. The surface mesh takes another 26 s:
+
+| Rotor 37 | Cells | Time | Largest angle | Largest skewness |
+|---|---|---|---|---|
+| `--with hexcore` | 1.82 million | 12 s | 65.0 | 3.50 |
+| `--with poly-hexcore` | 0.77 million | 27 s | 79.5 | 3.50 |
+
+Make the triangles smaller than the blade is thick at its edges. With 1.5 mm on the blades, polyhedra kept one or two bad faces
+at the trailing edge.
+
 ## A large box of air or water
 
 For the flow round a body far from any wall, name the box's sides:

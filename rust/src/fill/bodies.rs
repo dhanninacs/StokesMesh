@@ -274,7 +274,7 @@ pub fn mesh(case: &Path, order: &Order, wish: impl Fn(&str, &Surface, &[bool]) -
         }
     }
     let triangles = remesh::Wish { on: lengths, finer: finer.clone(), ..order.triangles.clone() };
-    let even = remesh::remesh(&joined.surface, &triangles);
+    let even = remesh::remesh(&joined.surface, &triangles)?;
     let (even, folds) = skin::unfold(&even);
     joined.surface = even;
     // To be looked at: every wall by the names it has

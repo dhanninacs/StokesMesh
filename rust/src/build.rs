@@ -4,6 +4,13 @@ use crate::mesh::*;
 use crate::vec3::*;
 use std::collections::{BTreeMap, HashMap};
 
+/// What is known of a face on the boundary: its patch, how many came before it, and the corner it starts at.
+pub struct Given {
+    patch: usize,
+    order: usize,
+    first: u32,
+}
+
 /// Cells as lists of faces, each written so that it points out of its cell. Faces that two cells share are found by
 /// their points; the others go to the patch they were given.
 #[derive(Default)]
@@ -12,7 +19,7 @@ pub struct Builder {
     pub cells: Vec<Vec<Vec<u32>>>,
     /// Name, type and other entries of each patch.
     pub patches: Vec<Patch>,
-    pub on_patch: HashMap<Vec<u32>, usize>,
+    pub on_patch: HashMap<Vec<u32>, Given>,
     pub cell_zones: BTreeMap<String, Vec<u32>>,
 }
 
@@ -44,7 +51,8 @@ impl Builder {
     }
 
     pub fn boundary(&mut self, f: &[u32], patch: usize) {
-        self.on_patch.insert(key(f), patch);
+        let given = Given { patch, order: self.on_patch.len(), first: f[0] };
+        self.on_patch.insert(key(f), given);
     }
 
     /// Number the faces as OpenFOAM wants them and drop points that are not used.
@@ -84,10 +92,12 @@ impl Builder {
                 mesh.neighbour.push(*n);
             }
         }
-        let mut outer: Vec<Vec<(u32, u32)>> = vec![vec![]; self.patches.len()];
+        let mut outer: Vec<Vec<(usize, u32, u32, u32)>> = vec![vec![]; self.patches.len()];
         for (k, at) in seen.into_iter().chain(doubled) {
             match self.on_patch.get(&k) {
-                Some(p) => outer[*p].push(at),
+                // The faces of a coupled patch answer those of another one by their order and their first corners
+                Some(g) if self.patches[g.patch].coupled() => outer[g.patch].push((g.order, at.0, at.1, g.first)),
+                Some(g) => outer[g.patch].push((0, at.0, at.1, u32::MAX)),
                 None => {
                     let p = mean(k.iter().map(|i| self.points[*i as usize]));
                     return Err(format!("A face at ({:.6} {:.6} {:.6}) belongs to one cell only and to no patch", p[0], p[1], p[2]));
@@ -97,8 +107,12 @@ impl Builder {
         for (patch, mut list) in self.patches.into_iter().zip(outer) {
             list.sort_unstable();
             mesh.patches.push(Patch { start: mesh.faces.len(), size: list.len(), ..patch });
-            for (c, i) in list {
-                mesh.faces.push(&self.cells[c as usize][i as usize]);
+            for (_, c, i, first) in list {
+                let mut f = self.cells[c as usize][i as usize].clone();
+                if let Some(k) = f.iter().position(|p| *p == first) {
+                    f.rotate_left(k);
+                }
+                mesh.faces.push(&f);
                 mesh.owner.push(c);
             }
         }

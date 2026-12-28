@@ -23,6 +23,13 @@ pub struct Patch {
     pub size: usize,
 }
 
+impl Patch {
+    /// Whether its points and faces have to stay as they are, because another patch or another process has the same.
+    pub fn coupled(&self) -> bool {
+        self.kind == "cyclic" || self.kind.starts_with("processor")
+    }
+}
+
 /// Faces as one long list of point numbers.
 #[derive(Clone, Debug, Default)]
 pub struct Faces {
