@@ -24,13 +24,13 @@ On Windows, type these in the FoamWin shell. For `cartesianMesh`, `tetMesh` and 
 - **Looking:** [check](#check), [quality](#quality), [advise](#advise), [layers-seen](#layers-seen), [commands](#commands), [fit-check](#fit-check)
 - **Making it better:** [improve](#improve), [morph](#morph), [refill](#refill), [merge-cells](#merge-cells), [move-point](#move-point), [merge-points](#merge-points)
 - **Cells:** [convert](#convert), [keep](#keep)
-- **From a surface mesh that stays as it is (Gmsh fills the space; it has to be on the PATH):** [fill](#fill), [fill-bodies](#fill-bodies)
-- **Swept meshes (cartesian2DMesh runs between the two):** [sweep-prepare](#sweep-prepare), [blocks](#blocks), [sweep-finish](#sweep-finish)
+- **From a surface mesh that stays as it is:** [fill](#fill), [fill-bodies](#fill-bodies)
+- **Swept meshes:** [sweep-prepare](#sweep-prepare), [blocks](#blocks), [sweep-finish](#sweep-finish)
 - **The whole mesh:** [move](#move), [multiply](#multiply), [repeat](#repeat), [reflect](#reflect), [join](#join), [insert](#insert), [extrude](#extrude)
 - **Bodies meshed one at a time:** [region-start](#region-start), [region-store](#region-store), [bodies](#bodies), [couple](#couple)
 - **Bodies meshed as one, then cut apart along the walls they share:** [share](#share), [layers-start](#layers-start), [layers-finish](#layers-finish)
 - **Boundary:** [split-patch](#split-patch), [merge-patches](#merge-patches), [rename-patch](#rename-patch), [patch-type](#patch-type), [pair-sides](#pair-sides), [zone-from-plane](#zone-from-plane), [zone-from-patch](#zone-from-patch), [cut-plane](#cut-plane), [open-faces](#open-faces)
-- **Surfaces (STL files instead of a case):** [surface-check](#surface-check), [surface-details](#surface-details), [surface-clean](#surface-clean), [surface-orient](#surface-orient), [surface-wrap](#surface-wrap), [surface-leak](#surface-leak), [surface-remesh](#surface-remesh), [surface-pinch](#surface-pinch), [surface-align](#surface-align), [align-back](#align-back), [surface-thicken](#surface-thicken)
+- **Surfaces:** [surface-check](#surface-check), [surface-details](#surface-details), [surface-clean](#surface-clean), [surface-orient](#surface-orient), [surface-wrap](#surface-wrap), [surface-leak](#surface-leak), [surface-remesh](#surface-remesh), [surface-pinch](#surface-pinch), [surface-align](#surface-align), [align-back](#align-back), [surface-thicken](#surface-thicken)
 - **Files:** [export](#export)
 
 ## Looking
@@ -243,7 +243,9 @@ stokesmesh keep . --box 0,0,0 0.5,1,1 -o ../half
 | `--box` | low high | none | or those with their middle in the box between these two corners |
 | `--patch` | name | cut | the patch for the faces laid open |
 
-## From a surface mesh that stays as it is (Gmsh fills the space; it has to be on the PATH)
+## From a surface mesh that stays as it is
+
+Gmsh fills the space; it has to be on the PATH.
 
 ### fill
 
@@ -294,7 +296,9 @@ stokesmesh fill-bodies . --regions water,metal --length 0.01 --with poly-hexcore
 | `--length` | length | needed | edges of the triangles |
 | `--on` | solid length | none | another length on one solid; repeat for more |
 
-## Swept meshes (cartesian2DMesh runs between the two)
+## Swept meshes
+
+In between, cartesian2DMesh runs.
 
 ### sweep-prepare
 
@@ -679,7 +683,9 @@ stokesmesh open-faces . --zone baffle --patches front,back
 | `--type` | type | wall | of these patches |
 | `--apart` |  | off | the two sides get points of their own, but for where the wall ends inside the mesh |
 
-## Surfaces (STL files instead of a case)
+## Surfaces
+
+STL files instead of a case.
 
 ### surface-check
 

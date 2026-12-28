@@ -44,6 +44,14 @@ fn sorted(help: &str) -> Vec<(&str, Vec<&'static Tool>)> {
     out
 }
 
+/// A heading of the help text without what it says in brackets, and that as a sentence.
+fn titled(group: &str) -> (&str, Option<String>) {
+    let Some((title, rest)) = group.split_once(" (") else { return (group, None) };
+    let mut note = rest.trim_end_matches(')').to_string();
+    note[..1].make_ascii_uppercase();
+    (title, Some(note))
+}
+
 /// What there is to call. `about` is a command, or nothing for all.
 pub fn commands(help: &str, about: Option<&str>, how: As) -> Result<String> {
     let all = sorted(help);
@@ -81,11 +89,12 @@ pub fn commands(help: &str, about: Option<&str>, how: As) -> Result<String> {
             s += PAGE;
             for (group, list) in &all {
                 let names: Vec<String> = list.iter().map(|t| format!("[{0}](#{0})", t.name)).collect();
-                let _ = writeln!(s, "- **{group}:** {}", names.join(", "));
+                let _ = writeln!(s, "- **{}:** {}", titled(group).0, names.join(", "));
             }
             let cell = |x: &str| x.replace('|', "\\|").replace('<', "&lt;");
             for (group, list) in &all {
-                let _ = writeln!(s, "\n## {group}");
+                let (title, note) = titled(group);
+                let _ = writeln!(s, "\n## {title}{}", note.map_or(String::new(), |n| format!("\n\n{n}.")));
                 for t in list {
                     let mut does = t.does.to_string();
                     does[..1].make_ascii_uppercase();

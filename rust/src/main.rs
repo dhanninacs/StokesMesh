@@ -111,7 +111,7 @@ From a surface mesh that stays as it is (Gmsh fills the space; it has to be on t
                                                 both sides of a wall have the same faces. A solid that is meant on one body
                                                 only is body/solid
 
-Swept meshes (cartesian2DMesh runs between the two)
+Swept meshes (in between, cartesian2DMesh runs)
   sweep-prepare   a.stl -o ribbon.stl --size h [--direction x,y,z | --thin]
   blocks       <case> --surface a.stl --size h [--first h1 [--ratio r]] [--along h2] [--walls a,b]
                [--symmetry c,d] [--zones name=b.stl,...] [--most cells]   structured hexahedra, for a body square to three directions

@@ -9,6 +9,7 @@
   <a href="https://stokescfd.com/"><b>stokescfd.com</b></a> ·
   <a href="https://github.com/dhanninacs/foamWin/releases/latest">Download with FoamWin</a> ·
   <a href="CREDITS.md">Credits</a> ·
+  <a href="https://stokescfd.com/wiki/">Wiki</a> ·
   <a href="docs/START.md">Your first mesh</a> ·
   <a href="docs/COMMANDS.md">Every command</a> ·
   <a href="docs/MESHDICT.md">Every setting</a> ·
