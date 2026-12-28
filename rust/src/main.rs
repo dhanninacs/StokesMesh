@@ -32,6 +32,7 @@ mod sizes;
 mod skin;
 mod surface;
 mod sweep;
+mod tees;
 mod tidy;
 mod together;
 #[cfg(test)]

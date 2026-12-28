@@ -1,6 +1,6 @@
 //! Structured hexahedra without cutting a body up by hand.
 //!
-//! Three kinds of body are taken, and which one it is, is found from the surface:
+//! Four kinds of body are taken, and which one it is, is found from the surface:
 //!
 //! - every face square to three directions, as in ducts, enclosures and heat sinks. The planes of the faces cut space
 //!   into blocks, and those inside the body are filled with graded cells. The body's shape is met exactly;
@@ -8,13 +8,15 @@
 //!   opposite sides are joined (Gordon and Hall, International Journal for Numerical Methods in Engineering 7, 1973), a
 //!   round one, which gets a square core with a ring round it, or the ring between two outlines;
 //! - several outlines along one axis, each inside the next, as in stepped shafts, flanges and orifices: the rings between
-//!   them are filled wherever the body has them.
+//!   them are filled wherever the body has them;
+//! - round pipes that meet (see `tees`).
 //!
 //! Cells grow away from walls by a ratio until they have the size asked for.
 
 use crate::mesh::*;
 use crate::surface::*;
 use crate::sweep;
+use crate::tees;
 use crate::vec3::*;
 use std::collections::{BTreeMap, HashMap};
 
@@ -48,7 +50,12 @@ pub fn build(s: &Surface, zones: &Zones, want: &Want) -> Result<(Mesh, String)> 
     }
     let w = match sweep::find(s, None, false) {
         Ok(w) if zones.is_empty() => w,
-        _ => return stepped(s, zones, want),
+        _ => {
+            return match tees::build(s, want).filter(|_| zones.is_empty()) {
+                Some(made) => made,
+                None => stepped(s, zones, want),
+            }
+        }
     };
     let outline = Outline::of(s, &w, want)?;
     let (plane, kind) = outline.fill(want)?;
@@ -68,11 +75,11 @@ pub fn build(s: &Surface, zones: &Zones, want: &Want) -> Result<(Mesh, String)> 
 const NOT_TAKEN: &str = "This body is no single block: its faces are not all square to three directions, and it has no \
                          outline that runs through it unchanged, or several inside one another. Cut it into such pieces, or use another type of mesh";
 
-fn too_many(n: usize, want: &Want) -> String {
+pub fn too_many(n: usize, want: &Want) -> String {
     format!("This would be {n} cells, over the limit of {}. Use a larger size", want.most)
 }
 
-fn is_wall(s: &Surface, t: usize, want: &Want) -> bool {
+pub fn is_wall(s: &Surface, t: usize, want: &Want) -> bool {
     want.walls.iter().any(|w| *w == s.names[s.solid[t] as usize])
 }
 
@@ -330,7 +337,7 @@ fn from_planes(s: &Surface, zones: &Zones, want: &Want, axes: [V3; 3]) -> Result
 }
 
 /// Put the outer faces on the patches of the surface: the nearest triangle that faces the same way.
-fn on_patches(mesh: &mut Mesh, s: &Surface, tree: &Tree, outer: Vec<(u32, [u32; 4], V3)>) {
+pub fn on_patches(mesh: &mut Mesh, s: &Surface, tree: &Tree, outer: Vec<(u32, [u32; 4], V3)>) {
     let mut by_patch: Vec<Vec<(u32, [u32; 4])>> = vec![vec![]; s.names.len()];
     let (low, high) = bounds(s.points.iter().copied());
     let reach = 1e-6 * dist(low, high);
@@ -460,8 +467,8 @@ struct Outline {
 /// The core of a round outline: its share of the width, and how far its sides are bulged from straight to round. A third
 /// brings three cells together at the core's corners with nearly equal angles: 20 degrees off square at worst in a pipe,
 /// against 30 with a half (measured).
-const CORE: f64 = 0.5;
-const BULGE: f64 = 0.33;
+pub const CORE: f64 = 0.5;
+pub const BULGE: f64 = 0.33;
 
 impl Outline {
     fn of(s: &Surface, w: &sweep::Sweep, want: &Want) -> Result<Outline> {

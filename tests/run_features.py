@@ -510,6 +510,43 @@ def blocks_in_a_row(b):
 
 
 @feature
+def blocks_in_pipes_that_meet(b):
+    """Tees with a branch of a quarter of the width up to the same, one that leans, a cross and a header: hexahedra only,
+    layers of the height asked for on the wall, and the volume of the exact shape."""
+    layers = ("--first", 0.01, "--ratio", 1.2, "--walls", "wall")
+
+    def exact(length, *branches):
+        """Of a pipe 0.5 in radius, less what of each branch lies within it: (radius, length from the axis, lean)."""
+        total = np.pi * 0.25 * length
+        for r, high, lean in branches:
+            t = (np.arange(4000) + 0.5) / 4000 * np.pi - np.pi / 2
+            inside = np.sum(2 * (r * np.cos(t)) ** 2 * np.sqrt(0.25 - (r * np.sin(t)) ** 2)) * np.pi / 4000
+            total += np.pi * r * r * high - inside / np.cos(np.radians(lean))
+        return total
+
+    for part, volume in (
+        ("tee", exact(4, (0.3, 1.5, 0))),
+        ("tee_even", exact(4, (0.5, 1.8, 0))),
+        ("tee_small", exact(4, (0.12, 1.2, 0))),
+        ("tee_leaning", exact(4, (0.35, 1.8, 30))),
+        ("crossing", exact(4, (0.35, 1.5, 0), (0.35, 1.2, 0))),
+        ("header", exact(7.5, *[(0.35, 1.5, 0)] * 3)),
+    ):
+        case, _, volumes, worst = blocks(b, f"meet_{part}", part, 0.08, *layers)
+        close(volumes.sum(), volume, 9e-3)
+        assert worst[0] < 73 and worst[1] < 3.8, worst
+        assert set(read(case)[4]) == {"wall", "low", "high", "branch"}
+        close(np.median([h[0] for h in stacks(case, "wall")]), 0.01, 0.05)
+    for part, why in (("tee_beside", "do not meet"), ("tee_at_the_end", "too near an end")):
+        done = subprocess.run(
+            ["stokesmesh", "blocks", b.work / "no", "--surface", b.parts / f"{part}.stl", "--size", "0.1"],
+            capture_output=True,
+            text=True,
+        )
+        assert done.returncode and why in done.stderr, done.stderr
+
+
+@feature
 def cells_through_a_stack_of_plates(b):
     """Three round plates of different width in one mesh, each a zone but the last: the same faces on both sides of each
     contact, and each plate's own volume."""

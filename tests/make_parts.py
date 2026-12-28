@@ -258,6 +258,84 @@ def rows():
     yield "widening", row([square(0.3), square(0.6)], [(1.0, 0, 0), (1.5, 0, 1)])
 
 
+def branched(radius, length, branches, around=64, along=10, beside=0.0):
+    """A round pipe along x with others joining it: (x, angle round it, radius, length from the axis, lean in degrees) of
+    each, whose axes pass that of the pipe `beside` it. Those next to each other have to be alike, as the wall round each is
+    laid out from its own hole."""
+    faces = {"wall": [], "low": [], "high": [], "branch": []}
+    places = sorted({b[0] for b in branches})
+    cuts = [0.0, *((a + b) / 2 for a, b in zip(places, places[1:])), length]
+    rims = {"low": set(), "high": set()}
+    fix = lambda p: tuple(round(c, 9) + 0.0 for c in p)  # noqa: E731
+    on = lambda x, a: fix((x, radius * math.sin(a), radius * math.cos(a)))  # noqa: E731
+    for x, angle, r, high, lean in branches:
+        two = sum(b[0] == x for b in branches) == 2
+        i = places.index(x)
+        box = ((cuts[i], cuts[i + 1]), (-math.pi / 2, math.pi / 2) if two else (-math.pi, math.pi))
+        d = (math.sin(math.radians(lean)), 0.0, math.cos(math.radians(lean)))
+        e = (d[2], 0.0, -d[0])
+        # Even round the hole, and round the ends of the main pipe
+        quarter = around // 4 if two else around // 2
+        stops = {}
+        for a in box[0]:
+            for k in range(-quarter, quarter + 1):
+                stops[math.atan2(math.tau * k / around, a - x)] = (a, math.tau * k / around)
+        for t in (math.tau * k / around - math.pi for k in range(around)):
+            if min(abs(t - s) for s in stops) > 1e-3:
+                stops[t] = None
+        turns = sorted(stops)
+        hole, rows = [], []
+        for t in turns:
+            c, s = r * math.cos(t), r * math.sin(t) + beside
+            up = math.sqrt(max(0.0, radius**2 - s * s))
+            h = (up - c * e[2]) / d[2]
+            hole.append((c, s, h))
+            start = (x + c * e[0] + h * d[0], math.atan2(s, up))
+            u, v = math.cos(t), math.sin(t)
+            far = min(((box[0][u > 0] - x) / u) if abs(u) > 1e-9 else 1e9, (box[1][v > 0] / v) if abs(v) > 1e-9 else 1e9)
+            stop = stops[t] or (x + far * u, far * v)
+            rows.append([tuple(p + (q - p) * k / along for p, q in zip(start, stop)) for k in range(along + 1)])
+            for name, at in (("low", 0.0), ("high", length)):
+                if abs(stop[0] - at) < 1e-9:
+                    rims[name].add(round(angle + stop[1], 9))
+        turn = lambda p, a=angle: on(p[0], round(p[1] + a, 9))  # noqa: E731
+        for k in range(len(turns)):
+            a, b = rows[k - 1], rows[k]
+            for i in range(along):
+                p, q, u, v = turn(a[i]), turn(a[i + 1]), turn(b[i + 1]), turn(b[i])
+                faces["wall"] += [(p, q, u), (p, u, v)]
+            tube = []
+            for c, s, h in (hole[k - 1], hole[k]):
+                up = [[c * e[n] + (h + (high - h) * m / along) * d[n] + (x if n == 0 else 0) for n in (0, 2)] for m in range(along + 1)]
+                ca, sa = math.cos(angle), math.sin(angle)
+                tube.append([fix((p[0], s * ca + p[1] * sa, p[1] * ca - s * sa)) for p in up])
+            # The first ring is the hole's own points
+            tube[0][0], tube[1][0] = turn(a[0]), turn(b[0])
+            for i in range(along):
+                p, q, u, v = tube[0][i], tube[1][i], tube[1][i + 1], tube[0][i + 1]
+                faces["wall"] += [(p, q, u), (p, u, v)]
+            m = (x + high * d[0], high * d[2] * sa + beside * ca, high * d[2] * ca - beside * sa)
+            faces["branch"].append((fix(m), tube[0][along], tube[1][along]))
+    for name, at in (("low", 0.0), ("high", length)):
+        ring = sorted({(round(a % math.tau, 6) % 6.283185): a for a in rims[name]}.items())
+        ring = [on(at, a) for _, a in ring]
+        for k in range(len(ring)):
+            t = ((at, 0.0, 0.0), ring[k - 1], ring[k])
+            faces[name].append(t if name == "low" else (t[0], t[2], t[1]))
+    return {k: [t for t in v if len(set(t)) == 3] for k, v in faces.items()}
+
+
+def tees():
+    yield "tee", branched(0.5, 4.0, [(2.0, 0.0, 0.3, 1.5, 0)])
+    yield "tee_even", branched(0.5, 4.0, [(2.0, 0.0, 0.5, 1.8, 0)])
+    yield "tee_small", branched(0.5, 4.0, [(2.0, 0.0, 0.12, 1.2, 0)])
+    yield "tee_leaning", branched(0.5, 4.0, [(1.8, 0.0, 0.35, 1.8, 30)])
+    yield "crossing", branched(0.5, 4.0, [(2.0, 0.0, 0.35, 1.5, 0), (2.0, math.pi, 0.35, 1.2, 0)])
+    yield "header", branched(0.5, 7.5, [(k * 2.5 + 1.25, 0.0, 0.35, 1.5, 0) for k in range(3)])
+    yield "tee_beside", branched(0.5, 4.0, [(2.0, 0.0, 0.2, 1.5, 0)], beside=0.2)
+    yield "tee_at_the_end", branched(0.5, 4.0, [(0.33, 0.0, 0.3, 1.5, 0)])
+
+
 def dented():
     """A block whose top, patch cast, is flat but for ten single points that stand out: their triangles meet
     at over 30 degrees, as corners do, though none is one."""
@@ -390,6 +468,8 @@ def main(folder):
     add("checker", checker())
     add("dented", *dented())
     for name, faces in rounds():
+        add(name, {k: [rotate(t) for t in v] for k, v in faces.items()})
+    for name, faces in tees():
         add(name, {k: [rotate(t) for t in v] for k, v in faces.items()})
     for name, faces in rows():
         add(name, {k: [rotate(t) for t in v] for k, v in faces.items()})
