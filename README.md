@@ -9,9 +9,10 @@
   <a href="https://stokescfd.com/"><b>stokescfd.com</b></a> ·
   <a href="https://github.com/dhanninacs/foamWin/releases/latest">Download with FoamWin</a> ·
   <a href="CREDITS.md">Credits</a> ·
+  <a href="docs/START.md">Your first mesh</a> ·
   <a href="docs/COMMANDS.md">Every command</a> ·
   <a href="docs/MESHDICT.md">Every setting</a> ·
-  <a href="docs/CFMESH-OPENFOAM13.md">Boundary-layer notes</a>
+  <a href="docs/TROUBLESHOOTING.md">When something goes wrong</a>
 </p>
 
 <p align="center">

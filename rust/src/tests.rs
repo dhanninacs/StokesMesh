@@ -640,6 +640,21 @@ fn a_wrap_has_no_flaps() {
 }
 
 #[test]
+fn a_remesh_drops_triangles_back_to_back() {
+    let mut s = skin(4);
+    let (volume, [a, b, _]) = (s.volume(), s.triangles[0]);
+    // A fin of no thickness on one edge
+    let tip = s.points.len() as u32;
+    s.points.push(add(s.points[a as usize], [-0.3, -0.2, -0.4]));
+    s.triangles.extend([[a, b, tip], [tip, b, a]]);
+    s.solid.extend([s.solid[0]; 2]);
+    let w = remesh::remesh(&s, &wish(0.2)).unwrap();
+    closed(&w);
+    assert!((w.volume() - volume).abs() < 1e-9 && folded::folds(&w).is_empty());
+    assert!(w.triangles.iter().flatten().all(|p| w.points[*p as usize].iter().all(|x| *x > -1e-9)), "the fin is still there");
+}
+
+#[test]
 fn a_wrap_covers_small_holes_only() {
     let plain = wrap::Finer::default();
     // Leave one of the 5 x 5 squares out of the top

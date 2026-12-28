@@ -768,5 +768,7 @@ fn contour(grid: &Grid, wet: &[bool], tree: &Tree, covers: bool) -> Surface {
         }
     }
     untangle(&mut out, &middle, &Sharp::new(surface, grid.steps.iter().flatten().copied().fold(f64::MAX, f64::min)));
-    crate::skin::without_needles(&out)
+    let mut out = crate::skin::without_needles(&out);
+    crate::tidy::single(&mut out);
+    out
 }

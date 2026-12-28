@@ -431,7 +431,9 @@ fn trees(list: &[(Surface, f64)]) -> Vec<(Tree<'_>, f64)> {
 }
 
 pub fn remesh(surface: &Surface, wish: &Wish) -> Result<Surface> {
-    let whole = crate::skin::without_needles(surface);
+    let mut whole = crate::skin::without_needles(surface);
+    // Two triangles back to back, which would be kept as they are
+    crate::tidy::single(&mut whole);
     let surface = &whole;
     let alike;
     let surface = match wish.same {
