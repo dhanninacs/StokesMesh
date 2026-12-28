@@ -500,7 +500,7 @@ fn a_sheet_gets_a_thickness() {
 #[test]
 fn triangles_are_made_even() {
     let s = skin(1);
-    let wish = remesh::Wish { length: 0.12, angle: 30.0, turn: 0.0, shortest: 0.01, passes: 6, on: vec![], growth: 0.3 };
+    let wish = remesh::Wish { length: 0.12, angle: 30.0, turn: 0.0, shortest: 0.01, passes: 6, on: vec![], growth: 0.3, finer: Default::default() };
     let r = remesh::remesh(&s, &wish);
     closed(&r);
     assert!((r.volume() - 1.0).abs() < 1e-9, "volume {}", r.volume());
@@ -891,7 +891,7 @@ fn binary_faces_written_one_by_one_are_read() {
 }
 
 fn wish(length: f64) -> remesh::Wish {
-    remesh::Wish { length, angle: 30.0, turn: 0.0, shortest: 0.1 * length, passes: 5, on: vec![], growth: 0.3 }
+    remesh::Wish { length, angle: 30.0, turn: 0.0, shortest: 0.1 * length, passes: 5, on: vec![], growth: 0.3, finer: Default::default() }
 }
 
 /// Six tetrahedra in each cube of a grid, all the same way round, and the outside of it all.
@@ -1180,7 +1180,7 @@ fn cubes_do_not_halve_for_nothing_along_a_wall_of_large_triangles() {
     front.triangles.extend(small.triangles.iter().map(|t| [t[0] + n, t[2] + n, t[1] + n]));
     front.solid.extend(&small.solid);
     let wish = fill::core::Wish { largest: 0.25, growth: 0.3, rows: 0.5 };
-    let core = fill::core::fill(&front, &wish, None, true, &mut front.points.clone()).unwrap();
+    let core = fill::core::fill(&front, &wish, &Default::default(), None, true, &mut front.points.clone()).unwrap();
     assert!(core.cells > 1000, "{}", core.cells);
 }
 
@@ -1195,7 +1195,7 @@ fn cubes_have_a_closed_outside() {
         }
         let mut points = front.points.clone();
         let wish = fill::core::Wish { largest, growth: 0.3, rows: 1.0 };
-        let core = fill::core::fill(&front, &wish, None, true, &mut points).unwrap();
+        let core = fill::core::fill(&front, &wish, &Default::default(), None, true, &mut points).unwrap();
         let mut edges: std::collections::HashMap<(u32, u32), i32> = Default::default();
         let mut volume = 0.0;
         for t in &core.triangles {
@@ -1228,7 +1228,7 @@ fn work_shared_out_gives_what_one_core_gives() {
     assert!(front.triangles.len() > 8192, "{}", front.triangles.len());
     let cubes = || {
         let mut points = front.points.clone();
-        let core = fill::core::fill(&front, &fill::core::Wish { largest: 0.2, growth: 0.3, rows: 1.0 }, None, true, &mut points).unwrap();
+        let core = fill::core::fill(&front, &fill::core::Wish { largest: 0.2, growth: 0.3, rows: 1.0 }, &Default::default(), None, true, &mut points).unwrap();
         (points, core.triangles, core.inner.sides, core.inner.flat, core.edges)
     };
     let mut seen = vec![];
@@ -1525,7 +1525,7 @@ fn longer_edges_on_an_opening_grow_from_its_rim() {
     }
     for long in [2e-3, 3e-3, 6e-3] {
         let on = vec![(1, long), (2, long)];
-        let wish = remesh::Wish { length: 1e-3, angle: 30.0, turn: 0.0, shortest: 1e-4, passes: 6, on, growth: 0.3 };
+        let wish = remesh::Wish { length: 1e-3, angle: 30.0, turn: 0.0, shortest: 1e-4, passes: 6, on, growth: 0.3, finer: Default::default() };
         let new = remesh::remesh(&s, &wish);
         assert!(new.edges().values().all(|l| l.len() == 2));
         for t in (0..new.triangles.len()).filter(|t| new.solid[*t] == 0) {

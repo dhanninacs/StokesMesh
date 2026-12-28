@@ -11,6 +11,7 @@ pub mod tets;
 
 use crate::improve::{improve, repair, Limits};
 use crate::mesh::*;
+use crate::sizes::Sizes;
 use crate::skin::folds;
 use crate::surface::*;
 use crate::vec3::*;
@@ -42,6 +43,8 @@ pub struct Wish {
     /// Solids another body is filled from as well: their faces have to come out the same from both sides.
     pub shared: Vec<bool>,
     pub core: core::Wish,
+    /// Where cells are to be smaller.
+    pub finer: Sizes,
     /// Solids that make a box square to the axes, which cubes are to fill up to its sides.
     pub square: Vec<u32>,
     /// Move points where cells are worse than this.
@@ -172,6 +175,10 @@ fn fill_from(case: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>, 
     // Where Gmsh cannot fill the space round the cubes, they get more room, and then there are none
     let more = [Some(wish.core.rows), Some(wish.core.rows + 1.5)];
     let square = if cubes { square_box(surface, wish)? } else { None };
+    let folder = case.join("constant/fill");
+    let longest = surface.triangles.iter().flat_map(|t| [0, 1, 2].map(|k| (t[k], t[(k + 1) % 3])));
+    let longest = longest.map(|(a, b)| dist(surface.points[a as usize], surface.points[b as usize])).fold(0.0, f64::max);
+    let sizes = wish.finer.for_gmsh(&folder, longest.max(if cubes { wish.core.largest } else { 0.0 }))?;
     let mut tries: Vec<(Option<f64>, bool)> = vec![];
     if cubes {
         tries.extend(more.iter().filter(|_| square.is_some()).map(|r| (*r, true)));
@@ -199,7 +206,8 @@ fn fill_from(case: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>, 
                 names: vec![String::new()],
             };
             let square = square.as_ref().filter(|_| up_to_it);
-            core = core::fill(&inside, &core::Wish { rows, ..wish.core }, square, wish.with == With::PolyHexcore, &mut front.points);
+            let room = core::Wish { rows, ..wish.core };
+            core = core::fill(&inside, &room, &wish.finer, square, wish.with == With::PolyHexcore, &mut front.points);
             if up_to_it && core.is_none() {
                 said += "  the surface is too near the box for cubes up to its sides\n";
                 time(&mut said, "cubes");
@@ -214,7 +222,7 @@ fn fill_from(case: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>, 
         let (shells, volumes) = volumes(&front)?;
         let mut points = front.points.clone();
         let nudge = core.as_ref().map_or(&[][..], |c| &c.nudge);
-        let made = gmsh::fill(&case.join("constant/fill"), &wish.gmsh, &mut points, &shells, &volumes, nudge, None);
+        let made = gmsh::fill(&folder, &wish.gmsh, &mut points, &shells, &volumes, nudge, sizes.as_deref());
         time(&mut said, "filling");
         // Which way round a cell is depends on where Gmsh had its corners
         let mut seen = points.clone();

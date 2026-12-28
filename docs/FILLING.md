@@ -53,6 +53,29 @@ It is not a replacement for `cartesianMesh`, which cuts its hexahedra from a gri
 Take it where cells should stand square on curved walls and the part's shape has to be kept. Not for several bodies: the
 body behind a wall cannot have the same squares.
 
+## Smaller cells where you want them
+
+`--finer place size`, as often as you like, for the wake behind a body or a gap to look into:
+
+```bash
+P="--finer cone:0.6,0,0,4.4,0,0,0.5,0.9 0.16 --finer near:body,0.4 0.16"
+stokesmesh surface-remesh a.stl -o surface.stl --length 0.8 --on body 0.12 $P
+stokesmesh fill . --surface surface.stl --with poly-hexcore --largest 0.8 $P
+```
+
+| Place | |
+|---|---|
+| `box:x0,y0,z0,x1,y1,z1` | between two corners |
+| `ball:x,y,z,r` | round a point |
+| `cylinder:x0,y0,z0,x1,y1,z1,r` | round the line between two points |
+| `cone:x0,y0,z0,x1,y1,z1,r0,r1` | the same with a radius at each end |
+| `near:solid,distance` | up to this far from a solid |
+
+Cells there are no larger than `size`, and grow with the distance from it at `--growth`. The largest cube is made a doubling
+of the smallest size, so cubes come out at that size and not at half of it. Give `surface-remesh` the same places: where they
+reach the surface, its triangles set how small the cells next to it can be. With layers, the layers keep their own heights.
+`fill-bodies` takes the option too, for the surface and all the bodies at once.
+
 ## A large box of air or water
 
 For the flow round a body far from any wall, name the box's sides:

@@ -27,6 +27,12 @@ const fn knob(name: &'static str, takes: &'static str, otherwise: &'static str, 
 const CORES: Knob = knob("--cores", "whole number", "all", "threads; the mesh is the same");
 const ANGLE: Knob = knob("--angle", "degrees", "30", "edges that turn by more are kept sharp; larger keeps fewer");
 const WORST_ANGLE: Knob = knob("--non-orthogonality", "degrees", "65", "faces over it are repaired; checkMesh warns at 70");
+const FINER: Knob = knob(
+    "--finer",
+    "place size, repeated",
+    "none",
+    "cells no larger than size in a box, ball, cylinder or cone, or near a solid: a wake behind a body. Give surface-remesh the same",
+);
 const WORST_SKEW: Knob = knob("--skewness", "number", "3.5", "faces over it are repaired; checkMesh fails at 4");
 
 /// The commands of the usual loop, in its order: a surface, a mesh from it, a look, a repair.
@@ -75,6 +81,7 @@ const TOOLS: &[Tool] = &[
         knobs: &[
             knob("--length", "length", "needed", "edges of the triangles: half of it makes 4 times the triangles, about 8 times the cells"),
             knob("--on", "solid length", "none", "another length on one solid; repeat for more"),
+            FINER,
             knob("--growth", "number", "0.3", "how fast lengths grow away from a finer solid; smaller is smoother and makes more cells"),
             knob("--bend", "degrees", "off", "triangles get shorter where the surface turns by more than this along one"),
             knob("--shortest", "length", "a tenth of --length", "no edge is made shorter by --bend"),
@@ -102,6 +109,7 @@ const TOOLS: &[Tool] = &[
             knob("--largest", "length", "4 triangles", "the largest cube inside"),
             knob("--growth", "number", "0.3", "how fast cubes grow away from the walls; smaller makes more cells"),
             knob("--rows", "number", "2", "other cells between the walls and the cubes; more is smoother"),
+            FINER,
             knob("--square", "a,b", "none", "solids that make a box square to the axes round everything; cubes fill up to its sides"),
             knob("--as-made", "", "off", "leave the repairs out"),
             WORST_ANGLE,
@@ -429,7 +437,7 @@ mod tests {
                 let words = crate::words_after(k.name).unwrap_or_else(|| panic!("there is no {}", k.name));
                 let bare = k.takes.is_empty();
                 // `advise --json` prints, so it takes nothing there
-                let right = if ["--on", "--box", "--turn"].contains(&k.name) { words == 2 } else { words == !bare as usize || k.name == "--json" && ["advise", "layers-seen"].contains(&t.name) };
+                let right = if ["--on", "--box", "--turn", "--finer"].contains(&k.name) { words == 2 } else { words == !bare as usize || k.name == "--json" && ["advise", "layers-seen"].contains(&t.name) };
                 assert!(right, "{} {}", t.name, k.name);
             }
         }
