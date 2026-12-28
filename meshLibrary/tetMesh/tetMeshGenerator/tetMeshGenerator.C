@@ -25,7 +25,7 @@ Description
 
 \*---------------------------------------------------------------------------*/
 
-#include "volumeReport.H"
+#include "meshReport.H"
 #include "surfaceFitting.H"
 #include "flatCellRemover.H"
 #include "plainLayers.H"
@@ -391,7 +391,7 @@ tetMeshGenerator::~tetMeshGenerator()
 void tetMeshGenerator::writeMesh() const
 {
     if( surfacePtr_ )
-        reportVolume(mesh_, *surfacePtr_);
+        reportMesh(mesh_, *surfacePtr_, meshDict_, false);
 
     mesh_.write();
 }

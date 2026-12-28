@@ -260,7 +260,9 @@ void boundaryLayerOptimisation::calculateNormalVectors
 
         forAllIter(patchNormalType, patchNormal, pIt)
         {
-            pIt->second.first /= pIt->second.second;
+            //- faces of no area have no normal
+            if( pIt->second.second > VSMALL )
+                pIt->second.first /= pIt->second.second;
             //pIt->second.first /= (mag(pIt->second.first) + VSMALL);
         }
 

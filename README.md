@@ -80,9 +80,9 @@ its `boundaryLayers`, bring back what that fork did for blade passages. [tests](
 
 ## Known faults
 
-- Narrow wedges stop a few cells short of the tip.
+- Narrow wedges stop a few cells short of the tip, unless `keepCellsIntersectingBoundary yes;` is set. The log says where.
 - Thin curved passages, as in lattices, need at least four cells across. Coarser meshes there lose volume, and can keep
-  one or two badly skewed faces, which `stokesmesh improve` settles.
+  one or two badly skewed faces, which `stokesmesh improve` settles. The log says so too.
 - `stokesmesh surface-wrap` can leave a few crossing triangles in very sharp clefts. Remeshing the result removes most.
 - The new layer and cell size settings need one process with threads. They are refused when meshing over MPI.
 - `pMesh` can miss a corner by part of a cell.

@@ -73,6 +73,11 @@ inline label pointFieldPMG::size() const
     return nElmts_;
 }
 
+inline pointField pointFieldPMG::used() const
+{
+    return pointField(SubList<point>(*this, nElmts_, 0));
+}
+
 inline void pointFieldPMG::setSize(const label nElmts)
 {
     if( nElmts >= pointField::size() )
@@ -80,6 +85,11 @@ inline void pointFieldPMG::setSize(const label nElmts)
         Info << "Resizing points!" << endl;
         pointField::setSize(label(1.5*nElmts)+1);
     }
+
+    //- a new point may never be set, for instance on a layer of no height,
+    //- and what is in memory there can overflow when all points are moved
+    for(label i=nElmts_;i<nElmts;++i)
+        pointField::operator[](i) = point::zero;
 
     nElmts_ = nElmts;
 }

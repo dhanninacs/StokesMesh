@@ -73,7 +73,15 @@ boundaryLayers
     {
         HULL_AND_BOX_1
         {
-            nLayers 5;
+            nLayers 4;
+            thicknessRatio 1.1;
+        }
+
+        // the strip of hull next to it: layers that end in the middle of a
+        // curved wall leave a face the wrong way round there
+        HULL_AND_BOX_3
+        {
+            nLayers 4;
             thicknessRatio 1.1;
         }
     }

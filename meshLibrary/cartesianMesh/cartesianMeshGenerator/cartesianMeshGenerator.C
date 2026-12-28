@@ -25,7 +25,7 @@ Description
 
 \*---------------------------------------------------------------------------*/
 
-#include "volumeReport.H"
+#include "meshReport.H"
 #include "surfaceFitting.H"
 #include "flatCellRemover.H"
 #include "plainLayers.H"
@@ -12510,7 +12510,7 @@ refLayers3.setNeutralLayerScaleAtMeshPoint
                 const scalar gate2MaxSkewBefore =
                     help::maxOnAll(gate2SkewBefore);
 
-                const pointField gate2PointsBefore(mesh_.points());
+                const pointField gate2PointsBefore(mesh_.points().used());
 
                 meshOptimizer gate2Optimizer(mesh_);
                 if( help::sizeOnAll(gate2RepairBadFaces) > 0 )
@@ -20533,7 +20533,7 @@ void cartesianMeshGenerator::optimiseFinalMesh()
                 const scalar maxSkewS1Before =
                     help::maxOnAll(skewS1Before);
 
-                const pointField pointsBefore(mesh_.points());
+                const pointField pointsBefore(mesh_.points().used());
                 optimizer.optimizeLowQualityFaces(3);
 
                 labelHashSet badStage1;
@@ -20824,7 +20824,7 @@ void cartesianMeshGenerator::optimiseFinalMesh()
         const scalar maxSkewBefore =
             help::maxOnAll(skewBefore);
 
-        const pointField pointsBefore(mesh_.points());
+        const pointField pointsBefore(mesh_.points().used());
 
         label dirtyRecoverableMaxNegVol = 0;
         if( meshDict_.found("dirtyRecoverableMaxNegVol") )
@@ -21404,7 +21404,7 @@ void cartesianMeshGenerator::snapSurfaceBeforeBLRefinement()
     }
 
     // Snapshot for rollback
-    const pointField pointsBeforeSnap(mesh_.points());
+    const pointField pointsBeforeSnap(mesh_.points().used());
     labelHashSet negBefore, pyrBefore;
     polyMeshGenChecks::checkCellVolumes(mesh_, false, &negBefore);
     polyMeshGenChecks::checkFacePyramids(mesh_, false, -SMALL, &pyrBefore);
@@ -21868,7 +21868,7 @@ void cartesianMeshGenerator::generateMesh()
             polyMeshGenChecks::checkFacePyramids(mesh_, false, -SMALL, &meshOptBadBefore);
             labelHashSet meshOptNegBefore;
             polyMeshGenChecks::checkCellVolumes(mesh_, false, &meshOptNegBefore);
-            const pointField meshOptPointsBefore(mesh_.points());
+            const pointField meshOptPointsBefore(mesh_.points().used());
             Info << "MESHOPTDIAG before: badPyramids="
                  << help::sizeOnAll(meshOptBadBefore)
                  << " negVol=" << help::sizeOnAll(meshOptNegBefore)
@@ -27646,7 +27646,7 @@ void cartesianMeshGenerator::generateMesh()
                          << endl;
                     if( returnReduce(pbrMovable, sumOp<label>()) > 0 )
                     {
-                        const pointField pbrSnapBefore(mesh_.points());
+                        const pointField pbrSnapBefore(mesh_.points().used());
                         labelHashSet pbrBadBefore;
                         polyMeshGenChecks::checkFacePyramids
                             (mesh_, false, -SMALL, &pbrBadBefore);
@@ -29299,7 +29299,7 @@ cartesianMeshGenerator::~cartesianMeshGenerator()
 void cartesianMeshGenerator::writeMesh() const
 {
     if( surfacePtr_ )
-        reportVolume(mesh_, *surfacePtr_);
+        reportMesh(mesh_, *surfacePtr_, meshDict_, true);
 
     // CFMitch V4.8
     //

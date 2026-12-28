@@ -86,6 +86,10 @@ public:
         //- return the number of used elements
         inline label size() const;
 
+        //- a copy of the points in use. Copying this list as a pointField
+        //- would take the spare room along, with whatever is in it
+        inline pointField used() const;
+
         //- set the number of used elements
         inline void setSize(const label nElmts);
 
