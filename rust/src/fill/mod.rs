@@ -303,6 +303,7 @@ fn sound(front: &Front, l: &layers::Layers, own: &[u32], k: usize, count: usize)
 pub fn tetrahedra(tets: &Tets, front: &Front, core: Option<&core::Core>, quads: bool) -> (Parts, usize) {
     let n = tets.corners.len();
     let count = front.layers.as_ref().map_or(0, |l| l.columns[0].len() - 1);
+    let columns = front.layers.as_ref().map_or(vec![], |l| l.high());
     // Two triangles that make a square have one stack of cells
     let with = match &front.layers {
         Some(l) if quads => {
@@ -316,7 +317,11 @@ pub fn tetrahedra(tets: &Tets, front: &Front, core: Option<&core::Core>, quads: 
             let mut with = crate::quads::pairs(&wall, 20.0, 0.3);
             let bad = par::map(with.len(), |j| {
                 let own = with[j].filter(|o| *o as usize > j).map(|o| outline(l.triangles[j], Some(l.triangles[o as usize])));
-                own.is_some_and(|own| !(0..count).all(|k| sound(front, l, &own, k, count)))
+                own.is_some_and(|own| {
+                    let high = columns[own[0] as usize];
+                    let even = own.iter().all(|c| columns[*c as usize] == high);
+                    !(high > 0 && even && (0..high).all(|k| sound(front, l, &own, k, high)))
+                })
             });
             for j in (0..bad.len()).filter(|j| bad[*j]) {
                 let o = with[j].take().unwrap();
@@ -337,6 +342,9 @@ pub fn tetrahedra(tets: &Tets, front: &Front, core: Option<&core::Core>, quads: 
             }
         });
     }
+    // Prisms over triangles whose corners all have fewer layers would have no height
+    let most = |t: &[u32; 3]| t.iter().map(|c| columns[*c as usize]).max().unwrap();
+    let high: Vec<usize> = front.layers.iter().flat_map(|l| &l.triangles).map(most).collect();
     let cubes = n + stacks * count;
     let prism = |j: usize, k: usize| (n + stack[j] * count + k) as u32;
     let mut parts = Parts::default();
@@ -349,7 +357,7 @@ pub fn tetrahedra(tets: &Tets, front: &Front, core: Option<&core::Core>, quads: 
                 if o & PATCH != 0 {
                     let into = match front.from[(o & !PATCH) as usize] {
                         From::Patch(p) => PATCH | p,
-                        From::Layer(j) => prism(j as usize, count - 1),
+                        From::Layer(j) => prism(j as usize, high[j as usize] - 1),
                         From::Core(q) => cubes as u32 + core.unwrap().cell[q as usize],
                     };
                     parts.face(&f, i as u32, into);
@@ -402,7 +410,7 @@ pub fn tetrahedra(tets: &Tets, front: &Front, core: Option<&core::Core>, quads: 
         for j in r {
             let t = l.triangles[j];
             let outline = outline(t, with[j].map(|o| l.triangles[o as usize]));
-            for k in 0..if with[j].is_some_and(|o| (o as usize) < j) { 0 } else { count } {
+            for k in 0..if with[j].is_some_and(|o| (o as usize) < j) { 0 } else { high[j] } {
                 let into = if k == 0 { PATCH | l.patch[j] } else { prism(j, k - 1) };
                 let at: Vec<u32> = outline.iter().map(|c| l.columns[*c as usize][k]).collect();
                 parts.face(&at, prism(j, k), into);

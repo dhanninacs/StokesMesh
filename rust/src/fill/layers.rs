@@ -11,24 +11,37 @@ use crate::surface::*;
 use crate::vec3::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-pub struct Wish {
-    /// For each solid whether layers grow from it.
-    pub walls: Vec<bool>,
-    /// Solids that must keep their own triangles: the layers beside them run out before they get there.
-    pub held: Vec<bool>,
+/// The layers asked for on one wall.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct How {
     pub count: usize,
     pub first: f64,
     pub total: f64,
+}
+
+pub struct Wish {
+    /// For each solid the layers that grow from it.
+    pub walls: Vec<Option<How>>,
+    /// Solids that must keep their own triangles: the layers beside them run out before they get there.
+    pub held: Vec<bool>,
 }
 
 pub struct Layers {
     /// Triangles of the walls, by the numbers of their columns.
     pub triangles: Vec<[u32; 3]>,
     pub patch: Vec<u32>,
-    /// The points of each column, from the wall to the front.
+    /// The points of each column, from the wall to the front. All are as long as the one with the most layers: where
+    /// there are fewer the last point is repeated.
     pub columns: Vec<Vec<u32>>,
     /// Per column the share of the thickness asked for.
     pub share: Vec<f64>,
+}
+
+impl Layers {
+    /// How many layers each column has.
+    pub fn high(&self) -> Vec<usize> {
+        self.columns.iter().map(|c| c.iter().position(|p| p == c.last().unwrap()).unwrap()).collect()
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -334,13 +347,13 @@ pub fn grow(surface: &Surface, wish: &Wish) -> Result<Front> {
         let what = if l.len() < 2 { "is not closed" } else { "touches itself along an edge" };
         return Err(format!("The surface {what} at ({:.6} {:.6} {:.6}); layers cannot grow there", p[0], p[1], p[2]));
     }
-    let on = |t: usize| wish.walls[surface.solid[t] as usize];
+    let on = |t: usize| wish.walls[surface.solid[t] as usize].is_some();
     let list: Vec<usize> = (0..surface.triangles.len()).filter(|t| on(*t)).collect();
     if list.is_empty() {
         return Ok(none(surface));
     }
     // Openings, each a surface to slide along
-    let solids: BTreeSet<u32> = surface.solid.iter().copied().filter(|s| !wish.walls[*s as usize]).collect();
+    let solids: BTreeSet<u32> = surface.solid.iter().copied().filter(|s| wish.walls[*s as usize].is_none()).collect();
     let apart: Vec<Surface> = solids
         .iter()
         .map(|s| {
@@ -427,14 +440,65 @@ pub fn grow(surface: &Surface, wish: &Wish) -> Result<Front> {
     let zone = Zone { triangles, around, near, slides, openings: apart.iter().map(Tree::new).collect() };
     let wall: Vec<V3> = feet.iter().map(|p| surface.points[*p as usize]).collect();
 
+    // Where walls with different layers meet the fewest go on, and their number grows by one from point to point
+    let most = wish.walls.iter().flatten().map(|h| h.count).max().unwrap();
+    let hows: Vec<Vec<How>> = zone
+        .around
+        .iter()
+        .map(|l| {
+            let own: BTreeSet<u32> = l.iter().map(|t| surface.solid[list[*t as usize]]).collect();
+            own.iter().filter_map(|s| wish.walls[*s as usize]).collect()
+        })
+        .collect();
+    let mut counts: Vec<usize> = hows.iter().map(|h| h.iter().map(|h| h.count).min().unwrap()).collect();
+    if wish.walls.iter().flatten().any(|h| h.count != most) {
+        loop {
+            let old = counts.clone();
+            for t in &zone.triangles {
+                let least = t.iter().map(|c| counts[*c as usize]).min().unwrap();
+                for c in t {
+                    counts[*c as usize] = counts[*c as usize].min(least + 1);
+                }
+            }
+            if counts == old {
+                break;
+            }
+        }
+    }
+    // There the heights go over from those of one wall to those of the other as well. A layer that ends is a wedge next to
+    // a whole cell, whose middle lies further to the side of it the thinner they are: so those are to be thick ones
+    let (mut first, mut total) = (vec![f64::MAX; feet.len()], vec![f64::MAX; feet.len()]);
+    let mut order: Vec<usize> = (0..feet.len()).collect();
+    order.sort_by_key(|c| counts[*c]);
+    for c in order {
+        let n = counts[c];
+        for h in hows[c].iter().filter(|h| h.count == n) {
+            first[c] = first[c].min(h.first);
+            total[c] = total[c].min(h.total);
+        }
+        if first[c] < f64::MAX {
+            continue;
+        }
+        let mut around: Vec<usize> = zone.around[c].iter().flat_map(|t| zone.triangles[*t as usize]).map(|o| o as usize).collect();
+        around.sort_unstable();
+        around.dedup();
+        let lower: Vec<usize> = around.into_iter().filter(|o| counts[*o] < n).collect();
+        let own = hows[c].iter().min_by_key(|h| h.count).unwrap();
+        // One of as many steps as are left up to the wall's own number
+        let part = 1.0 / (own.count + 1 - n) as f64;
+        let mean = |of: &[f64]| lower.iter().map(|o| of[*o]).sum::<f64>() / lower.len() as f64;
+        first[c] = mean(&first).powf(1.0 - part) * own.first.powf(part);
+        total[c] = mean(&total) * (1.0 - part) + own.total * part;
+    }
+
     // Room up to what lies opposite: two layers and something between them
     let tree = Tree::new(surface);
     let mut share: Vec<f64> = par::map(feet.len(), |c| {
         let normals: Vec<V3> = zone.around[c].iter().map(|t| unit(zone.inward(&wall, *t as usize))).collect();
         let d = away(&normals);
         let least = normals.iter().map(|n| dot(*n, d)).fold(1.0, f64::min).max(0.5);
-        let reach = 4.0 * wish.total / least;
-        let start = add(wall[c], mul(d, 1e-3 * wish.total));
+        let reach = 4.0 * total[c] / least;
+        let start = add(wall[c], mul(d, 1e-3 * total[c]));
         match tree.first_between(start, add(wall[c], mul(d, reach))) {
             Some((s, t)) if dot(unit(surface.area(t as usize)), d) > 0.3 => {
                 // Something as wide as half a cell has to fit between, or that is no better than having no layers
@@ -445,7 +509,7 @@ pub fn grow(surface: &Surface, wish: &Wish) -> Result<Front> {
                     [[dist(q[0], q[1]), 0.0, 0.0], [dist(q[1], q[2]), 0.0, 0.0], [dist(q[2], q[0]), 0.0, 0.0]]
                 }))[0];
                 let room = if on(t as usize) { (0.5 * (gap - 0.5 * length)).min(0.35 * gap) } else { gap - 0.5 * length };
-                let share = room.max(0.0) * least / wish.total;
+                let share = room.max(0.0) * least / total[c];
                 if share < 0.05 { 0.0 } else { share.min(1.0) }
             }
             _ => 1.0,
@@ -460,7 +524,7 @@ pub fn grow(surface: &Surface, wish: &Wish) -> Result<Front> {
                 for k in 0..3 {
                     let (a, b) = (t[k] as usize, t[(k + 1) % 3] as usize);
                     for (a, b) in [(a, b), (b, a)] {
-                        let most = old[b] + 0.4 * dist(wall[a], wall[b]) / wish.total;
+                        let most = (old[b] * total[b] + 0.4 * dist(wall[a], wall[b])) / total[a];
                         if share[a] > most * (1.0 + 1e-9) {
                             share[a] = most;
                             changed = true;
@@ -484,7 +548,11 @@ pub fn grow(surface: &Surface, wish: &Wish) -> Result<Front> {
     for round in 0.. {
         let steps: Vec<Vec<f64>> = par::map(share.len(), |c| match last.get(c) {
             Some(s) if *s == share[c] => kept.steps[c].clone(),
-            _ => heights(wish.count, wish.first, wish.total * share[c]),
+            _ => {
+                let mut list = heights(counts[c], first[c], total[c] * share[c]);
+                list.resize(most, 0.0);
+                list
+            }
         });
         last.clone_from(&share);
         let mut bad = zone.grow(&mut kept, steps);
@@ -573,8 +641,9 @@ fn close(
     let mut columns: Vec<Vec<u32>> = feet.iter().map(|p| vec![*p]).collect();
     for level in &levels[1..] {
         for (c, p) in level.iter().enumerate() {
-            if points[feet[c] as usize] == *p {
-                columns[c].push(feet[c]);
+            let below = *columns[c].last().unwrap();
+            if points[below as usize] == *p {
+                columns[c].push(below);
                 continue;
             }
             columns[c].push(points.len() as u32);
