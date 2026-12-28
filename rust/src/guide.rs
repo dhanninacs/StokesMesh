@@ -182,6 +182,11 @@ const TOOLS: &[Tool] = &[
             knob("--passes", "whole number", "20", "rounds; it stops by itself when nothing helps any more"),
             knob("--hold-boundary", "", "off", "points on the walls stay where they are"),
             knob("--join", "", "off", "cells that stay turned over or skewed go into a neighbour or are divided"),
+            knob("--whole", "", "off", "not only the faults: angles, skewness, bent faces and jumps in size all get smaller"),
+            knob("--weights", "four numbers", "1,1,1,1", "with --whole, what each of these counts for: angle, skewness, bent faces, jumps in size"),
+            knob("--rounds", "whole number", "5", "with --whole, how often every point has its turn"),
+            knob("--small", "share", "off", "first take out edges and cells smaller than this share of those next to them, 0.2 say"),
+            knob("--walls-too", "", "off", "with --whole and --small, layers may change too, and with --whole points slide along the walls"),
         ],
     },
     Tool {

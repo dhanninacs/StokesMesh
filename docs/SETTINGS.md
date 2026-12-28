@@ -264,6 +264,27 @@ wedge goes from 97.5 % to 100.0 %, with the same good cells. In a lattice with p
 volume from 91.9 % to 99.6 %, but with more skewed faces; there `cellsAcrossGaps 5;` followed by `stokesmesh improve`
 passes `checkMesh`. Only `cartesianMesh` knows this setting.
 
+## Making a good mesh better
+
+```bash
+stokesmesh improve <case> --whole                 # angles, skewness, bent faces and jumps in size, all of them
+stokesmesh improve <case> --small 0.2 --whole     # tiny edges and cells taken out first
+```
+
+`improve` alone stops as soon as every face is within the limits. With `--whole` it goes on and moves every point to where
+the four measures together are lowest, and prints the mean, the 99th percentile and the worst before and after. Worst
+values do not rise, layers and walls stay as they are, and the volume is the same. `--weights` says how much the angle,
+skewness, bent faces and jumps in size count, in that order. Cubes that jump in size have a small mean angle already, and
+smoothing the jumps raises it by a degree or so; `--weights 1,1,1,0.3` keeps it low there. `--walls-too` lets layers change and points slide along walls.
+
+It does most for polyhedra: without layers the mean angle went from 12.0 to 7.6 degrees and the bent faces to less than
+half in 9 seconds, for 5,600 cells on four cores. On tetrahedra it is a tenth. A laminar flow through a pipe and an elbow
+took as many iterations as before, or one or two fewer.
+
+`--small` is for transient runs, where the smallest cell sets the time step. An edge goes when it is shorter than that share
+of those next to it, and a cell when it is narrower than that share of its neighbours, as long as no face gets worse than the
+limits for it. It is not for meshes with named sets of cells.
+
 ## Faces `checkMesh` will complain about
 
 The log counts the faces the wrong way round and those with a skewness above 4, and says where the worst is and which

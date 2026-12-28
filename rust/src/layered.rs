@@ -36,8 +36,9 @@ fn beyond(mesh: &Mesh, face: usize, cell: usize) -> Option<usize> {
     })
 }
 
-/// Up through the cells over one face for as long as they are flat and stand on each other: the height of each.
-fn stack(mesh: &Mesh, cells: &Cells, centre: &[V3], area: &[V3], start: usize) -> Vec<f64> {
+/// Up through the cells over one face for as long as they are flat and stand on each other: the height of each, and
+/// the cells.
+fn stack(mesh: &Mesh, cells: &Cells, centre: &[V3], area: &[V3], start: usize) -> (Vec<f64>, Vec<usize>) {
     let (mut face, mut cell) = (start, mesh.owner[start] as usize);
     let (mut out, mut been): (Vec<f64>, Vec<usize>) = (vec![], vec![]);
     let outwards = area[start];
@@ -64,13 +65,26 @@ fn stack(mesh: &Mesh, cells: &Cells, centre: &[V3], area: &[V3], start: usize) -
     if out.len() == 1 && out[0] > ALONE * norm(outwards).sqrt() {
         out.clear();
     }
+    been.truncate(out.len());
+    (out, been)
+}
+
+/// Every cell that is in a layer on the boundary.
+pub fn in_layers(mesh: &Mesh, g: &Geometry, cells: &Cells) -> Vec<bool> {
+    let mut out = vec![false; cells.len()];
+    let outer = mesh.n_internal();
+    for list in par::map(mesh.faces.len() - outer, |i| stack(mesh, cells, &g.face_centre, &g.face_area, outer + i).1) {
+        for c in list {
+            out[c] = true;
+        }
+    }
     out
 }
 
 pub fn walls(mesh: &Mesh, g: &Geometry, cells: &Cells) -> Vec<Wall> {
     let mut out = vec![];
     for p in mesh.patches.iter().filter(|p| p.size > 0 && matches!(p.kind.as_str(), "wall" | "mappedWall")) {
-        let stacks: Vec<Vec<f64>> = par::map(p.size, |i| stack(mesh, cells, &g.face_centre, &g.face_area, p.start + i));
+        let stacks: Vec<Vec<f64>> = par::map(p.size, |i| stack(mesh, cells, &g.face_centre, &g.face_area, p.start + i).0);
         let size = |i: usize| norm(g.face_area[p.start + i]);
         let all: f64 = (0..p.size).map(size).sum();
         let bare: Vec<usize> = (0..p.size).filter(|i| stacks[*i].is_empty()).collect();

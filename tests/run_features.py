@@ -1014,6 +1014,29 @@ def mesh_improved(b):
     tool(b, "smooth", r["case"], "improve")
 
 
+@feature
+def whole_mesh_improved(b):
+    """Every mean and 99th percentile falls or stays, no worst value rises, and the walls and their layers do not move."""
+    layers = ("--walls", "wall", "--layers", 4, "--first", 0.01)
+    for part, way in (("pipe", "polyhedra"), ("pipe", "poly-hexcore"), ("elbow", "tetrahedra")):
+        case = filled(b, f"whole_{part}_{way}", part, 0.08, "--with", way, *layers)["case"]
+        volume, stood = cells(case)[1].sum(), stacks(case, "wall")
+        said = run_tool("improve", case, "--small", 0.2, "--whole")
+        rows = re.findall(r"^([a-z-][a-z -]*?) +([0-9.]+) -> ([0-9.]+) +([0-9.]+) -> ([0-9.]+) +([0-9.]+) -> ([0-9.]+)", said, re.M)
+        assert len(rows) == 4, said
+        for name, *numbers in rows:
+            was, now = [float(x) for x in numbers[::2]], [float(x) for x in numbers[1::2]]
+            assert all(y <= 1.002 * x + 0.001 for x, y in zip(was, now)), (part, way, name, was, now)
+        angle = [float(x) for x in rows[0][1:3]]
+        print(f"    {part}, {way}: mean angle {angle[0]:.1f} to {angle[1]:.1f} degrees")
+        assert rows[0][0] == "non-orthogonality" and angle[1] < 0.96 * angle[0]
+        r = run_parts.check(case)
+        assert r["ok"], r["faults"]
+        close(cells(case)[1].sum(), volume, 1e-6)
+        now = stacks(case, "wall")
+        assert len(now) == len(stood) and all(np.allclose(x, y, rtol=1e-6) for x, y in zip(now, stood))
+
+
 def filled(b, name, part, length, *words, ok=True):
     """A part's surface made even, then a volume mesh from exactly that surface. checkMesh's findings, and the case."""
     case = b.work / name
