@@ -38,6 +38,21 @@ The log says at how many wall points the row was too low before and after. Layer
 everywhere: ask for fewer, or for larger cells at the wall. Where walls meet at a sharp edge the height next to the edge
 is less exact.
 
+### Where layers do not fit
+
+The layers are cut from one row of cells on the wall. In a crack, behind a thin edge or on a rough scanned surface that row can be
+squeezed so much that slices of it would fold or fail `checkMesh`. The meshers look for that after cutting, put the row back whole
+at those places and cut again:
+
+```
+Layers folded or badly skewed at 913 faces: again, with whole cells there
+One whole cell instead of layers at 1115 of 77346 faces of the boundary
+```
+
+Nothing has to be set for it. On most parts there are none. On a car wrapped from its CAD model it was 2 % of the walls.
+`stokesmesh layers-seen .` shows how much of each wall has layers. Smaller cells there bring them back. When meshing over MPI the
+layers stay as they were cut.
+
 ### Smoothing the layers
 
 cfMesh evens out the layers' thickness (`optimiseLayer 1;`), then undoes all of it if the worst skewness of the mesh

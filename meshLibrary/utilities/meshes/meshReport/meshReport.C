@@ -345,60 +345,15 @@ void reportEmptyPatches(const polyMeshGen& mesh)
 //- say which faces checkMesh will call wrong
 void reportFaults(const polyMeshGen& mesh, const dictionary& meshDict)
 {
-    const polyMeshGenAddressing& addressing = mesh.addressingData();
-    const vectorField& fAreas = addressing.faceAreas();
-    vectorField fCtrs, cCtrs;
-    signedFaceCentres(mesh, fCtrs);
-    signedCentres(mesh, fCtrs, cCtrs);
-    const faceListPMG& faces = mesh.faces();
-    const pointFieldPMG& points = mesh.points();
+    const scalar allowed(4.0);
+    vectorField fCtrs;
+    scalarField skewness;
+    boolList wrongWay;
+    faceFaults(mesh, fCtrs, skewness, wrongWay);
+
     const labelList& own = mesh.owner();
     const labelList& nei = mesh.neighbour();
     const label nInternal = mesh.nInternalFaces();
-
-    label nCheck(nInternal);
-    forAll(mesh.boundaries(), patchI)
-        nCheck += mesh.boundaries()[patchI].patchSize();
-
-    //- skewness as checkMesh measures it. Faces between processes are left
-    //- out, they are few and need the cells of the other one
-    const scalar allowed(4.0);
-    scalarField skewness(nCheck);
-    boolList wrongWay(nCheck);
-    # ifdef USE_OMP
-    # pragma omp parallel for schedule(static)
-    # endif
-    for(label faceI=0;faceI<nCheck;++faceI)
-    {
-        const bool internal = faceI < nInternal;
-        const vector Cpf = fCtrs[faceI] - cCtrs[own[faceI]];
-        const vector& Sf = fAreas[faceI];
-
-        vector d;
-        if( internal )
-        {
-            d = cCtrs[nei[faceI]] - cCtrs[own[faceI]];
-        }
-        else
-        {
-            const vector n = Sf/(mag(Sf) + ROOTVSMALL);
-            d = n*(n & Cpf);
-        }
-
-        const vector sv = Cpf - ((Sf & Cpf)/((Sf & d) + ROOTVSMALL))*d;
-        const scalar magSv = mag(sv);
-        const vector svHat = sv/(magSv + ROOTVSMALL);
-
-        scalar fd = (internal ? 0.2 : 0.4)*mag(d) + ROOTVSMALL;
-        const face& f = faces[faceI];
-        forAll(f, pI)
-            fd = Foam::max(fd, mag(svHat & (points[f[pI]] - fCtrs[faceI])));
-
-        skewness[faceI] = magSv/fd;
-        wrongWay[faceI] =
-            (Sf & Cpf) < 0 ||
-            (internal && (Sf & (cCtrs[nei[faceI]] - fCtrs[faceI])) < 0);
-    }
 
     label nSkewed(0), nWrong(0), worst(-1);
     forAll(skewness, faceI)
@@ -476,6 +431,66 @@ void reportFaults(const polyMeshGen& mesh, const dictionary& meshDict)
 } // End anonymous namespace
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+void faceFaults
+(
+    const polyMeshGen& mesh,
+    vectorField& fCtrs,
+    scalarField& skewness,
+    boolList& wrongWay
+)
+{
+    const vectorField& fAreas = mesh.addressingData().faceAreas();
+    vectorField cCtrs;
+    signedFaceCentres(mesh, fCtrs);
+    signedCentres(mesh, fCtrs, cCtrs);
+    const faceListPMG& faces = mesh.faces();
+    const pointFieldPMG& points = mesh.points();
+    const labelList& own = mesh.owner();
+    const labelList& nei = mesh.neighbour();
+    const label nInternal = mesh.nInternalFaces();
+
+    label nCheck(nInternal);
+    forAll(mesh.boundaries(), patchI)
+        nCheck += mesh.boundaries()[patchI].patchSize();
+
+    skewness.setSize(nCheck);
+    wrongWay.setSize(nCheck);
+    # ifdef USE_OMP
+    # pragma omp parallel for schedule(static)
+    # endif
+    for(label faceI=0;faceI<nCheck;++faceI)
+    {
+        const bool internal = faceI < nInternal;
+        const vector Cpf = fCtrs[faceI] - cCtrs[own[faceI]];
+        const vector& Sf = fAreas[faceI];
+
+        vector d;
+        if( internal )
+        {
+            d = cCtrs[nei[faceI]] - cCtrs[own[faceI]];
+        }
+        else
+        {
+            const vector n = Sf/(mag(Sf) + ROOTVSMALL);
+            d = n*(n & Cpf);
+        }
+
+        const vector sv = Cpf - ((Sf & Cpf)/((Sf & d) + ROOTVSMALL))*d;
+        const scalar magSv = mag(sv);
+        const vector svHat = sv/(magSv + ROOTVSMALL);
+
+        scalar fd = (internal ? 0.2 : 0.4)*mag(d) + ROOTVSMALL;
+        const face& f = faces[faceI];
+        forAll(f, pI)
+            fd = Foam::max(fd, mag(svHat & (points[f[pI]] - fCtrs[faceI])));
+
+        skewness[faceI] = magSv/fd;
+        wrongWay[faceI] =
+            (Sf & Cpf) < 0 ||
+            (internal && (Sf & (cCtrs[nei[faceI]] - fCtrs[faceI])) < 0);
+    }
+}
 
 void reportMesh
 (

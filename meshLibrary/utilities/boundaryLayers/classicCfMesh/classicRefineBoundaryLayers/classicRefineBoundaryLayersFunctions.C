@@ -408,6 +408,51 @@ void classicRefineBoundaryLayers::makeRoom
          << " after moving the cells above" << endl;
 }
 
+void classicRefineBoundaryLayers::leaveWhole()
+{
+    if( wholeAtBndFace_.size() == 0 )
+        return;
+
+    const meshSurfaceEngine& mse = surfaceEngine();
+    const labelList& faceOwner = mse.faceOwners();
+    const VRWGraph& faceEdges = mse.faceEdges();
+    const VRWGraph& edgeFaces = mse.edgeFaces();
+
+    labelList nWalls(mesh_.cells().size(), 0);
+    forAll(faceOwner, bfI)
+        if( nLayersAtBndFace_[bfI] > 1 )
+            ++nWalls[faceOwner[bfI]];
+
+    // Cells with layers from several walls need the same count all along the
+    // edge they follow
+    DynamicList<label> front;
+    forAll(wholeAtBndFace_, i)
+        front.append(wholeAtBndFace_[i]);
+    label nWhole(0);
+    while( front.size() )
+    {
+        const label bfI = front.remove();
+        if( nLayersAtBndFace_[bfI] < 2 )
+            continue;
+
+        nLayersAtBndFace_[bfI] = 1;
+        ++nWhole;
+        if( nWalls[faceOwner[bfI]] < 2 )
+            continue;
+
+        forAllRow(faceEdges, bfI, eI)
+        {
+            const label beI = faceEdges(bfI, eI);
+            forAllRow(edgeFaces, beI, i)
+                if( nLayersAtBndFace_[edgeFaces(beI, i)] > 1 )
+                    front.append(edgeFaces(beI, i));
+        }
+    }
+
+    Info << "One whole cell instead of layers at " << nWhole << " of "
+         << nLayersAtBndFace_.size() << " faces of the boundary" << endl;
+}
+
 void classicRefineBoundaryLayers::planHeights()
 {
     splitsAtEdge_.clear();

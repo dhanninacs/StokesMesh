@@ -293,18 +293,26 @@ class Bench:
         shutil.rmtree(at, ignore_errors=True)
         if case.tutorial != ("snappyHexMesh",):
             shutil.copytree(HERE / case.source, at)
+            took = 0.0
             for k, words in enumerate(case.tutorial):
                 done = self.step(at, f"log.{k}" if k + 1 < len(case.tutorial) else "log.mesh", *words.split())
+                took += done["seconds"]
+                if done["exit"] != 0:
+                    break
+            done["seconds"] = round(took, 1)
             return at, self.improved(at, done) if done["exit"] == 0 else done
         shutil.copytree(self.openfoam / case.source, at)
+        # As its Allrun does; the smallest of the car's sizes
+        for path in at.glob("system/*.orig"):
+            shutil.copy(path, path.with_suffix(""))
         shapes = at / "constant/geometry"
         shapes.mkdir(parents=True, exist_ok=True)
         for path in (self.openfoam / "resources/geometry").iterdir():
             if path.name.split(".")[0] in (at / "system/snappyHexMeshDict").read_text():
                 shutil.copy(path, shapes)
         total = 0.0
-        for words in ("blockMesh", "surfaceFeatures", "snappyHexMesh -overwrite"):
-            if words == "surfaceFeatures" and not (at / "system/surfaceFeaturesDict").exists():
+        for words in ("surfaceFeatures", "blockMesh", "refineMesh", "snappyHexMesh -overwrite"):
+            if words in ("surfaceFeatures", "refineMesh") and not (at / f"system/{words}Dict").exists():
                 continue
             done = self.step(at, "log.mesh" if "snappy" in words else f"log.{words}", *words.split())
             total += done["seconds"]
@@ -364,46 +372,65 @@ def worse(new, old):
     return out
 
 
+def verdict(r):
+    """What the check said, in a few words."""
+    check = r.get("check")
+    if r["exit"] == "timeout":
+        return f"stopped at {r['seconds'] / 60:.0f} min"
+    if not check:
+        return "no mesh"
+    if check == "OK":
+        return "passes"
+    found = [re.search(r"(\d+) (?:highly )?(\w+ faces|faces are \w+ \w+)", c) for c in check]
+    says = [f"{f[1]} {f[2].replace('skew faces', 'skewed').replace('faces are incorrectly oriented', 'turned over')}" if f else c[:60]
+            for f, c in zip(found, check)]
+    return "**fails**: " + ", ".join(says).replace("|", "/")
+
+
 def table(folder):
     """All the benchmarks in one page."""
     out = [
         "# Benchmarks", "",
         "The shapes that cfMesh and snappyHexMesh are shown with, meshed by StokesMesh. No official set exists; these are the ones their own",
-        "tutorials ship. `tests/run_benchmarks.py` made this page and `docs/benchmarks/`, which has every number behind it. `tutorial` is the",
-        "shape's own mesher with the settings it comes with, for scale: it has other cells and other layers, so it is no race. *Layers* is how",
-        "much of the walls' faces has them. Times and memory are of the volume mesh alone; what Gmsh",
-        "holds while it fills the last gap is not in them.", "",
-        "| Shape | Mesh | Cells | Seconds | GB | Angle, average | worst | Skewness | Layers | `checkMesh`'s verdict |",
+        "tutorials ship. `tests/run_benchmarks.py` made this page and `docs/benchmarks/`, which has every number behind it.", "",
+        "The last row of each shape is for scale: StokesMesh's `cartesianMesh`, `tetMesh` or `pMesh` with the settings cfMesh's tutorial",
+        "has, or OpenFOAM 14's `snappyHexMesh` with the settings of its own. It is no race. Those settings ask for other cells and other",
+        "layers, and `snappyHexMesh` ran on one core here, the others on all four; other settings could make its meshes better.", "",
+        "*Layers* is how much of the walls' faces has them; where little is missing it is at spikes and in narrow gaps. Times and memory are",
+        "of the volume mesh alone; what Gmsh holds while it fills the last gap is not in them.", "",
+        "Angle is the non-orthogonality in degrees. A mesh of hexahedra has a lower average than one of tetrahedra or polyhedra, and that",
+        "is so here: where the average matters most take `cartesianMesh`.", "",
+        "With a star, `stokesmesh improve` ran after the mesher, as its log or the guides say to, and is in the time.", "",
+        "| Shape | Mesh | Cells | Seconds | GB | Angle, mean | worst | Skew | Layers | `checkMesh` |",
         "|---|---|--:|--:|--:|--:|--:|--:|--:|---|",
     ]
     hosts, surfaces = set(), []
     for path in sorted(folder.glob("*.json"), key=lambda p: list(CASES).index(p.stem) if p.stem in CASES else 99):
         case = json.loads(path.read_text())
         hosts.add(case["host"])
-        name = f"**{case['case']}**: {case['what']}"
+        name = f"**{case['case']}**"
         for way, r in case["ways"].items():
             walls = [w for w in r.get("layers", []) if isinstance(w, dict)]
             faces = sum(w["faces"] for w in walls)
             covered = f"{100 * sum(w['covered'] * w['faces'] for w in walls) / faces:.0f} %" if faces else ""
-            check = r.get("check")
-            if r["exit"] == "timeout":
-                out.append(f"| {name} | {way} | | {r['seconds']:g} | {r.get('memory_GB', 0):g} | | | | | not finished in {r['seconds'] / 60:.0f} minutes |")
-                name = ""
-                continue
-            verdict = "OK" if check == "OK" else "; ".join(check) if isinstance(check, list) else r.get("said") or f"ended with {r['exit']}"
-            what = way + (", then `improve`" if "improved_in" in r else "")
-            out.append(f"| {name} | {what} | {r.get('cells', 0):,} | {r.get('seconds', 0):g} | {r.get('memory_GB', 0):g} | "
-                       f"{float(r.get('average') or 0):.1f} | {float(r.get('non_orthogonality') or 0):.0f} | "
-                       f"{float(r.get('skewness') or 0):.1f} | {covered} | {verdict[:160].replace('|', '/')} |")
+            label = way
+            if way == "tutorial" and case["case"] in CASES:
+                own = next(w.split()[0] for w in CASES[case["case"]].tutorial if "Mesh" in w)
+                label = "`snappyHexMesh`, 1 core" if own == "snappyHexMesh" else f"{own}, tutorial's"
+            sizes = " | | | "
+            if r.get("check"):
+                sizes = f"{float(r['average'] or 0):.1f} | {float(r['non_orthogonality'] or 0):.0f} | {float(r['skewness'] or 0):.1f} | {covered}"
+            out.append(f"| {name} | {label}{'\\*' if 'improved_in' in r else ''} | {format(r['cells'], ',') if r.get('cells') else ''} | "
+                       f"{r.get('seconds', 0):.4g} | {r.get('memory_GB', 0):.2f} | {sizes} | {verdict(r)} |")
             name = ""
         s = case.get("surface")
         if s:
             took = sum(v.get("seconds", 0) for v in s.values())
             raw, even = s["raw"], s["even"]
-            surfaces.append(f"| {case['case']} | {raw.get('triangles') or 0:,} | {raw.get('open_edges')} | {raw.get('crossings')} | "
+            surfaces.append(f"| {case['case']} | {case['what']} | {raw.get('triangles') or 0:,} | {raw.get('open_edges')} | {raw.get('crossings')} | "
                             f"{'wrapped' if 'wrap' in s else 'holes closed' if 'clean' in s else ''} | {even.get('triangles') or 0:,} | {took:g} |")
     out += ["", "## The surfaces first", "", "What each shape came with, and what it took to get an even surface mesh from it.", "",
-            "| Shape | Triangles | Open edges | Crossings | Mended | Even triangles | Seconds |", "|---|--:|--:|--:|---|--:|--:|", *surfaces,
+            "| Shape | What it is | Triangles | Open edges | Crossings | Mended | Even triangles | Seconds |", "|---|---|--:|--:|--:|---|--:|--:|", *surfaces,
             "", "Measured on: " + "; ".join(sorted(hosts)) + "."]
     folder.with_name("BENCHMARKS.md").write_text("\n".join(out) + "\n", encoding="utf-8")
 

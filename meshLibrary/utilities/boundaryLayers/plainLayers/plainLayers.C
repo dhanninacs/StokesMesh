@@ -13,9 +13,15 @@ License
 #include "classicBoundaryLayers.H"
 #include "classicRefineBoundaryLayers.H"
 #include "meshOptimizer.H"
+#include "meshReport.H"
 #include "meshSurfaceEngine.H"
 #include "polyMeshGenChecks.H"
 #include "polyMeshGenModifier.H"
+#include "polyMeshGenAddressing.H"
+
+#include <map>
+#include <set>
+#include <vector>
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
@@ -228,17 +234,164 @@ void plainLayers::heldWalls::restore() const
     mesh_.clearAddressingData();
 }
 
-void plainLayers::refine
+namespace
+{
+
+//- All there is of a mesh, to go back to
+class savedMesh
+{
+    pointField points_;
+    faceList faces_;
+    cellList cells_;
+    labelList start_, size_;
+    std::map<label, meshSubset> pointSubsets_, faceSubsets_, cellSubsets_;
+
+public:
+
+    explicit savedMesh(polyMeshGen& mesh)
+    :
+        points_(mesh.points().size()),
+        faces_(mesh.faces().size()),
+        cells_(mesh.cells().size()),
+        start_(mesh.boundaries().size()),
+        size_(mesh.boundaries().size())
+    {
+        forAll(points_, i)
+            points_[i] = mesh.points()[i];
+        forAll(faces_, i)
+            faces_[i] = mesh.faces()[i];
+        forAll(cells_, i)
+            cells_[i] = mesh.cells()[i];
+        forAll(start_, i)
+        {
+            start_[i] = mesh.boundaries()[i].patchStart();
+            size_[i] = mesh.boundaries()[i].patchSize();
+        }
+
+        polyMeshGenModifier now(mesh);
+        pointSubsets_ = now.pointSubsetsAccess();
+        faceSubsets_ = now.faceSubsetsAccess();
+        cellSubsets_ = now.cellSubsetsAccess();
+    }
+
+    void restore(polyMeshGen& mesh) const
+    {
+        polyMeshGenModifier now(mesh);
+        now.pointsAccess().setSize(points_.size());
+        forAll(points_, i)
+            now.pointsAccess()[i] = points_[i];
+        now.facesAccess().setSize(faces_.size());
+        forAll(faces_, i)
+            now.facesAccess()[i] = faces_[i];
+        now.cellsAccess().setSize(cells_.size());
+        forAll(cells_, i)
+            now.cellsAccess()[i] = cells_[i];
+        forAll(start_, i)
+        {
+            now.boundariesAccess()[i].patchStart() = start_[i];
+            now.boundariesAccess()[i].patchSize() = size_[i];
+        }
+        now.pointSubsetsAccess() = pointSubsets_;
+        now.faceSubsetsAccess() = faceSubsets_;
+        now.cellSubsetsAccess() = cellSubsets_;
+        now.clearAll();
+    }
+
+    label nPoints() const { return points_.size(); }
+
+    //- The boundary faces of the saved mesh that the cells at each of these
+    //- faces of the mesh made from it stand on. Its points are the first ones
+    //- there. With layers from two walls a wall is cut up too, so go by points
+    void under
+    (
+        const polyMeshGen& mesh,
+        const labelHashSet& wrong,
+        const wordHashSet& layered,
+        std::set<label>& found
+    ) const
+    {
+        const label nInternal = start_.size() ? start_[0] : 0;
+        std::vector<std::vector<label>> facesAt(points_.size());
+        forAll(start_, patchI)
+        {
+            if( !layered.found(mesh.boundaries()[patchI].patchName()) )
+                continue;
+            for(label i=0;i<size_[patchI];++i)
+            {
+                const face& f = faces_[start_[patchI] + i];
+                forAll(f, pI)
+                    facesAt[f[pI]].push_back(start_[patchI] + i - nInternal);
+            }
+        }
+
+        const std::set<label> known(found);
+        const faceListPMG& faces = mesh.faces();
+        const cellListPMG& cells = mesh.cells();
+        const labelList& owner = mesh.owner();
+        const labelList& neighbour = mesh.neighbour();
+
+        forAllConstIter(labelHashSet, wrong, it)
+        {
+            std::set<label> seen, onWall;
+            std::vector<label> ring;
+            ring.push_back(owner[it.key()]);
+            if( neighbour[it.key()] >= 0 )
+                ring.push_back(neighbour[it.key()]);
+            seen.insert(ring.begin(), ring.end());
+
+            // From cell to cell until some of them stand on a wall
+            for(label step=0; step<20 && onWall.empty() && ring.size(); ++step)
+            {
+                std::vector<label> next;
+                for(const label cellI : ring)
+                {
+                    const cell& c = cells[cellI];
+                    forAll(c, fI)
+                    {
+                        const face& f = faces[c[fI]];
+                        forAll(f, pI)
+                            if( f[pI] < nPoints() && facesAt[f[pI]].size() )
+                                onWall.insert(f[pI]);
+
+                        const label o = owner[c[fI]], n = neighbour[c[fI]];
+                        const label other = (o == cellI ? n : o);
+                        if( other >= 0 && seen.insert(other).second )
+                            next.push_back(other);
+                    }
+                }
+                ring.swap(next);
+            }
+
+            // Those with the most of these points, or where that is done
+            // already all that touch them
+            std::map<label, label> many;
+            label most(0);
+            for(const label pointI : onWall)
+                for(const label bfI : facesAt[pointI])
+                    most = Foam::max(most, ++many[bfI]);
+            bool isNew(false);
+            for(const auto& one : many)
+                if( one.second >= Foam::min(most, label(3)) )
+                    isNew = isNew || !known.count(one.first);
+            for(const auto& one : many)
+                if( !isNew || one.second >= Foam::min(most, label(3)) )
+                    found.insert(one.first);
+        }
+    }
+};
+
+} // End anonymous namespace
+
+//- Split the row on the walls and repair it. At `whole` it stays as it is
+static void splitAndRepair
 (
     polyMeshGen& mesh,
     const dictionary& meshDict,
+    const wordList& names,
+    const labelLongList& whole,
     const bool holdWalls
 )
 {
-    const wordList names = patches(mesh, meshDict);
-    if( names.empty() )
-        return;
-
     labelLongList pointsInLayer;
     {
         classicRefineBoundaryLayers layers(mesh);
@@ -259,18 +412,19 @@ void plainLayers::refine
 
         if( holdWalls )
             layers.holdWalls();
+        layers.keepWhole(whole);
 
         layers.refineLayers();
         layers.pointsInBndLayer(pointsInLayer);
     }
 
-    const heldWalls walls(mesh);
+    const plainLayers::heldWalls walls(mesh);
 
     {
         meshOptimizer optimizer(mesh);
         optimizer.lockPoints(pointsInLayer);
         if( holdWalls )
-            optimizer.lockPoints(wallPoints(mesh));
+            optimizer.lockPoints(plainLayers::wallPoints(mesh));
         optimizer.untangleBoundaryLayer();
     }
 
@@ -284,12 +438,66 @@ void plainLayers::refine
              << " faces that are still wrong" << endl;
         meshOptimizer optimizer(mesh);
         if( holdWalls )
-            optimizer.lockPoints(wallPoints(mesh));
+            optimizer.lockPoints(plainLayers::wallPoints(mesh));
         optimizer.untangleMeshFV(holdWalls ? 1 : 2, holdWalls ? 10 : 50, 1, true);
     }
 
     if( holdWalls )
         walls.restore();
+}
+
+void plainLayers::refine
+(
+    polyMeshGen& mesh,
+    const dictionary& meshDict,
+    const bool holdWalls
+)
+{
+    const wordList names = patches(mesh, meshDict);
+    if( names.empty() )
+        return;
+
+    labelLongList whole;
+    if( Pstream::parRun() )
+    {
+        splitAndRepair(mesh, meshDict, names, whole, holdWalls);
+        return;
+    }
+
+    // In a crack or behind a thin edge the row can be squeezed so much that
+    // slices of it turn inside out. It is better left whole there
+    const savedMesh before(mesh);
+    const wordHashSet layered(names);
+    std::set<label> found;
+    for(label round=0;;++round)
+    {
+        splitAndRepair(mesh, meshDict, names, whole, holdWalls);
+
+        labelHashSet wrong;
+        polyMeshGenChecks::checkFacePyramids(mesh, false, VSMALL, &wrong);
+        {
+            vectorField centres;
+            scalarField skewness;
+            boolList wrongWay;
+            faceFaults(mesh, centres, skewness, wrongWay);
+            forAll(skewness, faceI)
+                if( wrongWay[faceI] || skewness[faceI] > 4.0 )
+                    wrong.insert(faceI);
+        }
+        if( wrong.empty() || round == 4 )
+            break;
+
+        before.under(mesh, wrong, layered, found);
+        if( label(found.size()) == whole.size() )
+            break;
+
+        Info << "Layers folded or badly skewed at " << wrong.size()
+             << " faces: again, with whole cells there" << endl;
+        whole.clear();
+        for(const label bfI : found)
+            whole.append(bfI);
+        before.restore(mesh);
+    }
 }
 
 } // End namespace Foam

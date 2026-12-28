@@ -40,6 +40,7 @@ They say at the end what the mesh is missing, and what helps.
 | A part of the volume is missing | A passage is narrower than a cell | A smaller size there, in `localRefinement` or `objectRefinements`, or `keepCellsIntersectingBoundary yes;` |
 | A patch without a face | It is smaller than the cells on it | A smaller `cellSize` for that patch |
 | Fewer layers than asked for | No room, or a sharp corner | See [Layers](SETTINGS.md#layers): `keepFirstLayerThickness`, `layerExitAngle` |
+| `One whole cell instead of layers at` some faces | The layers would have folded there | Nothing, or smaller cells there. See [Where layers do not fit](SETTINGS.md#where-layers-do-not-fit) |
 | Refused when meshing over MPI | The newer layer and size settings need one process with threads | Run without `-parallel`, then `decomposePar` |
 | `does not contain a newName keyword` | | Each entry of `newPatchNames` needs a `newName` |
 

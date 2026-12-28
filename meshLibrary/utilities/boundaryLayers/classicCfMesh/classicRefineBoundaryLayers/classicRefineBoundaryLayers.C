@@ -61,6 +61,7 @@ classicRefineBoundaryLayers::classicRefineBoundaryLayers(polyMeshGen& mesh)
     heightsForPatch_(),
     splitsAtEdge_(),
     holdWalls_(false),
+    wholeAtBndFace_(),
     discontinuousLayersForPatch_(),
     cellSubsetName_(),
     done_(false),
@@ -345,6 +346,11 @@ void classicRefineBoundaryLayers::holdWalls()
     holdWalls_ = true;
 }
 
+void classicRefineBoundaryLayers::keepWhole(const labelLongList& bndFaces)
+{
+    wholeAtBndFace_ = bndFaces;
+}
+
 void classicRefineBoundaryLayers::activateSpecialMode()
 {
     specialMode_ = true;
@@ -392,6 +398,8 @@ void classicRefineBoundaryLayers::refineLayers()
     //- once cells are added
     const labelList facePatch = surfaceEngine().boundaryFacePatches();
     const label nCellsBefore = mesh_.cells().size();
+
+    leaveWhole();
 
     planHeights();
 

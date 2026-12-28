@@ -148,6 +148,15 @@ def layers_exit_at_narrow_corners(b):
 
 
 @feature
+def layers_left_out_where_they_fold(b):
+    """Slices of a squeezed row of cells would fail checkMesh: the row stays whole there, and only there."""
+    r = b.mesh("fold", "cartesianMesh", "wedge", "maxCellSize 0.06; boundaryLayers { nLayers 5; thicknessRatio 1.2; }")
+    log = (r["case"] / "log.mesh").read_text(errors="replace")
+    whole, faces = map(int, re.findall(r"One whole cell instead of layers at (\d+) of (\d+) faces", log)[-1])
+    assert 0 < whole < 0.03 * faces, f"{whole} of {faces} without layers"
+
+
+@feature
 def layers_smoothed_within_limits(b):
     """The smoothing is undone at the slightest rise in skewness, unless a rise is allowed."""
     entries = "nLayers 3; thicknessRatio 1.2;"

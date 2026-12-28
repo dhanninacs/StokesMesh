@@ -21,11 +21,23 @@ SourceFiles
 #define meshReport_H
 
 #include "polyMeshGen.H"
+#include "boolList.H"
 #include "triSurf.H"
 #include "dictionary.H"
 
 namespace Foam
 {
+
+//- the skewness of each face as checkMesh measures it, and whether it is the
+//- wrong way round for one of its cells. Faces between processes are left out,
+//- they are few and need the cells of the other one
+void faceFaults
+(
+    const polyMeshGen& mesh,
+    vectorField& faceCentres,
+    scalarField& skewness,
+    boolList& wrongWay
+);
 
 //- write all of it to the log. The mesh is as it will be written. Only
 //- cartesianMesh can keep the cells that cut the surface
