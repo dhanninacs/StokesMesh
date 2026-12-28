@@ -580,6 +580,66 @@ fn a_wrap_is_finer_round_one_solid() {
 }
 
 #[test]
+fn a_sheet_in_a_wrap_gets_a_thickness() {
+    // A baffle standing in the middle of a box, touching nothing
+    let mut s = skin(4);
+    let n = s.points.len() as u32;
+    s.points.extend([[0.5, 0.3, 0.3], [0.5, 0.7, 0.3], [0.5, 0.7, 0.7], [0.5, 0.3, 0.7]]);
+    s.triangles.extend([[n, n + 1, n + 2], [n, n + 2, n + 3]]);
+    let baffle = s.names.len() as u32;
+    s.names.push("baffle".into());
+    s.solid.extend([baffle; 2]);
+    let plain = wrap::Finer::default();
+    let inside = Some([0.2; 3]);
+    let bare = wrap::wrap(&s, 0.02, &plain, 0.0, inside, None).unwrap();
+    assert!(wrap::followed(&s, &bare, 0.02, &plain)[baffle as usize] < 0.5);
+    let thick = wrap::thickened(&s, &[(baffle, 0.05)]);
+    let w = wrap::wrap(&thick, 0.02, &plain, 0.0, inside, None).unwrap();
+    closed(&w);
+    assert!((w.volume() - (1.0 - 0.16 * 0.05)).abs() < 1e-3, "volume {}", w.volume());
+    // No gap was to be covered, so none of it is a cover
+    assert!(w.solid.contains(&baffle) && w.solid.iter().all(|x| w.names[*x as usize] != "cover"));
+}
+
+#[test]
+fn a_wrap_keeps_the_rim_of_a_cylinder() {
+    let n = 48;
+    let ring = |z: f64| (0..n).map(move |k| (0.1309 * k as f64).sin_cos()).map(move |(s, c)| [0.3 * c, 0.3 * s, z]);
+    let mut s = Surface { points: ring(0.0).chain(ring(0.4)).collect(), names: vec!["wall".into(), "ends".into()], ..Default::default() };
+    s.points.extend([[0.0; 3], [0.0, 0.0, 0.4]]);
+    for a in 0..n {
+        let b = (a + 1) % n;
+        s.triangles.extend([[a, b, b + n], [a, b + n, a + n], [2 * n, b, a], [2 * n + 1, a + n, b + n]]);
+        s.solid.extend([0, 0, 1, 1]);
+    }
+    let w = wrap::wrap(&s, 0.013, &wrap::Finer::default(), 0.0, Some([0.0, 0.0, 0.2]), None).unwrap();
+    closed(&w);
+    let tree = Tree::new(&s);
+    let off = w.points.iter().map(|p| tree.nearest(*p, 1.0).unwrap().2).fold(0.0, f64::max);
+    assert!(off < 1e-9, "a point is {off} from the part");
+}
+
+#[test]
+fn a_wrap_has_no_flaps() {
+    // A wedge, turned every which way against the grid
+    for k in 0..12 {
+        let (sin, cos) = (0.37 * k as f64).sin_cos();
+        let mut s = skin(1);
+        for p in s.points.iter_mut() {
+            let [x, y, z] = [p[0] + 0.35 * p[2], p[1] * (1.0 - 0.7 * p[2]), 0.6 * p[2]];
+            let [x, y] = [cos * x - sin * y, sin * x + cos * y];
+            *p = [x, cos * y - sin * z, sin * y + cos * z];
+        }
+        let w = wrap::wrap(&s, 0.043, &wrap::Finer::default(), 0.0, None, None).unwrap();
+        closed(&w);
+        for l in w.sides().chunk_by(surface::same_edge) {
+            let n = [l[0].2, l[1].2].map(|t| unit(w.area(t as usize)));
+            assert!(dot(n[0], n[1]) > -0.9, "a flap at {:?}, turned {k}", w.points[l[0].0 as usize]);
+        }
+    }
+}
+
+#[test]
 fn a_wrap_covers_small_holes_only() {
     let plain = wrap::Finer::default();
     // Leave one of the 5 x 5 squares out of the top

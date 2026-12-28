@@ -10,7 +10,7 @@ use crate::fill::par;
 use crate::surface::*;
 use crate::vec3::*;
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, VecDeque};
+use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 
 pub struct Grid {
     /// Where the planes of points are along each axis.
@@ -344,7 +344,7 @@ pub fn wrap(
     let grid = Grid::finer(surface, &tree, size, finer, |h| (0.5 * gap).max(0.51 * h) + 2.0 * h)?;
     let mut wet = fluid(&grid, &tree, inside, gap, only)?;
     single(&grid, &mut wet);
-    let mut out = contour(&grid, &wet, &tree);
+    let mut out = contour(&grid, &wet, &tree, gap > 0.0);
     if inside.is_some() {
         // They were made to face the fluid
         for t in &mut out.triangles {
@@ -515,11 +515,101 @@ fn single(grid: &Grid, wet: &mut [bool]) {
 
 /// Points that make triangles pass through each other, or fold them onto each other, moved back towards the middle of
 /// their boxes: with all of them there the sheets are apart.
-fn untangle(out: &mut Surface, middle: &[V3]) {
+/// Where the surface that is wrapped has edges as sharp as a fold.
+struct Sharp {
+    size: f64,
+    near: HashSet<[i64; 3]>,
+}
+
+impl Sharp {
+    fn new(surface: &Surface, size: f64) -> Sharp {
+        let mut out = Sharp { size: 2.0 * size, near: HashSet::new() };
+        for l in surface.sides().chunk_by(same_edge) {
+            let [(a, b, s, _), (_, _, t, _)] = l[..] else { continue };
+            let (p, q) = (surface.points[a as usize], surface.points[b as usize]);
+            let long = dist(p, q);
+            let n = [s, t].map(|t| surface.area(t as usize));
+            // The way a needle faces means nothing
+            if n.iter().any(|n| norm(*n) < 1e-3 * long * long) || dot(unit(n[0]), unit(n[1])) > -0.8 {
+                continue;
+            }
+            let steps = (long / size).ceil().clamp(1.0, 1e5) as usize;
+            for k in 0..=steps {
+                out.near.insert(out.bin(add(p, mul(sub(q, p), k as f64 / steps as f64))));
+            }
+        }
+        out
+    }
+    fn bin(&self, p: V3) -> [i64; 3] {
+        p.map(|x| (x / self.size).floor() as i64)
+    }
+    fn at(&self, p: V3) -> bool {
+        let c = self.bin(p);
+        (0..27).any(|k| self.near.contains(&[c[0] + k % 3 - 1, c[1] + k / 3 % 3 - 1, c[2] + k / 9 - 1]))
+    }
+    /// Triangles that lie almost flat on their neighbour, where there is no such edge in what is wrapped.
+    fn flaps(&self, out: &Surface) -> Vec<(u32, u32)> {
+        let sides = out.sides();
+        let of = |l: &[Side]| match l[..] {
+            [(a, b, s, _), (_, _, t, _)] => {
+                let n = [s, t].map(|t| unit(out.area(t as usize)));
+                let at = mul(add(out.points[a as usize], out.points[b as usize]), 0.5);
+                (dot(n[0], n[1]) < -0.9 && !self.at(at)).then_some((s, t))
+            }
+            _ => None,
+        };
+        sides.chunk_by(same_edge).filter_map(of).collect()
+    }
+}
+
+/// Give the open pieces of these solids a thickness: a sheet is no wall to what is round it on both sides.
+pub fn thickened(surface: &Surface, sheets: &[(u32, f64)]) -> Surface {
+    let mut out = surface.clone();
+    for (solid, by) in sheets {
+        let mine: Vec<usize> = (0..out.triangles.len()).filter(|t| out.solid[*t] == *solid).collect();
+        let own = Surface {
+            points: out.points.clone(),
+            triangles: mine.iter().map(|t| out.triangles[*t]).collect(),
+            solid: vec![*solid; mine.len()],
+            names: out.names.clone(),
+        };
+        let (n, piece) = own.pieces();
+        let mut open = vec![false; n];
+        for l in own.sides().chunk_by(same_edge).filter(|l| l.len() == 1) {
+            open[piece[l[0].2 as usize] as usize] = true;
+        }
+        let mut sheet = Surface { points: own.points.clone(), names: own.names.clone(), ..Default::default() };
+        let mut gone = vec![false; out.triangles.len()];
+        for (i, t) in mine.iter().enumerate().filter(|(i, _)| open[piece[*i] as usize]) {
+            sheet.triangles.push(own.triangles[i]);
+            sheet.solid.push(*solid);
+            gone[*t] = true;
+        }
+        let sheet = thicken(&sheet, *by);
+        let shift = out.points.len() as u32;
+        let mut left = gone.iter().map(|g| !g);
+        out.triangles.retain(|_| left.next().unwrap());
+        let mut left = gone.iter().map(|g| !g);
+        out.solid.retain(|_| left.next().unwrap());
+        out.points.extend(&sheet.points);
+        out.triangles.extend(sheet.triangles.iter().map(|t| t.map(|p| p + shift)));
+        out.solid.extend(&sheet.solid);
+    }
+    out
+}
+
+fn untangle(out: &mut Surface, middle: &[V3], sharp: &Sharp) {
     let mut back = vec![0u8; out.points.len()];
     let made = out.points.clone();
     for round in 0..12 {
-        let wrong = crossing(out).into_iter().chain(crate::skin::folds(out));
+        // Which way a needle faces is only rounding
+        let real = |t: u32| {
+            let p = out.corners(t as usize);
+            let long = (0..3).map(|k| dist(p[k], p[(k + 1) % 3])).fold(0.0, f64::max);
+            norm(out.area(t as usize)) > 0.01 * long * long
+        };
+        let folded = crate::skin::folds(out).into_iter().chain(sharp.flaps(out)).filter(|x| real(x.0) && real(x.1));
+        let wrong = crossing(out).into_iter().chain(folded);
         let mut points: Vec<u32> = wrong.flat_map(|(a, b)| [a, b]).flat_map(|t| out.triangles[t as usize]).collect();
         if points.is_empty() {
             return;
@@ -543,7 +633,7 @@ fn untangle(out: &mut Surface, middle: &[V3]) {
     }
 }
 
-fn contour(grid: &Grid, wet: &[bool], tree: &Tree) -> Surface {
+fn contour(grid: &Grid, wet: &[bool], tree: &Tree, covers: bool) -> Surface {
     let surface = tree.surface;
     let n = grid.n;
     let mut names = surface.names.clone();
@@ -605,6 +695,9 @@ fn contour(grid: &Grid, wet: &[bool], tree: &Tree) -> Surface {
                         if whole || d < 0.3 * size {
                             (p, on) = (q, true);
                         }
+                    } else if let Some((_, q, _)) = tree.nearest(centre, 0.9 * size).filter(|_| whole) {
+                        // Walls that meet at a flat angle can have their corner far away
+                        (p, on) = (q, true);
                     }
                     let id = out.points.len() as u32;
                     out.points.push(p);
@@ -649,8 +742,9 @@ fn contour(grid: &Grid, wet: &[bool], tree: &Tree) -> Surface {
             for t in two {
                 let m = mean(t.map(|k| out.points[k as usize]));
                 let on = t.iter().filter(|k| held[**k as usize]).count();
-                let solid = match tree.nearest(m, 0.7 * grid.local(i)) {
-                    Some((s, _, _)) if on >= 2 => surface.solid[s as usize],
+                // Without gaps to cover it is all wall, where a cleft too narrow for the grid was passed by as well
+                let solid = match tree.nearest(m, if covers { 0.7 } else { 5.0 } * grid.local(i)) {
+                    Some((s, _, _)) if on >= 2 || !covers => surface.solid[s as usize],
                     _ => cover,
                 };
                 out.triangles.push(t);
@@ -673,6 +767,6 @@ fn contour(grid: &Grid, wet: &[bool], tree: &Tree) -> Surface {
             }
         }
     }
-    untangle(&mut out, &middle);
-    out
+    untangle(&mut out, &middle, &Sharp::new(surface, grid.steps.iter().flatten().copied().fold(f64::MAX, f64::min)));
+    crate::skin::without_needles(&out)
 }

@@ -429,6 +429,10 @@ impl<'a> Near<'a> {
     }
 }
 
+/// With more bad faces than this the points of the faces alone go first, in wide steps. It is much quicker, and a little
+/// less sure to settle the last few.
+const MANY: usize = 1000;
+
 /// Where a point on the boundary may go.
 enum Hold {
     Free,
@@ -634,7 +638,7 @@ fn improve_at(mesh: &Mesh, start: Limits, limits: Limits, passes: usize, held: i
     // Points that found no better place, and the cells that have changed since the pass they did so in
     let mut settled: HashSet<u32> = HashSet::new();
     let mut fresh: HashSet<u32> = HashSet::new();
-    let (mut pass, mut fewest, mut idle, mut wide) = (0, bad.len(), 0, true);
+    let (mut pass, mut fewest, mut least, mut idle, mut wide) = (0, bad.len(), f64::MAX, 0, bad.len() > MANY);
     while pass < passes {
         if bad.is_empty() {
             break;
@@ -709,7 +713,10 @@ fn improve_at(mesh: &Mesh, start: Limits, limits: Limits, passes: usize, held: i
             look.extend(w.faces_near(*p));
         }
         w.limits = start;
-        bad = look.into_iter().filter(|f| w.fault(*f as usize) > 0.0).collect();
+        let look: Vec<u32> = look.into_iter().collect();
+        let faults = par::map(look.len(), |i| w.fault(look[i] as usize));
+        let all: f64 = faults.iter().sum();
+        bad = look.into_iter().zip(faults).filter(|x| x.1 > 0.0).map(|x| x.0).collect();
         w.limits = limits;
         if wide {
             // As long as they settle a tenth of the faces at a time
@@ -720,12 +727,18 @@ fn improve_at(mesh: &Mesh, start: Limits, limits: Limits, passes: usize, held: i
             }
             continue;
         }
-        if !any {
-            break;
-        }
-        // Passes that settle hardly any more faces: on to those that let walls give way, or done
-        (fewest, idle) = if 100 * bad.len() < 97 * fewest { (bad.len(), 0) } else { (fewest, idle + 1) };
         let half = passes.div_ceil(2);
+        if !any {
+            if pass >= half {
+                break;
+            }
+            (pass, idle) = (half, 0);
+            continue;
+        }
+        // Passes that make hardly any of it better: on to those that let walls give way, or done
+        let better = 100 * bad.len() < 97 * fewest || all < 0.97 * least;
+        idle = if better { 0 } else { idle + 1 };
+        (fewest, least) = (fewest.min(bad.len()), least.min(all));
         if idle == 3 && pass + 1 >= half {
             break;
         }

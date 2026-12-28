@@ -3,243 +3,9 @@
 
 use crate::mesh::{Geometry, Mesh, Result};
 use crate::quality;
+use crate::tools::{Tool, TOOLS};
 use crate::vec3::*;
 use std::fmt::Write as _;
-
-/// An option: what it takes, what it is without it, and what more or less of it does to the mesh.
-struct Knob {
-    name: &'static str,
-    takes: &'static str,
-    otherwise: &'static str,
-    does: &'static str,
-}
-
-struct Tool {
-    name: &'static str,
-    does: &'static str,
-    knobs: &'static [Knob],
-}
-
-const fn knob(name: &'static str, takes: &'static str, otherwise: &'static str, does: &'static str) -> Knob {
-    Knob { name, takes, otherwise, does }
-}
-
-const CORES: Knob = knob("--cores", "whole number", "all", "threads; the mesh is the same");
-const ANGLE: Knob = knob("--angle", "degrees", "30", "edges that turn by more are kept sharp; larger keeps fewer");
-const WORST_ANGLE: Knob = knob("--non-orthogonality", "degrees", "65", "faces over it are repaired; checkMesh warns at 70");
-const FINER: Knob = knob(
-    "--finer",
-    "place size, repeated",
-    "none",
-    "cells no larger than size in a box, ball, cylinder or cone, or near a solid: a wake behind a body. Give surface-remesh the same",
-);
-const WORST_SKEW: Knob = knob("--skewness", "number", "3.5", "faces over it are repaired; checkMesh fails at 4");
-
-/// The commands of the usual loop, in its order: a surface, a mesh from it, a look, a repair.
-const TOOLS: &[Tool] = &[
-    Tool {
-        name: "surface-check",
-        does: "whether a surface can be meshed: closed, no crossings, no folds, no slivers",
-        knobs: &[knob("--json", "file", "printed", "where the result goes")],
-    },
-    Tool {
-        name: "surface-details",
-        does: "what is small, sharp or loose on a surface, how large and where, and what takes it away",
-        knobs: &[
-            knob("--size", "length", "a hundredth of the part", "edges, walls and gaps below it are listed"),
-            knob("--angle", "degrees", "20", "edges sharper than this are listed"),
-            knob("--most", "whole number", "20", "places of each kind"),
-        ],
-    },
-    Tool {
-        name: "surface-clean",
-        does: "points merged, doubled triangles dropped, small holes closed and small pieces gone, each by size",
-        knobs: &[
-            knob("--merge", "length", "off", "points nearer than this become one: closes cracks between faces"),
-            knob("--holes", "length", "off", "openings up to this wide are closed; inlets are wider"),
-            knob("--pieces", "length", "off", "pieces up to this large go: bolts, burrs, leftovers"),
-            knob("--outer-only", "", "off", "pieces inside others go, for flow round the outside"),
-        ],
-    },
-    Tool {
-        name: "surface-wrap",
-        does: "a closed surface round a leaky or overlapping one",
-        knobs: &[
-            knob("--size", "length", "needed", "triangles of the new surface; smaller follows the part closer"),
-            knob("--on", "solid length", "none", "a smaller size round one solid, as a vehicle in a wind tunnel; repeat for more"),
-            knob("--growth", "number", "0.3", "how fast the size grows away from those solids"),
-            knob("--gap", "length", "0", "openings up to this wide are covered"),
-            knob("--inside", "x,y,z", "outside", "wrap from this place inside"),
-        ],
-    },
-    Tool {
-        name: "surface-pinch",
-        does: "tiny steps, edges and slivers of the CAD model closed up",
-        knobs: &[knob("--size", "length", "needed", "the largest detail that goes"), ANGLE],
-    },
-    Tool {
-        name: "surface-remesh",
-        does: "even triangles, the surface mesh that fill starts from",
-        knobs: &[
-            knob("--length", "length", "needed", "edges of the triangles: half of it makes 4 times the triangles, about 8 times the cells"),
-            knob("--on", "solid length", "none", "another length on one solid; repeat for more"),
-            FINER,
-            knob("--growth", "number", "0.3", "how fast lengths grow away from a finer solid; smaller is smoother and makes more cells"),
-            knob("--bend", "degrees", "off", "triangles get shorter where the surface turns by more than this along one"),
-            knob("--shortest", "length", "a tenth of --length", "no edge is made shorter by --bend or --clearance"),
-            knob("--clearance", "number", "0.25", "how much of the room between two close walls a flat triangle on a curved one may cut off: triangles there get shorter until it is so; 0 leaves them long"),
-            knob("--same-sides", "a,b", "none", "the two sides of one passage of many, each the other turned or moved: the same triangles on both, for a periodic pair"),
-            knob("--quads", "", "off", "triangles in pairs as squares, for fill --with hexahedra; one length everywhere"),
-            ANGLE,
-            knob("--passes", "whole number", "6", "rounds of evening out"),
-        ],
-    },
-    Tool {
-        name: "fill",
-        does: "the volume from the surface mesh, which stays as it is",
-        knobs: &[
-            knob(
-                "--with",
-                "tetrahedra | hexcore | polyhedra | poly-hexcore | hexahedra",
-                "tetrahedra",
-                "the cells: polyhedra and poly-hexcore are the most accurate at walls and the fewest",
-            ),
-            knob("--walls", "a,b", "none", "solids that are walls; layers grow from these"),
-            knob("--layers", "whole number", "0", "thin cells on the walls"),
-            knob("--first", "length", "needed with --layers", "height of the first layer"),
-            knob("--ratio", "number", "1.2", "each layer over the one before; above 1.3 costs accuracy"),
-            knob("--thickness", "length", "from --ratio", "height of all layers together"),
-            knob("--layers-on", "a,b n h1 ratio", "none", "other layers on these walls, repeated: how many, height of the first, ratio"),
-            knob("--bare", "a,b", "none", "walls without layers"),
-            knob("--largest", "length", "4 triangles", "the largest cube inside"),
-            knob("--growth", "number", "0.3", "how fast cubes grow away from the walls; smaller makes more cells"),
-            knob("--rows", "number", "2", "other cells between the walls and the cubes; more is smoother"),
-            FINER,
-            knob("--square", "a,b", "none", "solids that make a box square to the axes round everything; cubes fill up to its sides, but for the ground round a body that stands on one"),
-            knob("--same-sides", "a,b", "none", "sides made alike by surface-remesh stay so, layers and all; then pair-sides --patches a,b"),
-            knob("--as-made", "", "off", "leave the repairs out"),
-            WORST_ANGLE,
-            WORST_SKEW,
-            CORES,
-        ],
-    },
-    Tool {
-        name: "insert",
-        does: "a body meshed by itself put into another mesh, as often and wherever you like, without meshing it again",
-        knobs: &[
-            knob("--mesh", "case", "needed", "the body's own mesh, with a small volume round it"),
-            knob("--outer", "a", "needed", "the patch that is the whole outside of that volume; it goes away"),
-            knob("--by", "x,y,z", "not moved", "where it goes"),
-            knob("--turn", "axis degrees", "not turned", "first turned, about --about"),
-            knob("--zone", "name", "none", "a cell zone of the body's cells"),
-            knob("--room", "number", "1", "the gap between the two, in cells"),
-            knob("--region", "", "off", "--mesh is a region of this case"),
-        ],
-    },
-    Tool {
-        name: "multiply",
-        does: "every cell split at its corners, a cube into eight: a very large mesh, or a finer one to compare with",
-        knobs: &[
-            knob("--levels", "whole number", "1", "how many times over; each makes about eight times the cells"),
-            knob("--check", "", "off", "check every piece, and that the pieces of a decomposed mesh fit"),
-            knob("--dry", "", "off", "make and check, and write nothing"),
-            knob("--as-made", "", "off", "without the repairs where the first mesh's cells are not convex"),
-            knob("--ascii", "", "off", "text instead of OpenFOAM's binary format, three times the size"),
-            knob("--labels", "32 or 64", "32", "how long whole numbers are in the binary format: as OpenFOAM was built"),
-        ],
-    },
-    Tool {
-        name: "fill-bodies",
-        does: "several bodies that touch, with the same faces on both sides of the walls between them",
-        knobs: &[knob("--regions", "a,b,c", "needed", "the bodies; the rest as for surface-remesh and fill, a solid of one body as body/solid")],
-    },
-    Tool {
-        name: "check",
-        does: "what checkMesh checks, on all cores",
-        knobs: &[
-            knob("--regions-apart", "", "off", "faces between two regions are walls"),
-            knob("--non-orthogonality", "degrees", "70", "faces over it are counted"),
-            knob("--skewness", "number", "4", "faces over it fail"),
-            CORES,
-        ],
-    },
-    Tool {
-        name: "advise",
-        does: "what is wrong with a mesh, where, and what to try; read it after every mesh",
-        knobs: &[knob("--json", "", "lines to read", "as JSON")],
-    },
-    Tool {
-        name: "layers-seen",
-        does: "how many layers each wall has, how high the first is, and on how much of the wall",
-        knobs: &[knob("--json", "", "lines to read", "as JSON")],
-    },
-    Tool {
-        name: "quality",
-        does: "17 measures, their spread, and where each is worst",
-        knobs: &[knob("--worst", "whole number", "5", "places for each"), knob("--json", "file", "printed", "where it goes")],
-    },
-    Tool {
-        name: "improve",
-        does: "points moved until no face is over the limits",
-        knobs: &[
-            WORST_ANGLE,
-            WORST_SKEW,
-            knob("--passes", "whole number", "20", "rounds; it stops by itself when nothing helps any more"),
-            knob("--hold-boundary", "", "off", "points on the walls stay where they are"),
-            knob("--join", "", "off", "cells that stay turned over or skewed go into a neighbour or are divided"),
-            knob("--whole", "", "off", "not only the faults: angles, skewness, bent faces and jumps in size all get smaller"),
-            knob("--weights", "four numbers", "1,1,1,1", "with --whole, what each of these counts for: angle, skewness, bent faces, jumps in size"),
-            knob("--rounds", "whole number", "5", "with --whole, how often every point has its turn"),
-            knob("--small", "share", "off", "first take out edges and cells smaller than this share of those next to them, 0.2 say"),
-            knob("--walls-too", "", "off", "with --whole and --small, layers may change too, and with --whole points slide along the walls"),
-        ],
-    },
-    Tool {
-        name: "refill",
-        does: "one bad pocket taken out and filled again",
-        knobs: &[
-            knob("--around", "x,y,z", "needed", "its middle: a place that advise names"),
-            knob("--radius", "length", "needed", "three or four cells"),
-        ],
-    },
-    Tool {
-        name: "merge-cells",
-        does: "one bad cell made part of its best neighbour",
-        knobs: &[knob("--near", "x,y,z", "a list of numbers", "its place, as advise and quality give it")],
-    },
-    Tool {
-        name: "merge-points",
-        does: "a point brought together with the closest one it has an edge to: a short edge goes",
-        knobs: &[knob("--near", "x,y,z", "two numbers", "the place of the point")],
-    },
-    Tool {
-        name: "move-point",
-        does: "one point moved; refused where a face would turn the wrong way",
-        knobs: &[
-            knob("--near", "x,y,z", "a number", "the place of the point"),
-            knob("--by", "x,y,z", "none", "how far; or --to with the new place"),
-        ],
-    },
-    Tool {
-        name: "morph",
-        does: "a whole patch moved, turned or scaled, and the cells around it with it: a new shape without a new mesh",
-        knobs: &[
-            knob("--patch", "name", "needed", "the patch that moves"),
-            knob("--by", "x,y,z", "none", "how far; a few cells at a time keeps the quality"),
-            knob("--scale", "number or x,y,z", "1", "larger or smaller, from --about"),
-            knob("--turn", "axis degrees", "none", "turned, round --about"),
-            knob("--hold", "a,b", "patches not touching it", "patches that stay where they are"),
-        ],
-    },
-    Tool {
-        name: "split-patch",
-        does: "part of a patch given another name, or a patch divided at its edges",
-        knobs: &[
-            knob("--box", "low high", "none", "faces with their middle in it go to --name, a new patch or one that is there"),
-            knob("--angle", "degrees", "none", "divided where faces turn by more than this"),
-        ],
-    },
-];
 
 fn text(s: &str) -> String {
     let mut out = String::from("\"");
@@ -254,57 +20,115 @@ fn text(s: &str) -> String {
     out + "\""
 }
 
-/// Every command in the help text, with its line there: those outside the usual loop are in the list by name.
-fn others(help: &str) -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> = vec![];
-    let mut in_commands = false;
-    for line in help.lines() {
-        in_commands |= line == "Looking";
-        let Some(rest) = line.strip_prefix("  ").filter(|r| in_commands && !r.starts_with(' ')) else { continue };
-        let name = rest.split_whitespace().next().unwrap_or("");
-        if !TOOLS.iter().any(|t| t.name == name) && !out.iter().any(|o| o.0 == name) {
-            out.push((name.into(), rest.split_whitespace().collect::<Vec<_>>().join(" ")));
+/// How `commands` answers.
+#[derive(Clone, Copy, PartialEq)]
+pub enum As {
+    Lines,
+    Json,
+    Page,
+}
+
+/// The commands in the order of the help text, under its headings.
+fn sorted(help: &str) -> Vec<(&str, Vec<&'static Tool>)> {
+    let mut out: Vec<(&str, Vec<&Tool>)> = vec![];
+    for line in help.lines().skip_while(|l| *l != "Looking") {
+        if !line.is_empty() && !line.starts_with(' ') {
+            out.push((line, vec![]));
+        } else if let Some(rest) = line.strip_prefix("  ").filter(|r| !r.starts_with(' ')) {
+            let name = rest.split_whitespace().next().unwrap_or("");
+            if let (Some(t), Some(group)) = (TOOLS.iter().find(|t| t.name == name), out.last_mut()) {
+                group.1.push(t);
+            }
         }
     }
     out
 }
 
 /// What there is to call. `about` is a command, or nothing for all.
-pub fn commands(help: &str, about: Option<&str>, json: bool) -> Result<String> {
-    let chosen: Vec<&Tool> = TOOLS.iter().filter(|t| about.map_or(true, |a| a == t.name)).collect();
-    let rest: Vec<(String, String)> = others(help).into_iter().filter(|o| about.map_or(true, |a| a == o.0)).collect();
-    if chosen.is_empty() && rest.is_empty() {
+pub fn commands(help: &str, about: Option<&str>, how: As) -> Result<String> {
+    let all = sorted(help);
+    let chosen: Vec<(&str, &Tool)> =
+        all.iter().flat_map(|(group, list)| list.iter().map(|t| (*group, *t))).filter(|x| about.map_or(true, |a| a == x.1.name)).collect();
+    if chosen.is_empty() {
         return Err(format!("There is no command {}. See stokesmesh commands", about.unwrap_or("")));
     }
     let mut s = String::new();
-    if !json {
-        for t in chosen {
-            let _ = writeln!(s, "{:<16}{}", t.name, t.does);
-            for k in t.knobs {
-                let _ = writeln!(s, "    {:<20}{:<16}{} [{}]", k.name, k.takes, k.does, k.otherwise);
+    match how {
+        As::Lines => {
+            for (_, t) in chosen {
+                let _ = writeln!(s, "{:<16} {}\n    for example: {}", t.name, t.does, t.example);
+                for k in t.knobs {
+                    let _ = writeln!(s, "    {:<20} {:<15} {} [{}]", k.name, k.takes, k.does, k.otherwise);
+                }
             }
         }
-        for (_, usage) in rest {
-            let _ = writeln!(s, "{usage}");
+        As::Json => {
+            let one = |(group, t): &(&str, &Tool)| {
+                let knobs: Vec<String> = t
+                    .knobs
+                    .iter()
+                    .map(|k| {
+                        let parts = [("name", k.name), ("takes", k.takes), ("otherwise", k.otherwise), ("does", k.does)];
+                        format!("{{{}}}", parts.map(|(a, b)| format!("{}: {}", text(a), text(b))).join(", "))
+                    })
+                    .collect();
+                let parts = [("name", t.name), ("group", *group), ("does", t.does), ("example", t.example)];
+                format!("  {{{}, \"options\": [{}]}}", parts.map(|(a, b)| format!("{}: {}", text(a), text(b))).join(", "), knobs.join(", "))
+            };
+            let _ = writeln!(s, "{{\"commands\": [\n{}\n]}}", chosen.iter().map(one).collect::<Vec<_>>().join(",\n"));
         }
-        return Ok(s);
+        As::Page => {
+            s += PAGE;
+            for (group, list) in &all {
+                let names: Vec<String> = list.iter().map(|t| format!("[{0}](#{0})", t.name)).collect();
+                let _ = writeln!(s, "- **{group}:** {}", names.join(", "));
+            }
+            let cell = |x: &str| x.replace('|', "\\|").replace('<', "&lt;");
+            for (group, list) in &all {
+                let _ = writeln!(s, "\n## {group}");
+                for t in list {
+                    let mut does = t.does.to_string();
+                    does[..1].make_ascii_uppercase();
+                    let _ = writeln!(s, "\n### {}\n\n{}.\n\n```bash\n{}\n```", t.name, does.replace('<', "&lt;"), t.example);
+                    if !t.knobs.is_empty() {
+                        s += "\n| Option | Takes | Without it | What it does |\n|---|---|---|---|\n";
+                    }
+                    for k in t.knobs {
+                        let _ = writeln!(s, "| `{}` | {} | {} | {} |", k.name, cell(k.takes), cell(k.otherwise), cell(k.does));
+                    }
+                }
+            }
+        }
     }
-    let one = |t: &&Tool| {
-        let knobs: Vec<String> = t
-            .knobs
-            .iter()
-            .map(|k| {
-                let parts = [("name", k.name), ("takes", k.takes), ("otherwise", k.otherwise), ("does", k.does)];
-                format!("{{{}}}", parts.map(|(a, b)| format!("{}: {}", text(a), text(b))).join(", "))
-            })
-            .collect();
-        format!("  {{\"name\": {}, \"does\": {}, \"options\": [{}]}}", text(t.name), text(t.does), knobs.join(", "))
-    };
-    let more = rest.iter().map(|(name, usage)| format!("  {{\"name\": {}, \"usage\": {}}}", text(name), text(usage)));
-    let list: Vec<String> = chosen.iter().map(one).chain(more).collect();
-    let _ = writeln!(s, "{{\"commands\": [\n{}\n]}}", list.join(",\n"));
     Ok(s)
 }
+
+/// What stands before the commands in docs/COMMANDS.md.
+const PAGE: &str = "\
+# Every command of `stokesmesh`
+
+<!-- Made by the program: stokesmesh commands --markdown > docs/COMMANDS.md -->
+
+```bash
+stokesmesh <command> <case> [options] [-o <other case>]
+stokesmesh commands fill          # this page for one command, in the terminal
+stokesmesh --help                 # all of them, briefly
+```
+
+- `<case>` is an OpenFOAM case; `.` is the folder you are in. Commands that start with `surface-` take an STL file instead,
+  and write another with `-o`.
+- Without `-o` the case's own mesh is replaced.
+- A vector is `x,y,z` and a list `a,b,c`, both without spaces. One that starts with a minus sign needs nothing special: `--by -1,0,0`.
+- Lengths are in the units of the mesh or the STL file.
+- A command that fails says why and ends with an exit code other than 0. `check` counts faults and still ends with 0, as
+  `checkMesh` does.
+- A place for `--finer` is one of `box:x0,y0,z0,x1,y1,z1`, `ball:x,y,z,r`, `cylinder:x0,y0,z0,x1,y1,z1,r`,
+  `cone:x0,y0,z0,x1,y1,z1,r0,r1` or `near:solid,distance`.
+
+On Windows, type these in the FoamWin shell. For `cartesianMesh`, `tetMesh` and `pMesh`, which read `system/meshDict`, see
+[the settings](MESHDICT.md).
+
+";
 
 /// One thing that is wrong: how many faces or cells, how bad the worst, and where.
 struct Fault {
@@ -440,29 +264,92 @@ mod tests {
     use super::*;
     use crate::tests::block;
 
+    /// The lines of the help text about one command.
+    fn help_of(name: &str) -> String {
+        let at = crate::HELP.find(&format!("\n  {name} ")).unwrap_or_else(|| panic!("{name} is not in the help")) + 1;
+        let own = |l: &&str| l.starts_with("   ");
+        crate::HELP[at..].lines().enumerate().take_while(|(i, l)| *i == 0 || own(l)).map(|x| x.1).collect::<Vec<_>>().join("\n")
+    }
+
+    fn options_in(text: &str) -> std::collections::BTreeSet<&str> {
+        let whole = |w: &str| w.len() > 2;
+        text.split(|c: char| !(c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')).filter(|w| w.starts_with("--") && whole(w)).collect()
+    }
+
+    /// Where `--json` prints, it takes nothing.
+    const PRINTS: [&str; 3] = ["advise", "layers-seen", "commands"];
+
     #[test]
     fn every_option_in_the_table_is_one() {
         for t in TOOLS {
-            assert!(crate::HELP.contains(&format!("\n  {} ", t.name)), "{} is not in the help", t.name);
             for k in t.knobs {
                 let words = crate::words_after(k.name).unwrap_or_else(|| panic!("there is no {}", k.name));
                 let bare = k.takes.is_empty();
-                // `advise --json` prints, so it takes nothing there
-                let right = if ["--on", "--box", "--turn", "--finer"].contains(&k.name) { words == 2 } else if k.name == "--layers-on" { words == 4 } else { words == !bare as usize || k.name == "--json" && ["advise", "layers-seen"].contains(&t.name) };
+                let printed = k.name == "--json" && PRINTS.contains(&t.name);
+                let right = match words {
+                    2 | 4 => k.takes.split(", ").next().unwrap().split(' ').count() == words,
+                    _ => words == !bare as usize || printed,
+                };
                 assert!(right, "{} {}", t.name, k.name);
             }
         }
     }
 
     #[test]
+    fn every_command_and_option_is_in_the_table() {
+        let mut told = std::collections::BTreeSet::new();
+        for line in crate::HELP.lines().skip_while(|l| *l != "Looking") {
+            let Some(rest) = line.strip_prefix("  ").filter(|r| !r.starts_with(' ')) else { continue };
+            let name = rest.split_whitespace().next().unwrap();
+            let t = TOOLS.iter().find(|t| t.name == name).unwrap_or_else(|| panic!("{name} is not in the table"));
+            let known: Vec<&str> = t.knobs.iter().map(|k| k.name).collect();
+            for o in options_in(&help_of(name)) {
+                // One names another command's option where it speaks of it
+                let elsewhere = [("fill", "--with"), ("surface-remesh", "--with")].contains(&(name, o));
+                assert!(known.contains(&o) || elsewhere, "{name} {o} has no description");
+            }
+            told.extend(known);
+        }
+        let source = include_str!("main.rs");
+        let from = source.find("fn words_after").unwrap();
+        for o in options_in(&source[from..from + source[from..].find("impl Args").unwrap()]) {
+            assert!(told.contains(o), "{o} is described nowhere");
+        }
+    }
+
+    #[test]
+    fn every_example_can_be_typed() {
+        for t in TOOLS {
+            let printed = |w: &&str| *w == "--json" && PRINTS.contains(&t.name);
+            let words: Vec<String> = t.example.split(' ').filter(|w| !printed(w)).map(String::from).collect();
+            assert_eq!(words[..2], ["stokesmesh", t.name]);
+            let args = crate::Args::parse(words[2..].to_vec()).unwrap_or_else(|e| panic!("{}: {e}", t.example));
+            for (o, _) in &args.named {
+                let taken = o == "-o" || t.knobs.iter().any(|k| k.name == o);
+                assert!(taken || t.name == "fill-bodies", "{}: {o}", t.example);
+            }
+            for k in t.knobs.iter().filter(|k| k.otherwise == "needed") {
+                assert!(args.has(k.name), "{} needs {}", t.example, k.name);
+            }
+        }
+    }
+
+    #[test]
+    fn the_page_is_up_to_date() {
+        let page = include_str!("../../docs/COMMANDS.md").replace("\r\n", "\n");
+        let now = commands(crate::HELP, None, As::Page).unwrap();
+        assert!(page == now, "write it again: stokesmesh commands --markdown > docs/COMMANDS.md");
+    }
+
+    #[test]
     fn a_program_can_read_what_there_is() {
-        let all = commands(crate::HELP, None, true).unwrap();
-        for name in ["fill", "surface-remesh", "morph", "split-patch", "export"] {
-            assert_eq!(all.matches(&format!("{{\"name\": \"{name}\"")).count(), 1, "{name}");
+        let all = commands(crate::HELP, None, As::Json).unwrap();
+        for t in TOOLS {
+            assert_eq!(all.matches(&format!("{{\"name\": \"{}\"", t.name)).count(), 1, "{}", t.name);
         }
         assert_eq!(all.matches('{').count(), all.matches('}').count());
-        assert!(commands(crate::HELP, Some("fill"), false).unwrap().contains("--growth"));
-        assert!(commands(crate::HELP, Some("nothing"), true).is_err());
+        assert!(commands(crate::HELP, Some("fill"), As::Lines).unwrap().contains("--growth"));
+        assert!(commands(crate::HELP, Some("nothing"), As::Json).is_err());
     }
 
     #[test]

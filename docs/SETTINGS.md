@@ -1,6 +1,6 @@
 # Settings StokesMesh adds to `meshDict`
 
-Everything cfMesh's own user guide describes still works. This page has what is new. Each setting has a test in
+Everything cfMesh's own user guide describes still works, and [MESHDICT.md](MESHDICT.md) lists all of it. This page has what is new. Each setting has a test in
 [tests/run_features.py](../tests/run_features.py) that measures it in a finished mesh.
 
 ## Layers
@@ -224,6 +224,13 @@ stokesmesh surface-pinch even.stl -o even.stl --size 0.003
 `all.stl` holds the vehicle, however open or overlapping its parts, and the box round it. `--on` wraps the one finely and
 leaves the box coarse; `--growth` says how fast the size grows in between. The result is closed and does not cross itself.
 Solids that the wrap does not follow are named: they lie inside another part, or `--gap` closed the way to them.
+
+A baffle drawn as a single sheet has the same fluid on both sides, and a wrap passes it by. Give it a thickness of two to three
+times the size there:
+
+```bash
+stokesmesh surface-wrap vessel.stl -o wrap.stl --size 0.004 --on baffles 0.002 --sheet baffles 0.005 --inside 0.15,0.1,0.5
+```
 
 ## Cells along a tilted face
 

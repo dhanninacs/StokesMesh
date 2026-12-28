@@ -16,10 +16,12 @@ layers as they are in the mesh, whichever mesher made them: the share of the wal
 and most, the height of the `first` and of all together (`total`), and a place without any (`bare_at`). It is measured, not
 what was asked for.
 
+Every command and option with an example is in [COMMANDS.md](COMMANDS.md), and every `meshDict` setting in [MESHDICT.md](MESHDICT.md).
+
 ## The loop
 
 1. **Look at the surface.** `surface-check a.stl --json s.json`. Not closed or crossing: `surface-wrap`, with
-   `--on part l` for a part in a large room. Slivers (`under_ten_degrees`): `surface-pinch`.
+   `--on part l` for a part in a large room and `--sheet baffle t` for a wall drawn without a thickness. Slivers (`under_ten_degrees`): `surface-pinch`.
 2. **Make the surface mesh.** `surface-remesh a.stl -o s.stl --length l`, with `--on wall l2` where cells have to be small.
    If it says that a triangle is very narrow, `surface-pinch s.stl -o s.stl --size l/4`: such triangles are what makes cells
    come out inside out.
