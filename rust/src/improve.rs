@@ -736,7 +736,9 @@ fn improve_at(mesh: &Mesh, start: Limits, limits: Limits, passes: usize, held: i
             continue;
         }
         // Passes that make hardly any of it better: on to those that let walls give way, or done
-        let better = 100 * bad.len() < 97 * fewest || all < 0.97 * least;
+        // Where there were many a pass takes long, so it has to do more
+        let worth = if bad_before > MANY { 0.9 } else { 0.97 };
+        let better = (bad.len() as f64) < worth * fewest as f64 || all < worth * least;
         idle = if better { 0 } else { idle + 1 };
         (fewest, least) = (fewest.min(bad.len()), least.min(all));
         if idle == 3 && pass + 1 >= half {
