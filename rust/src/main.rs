@@ -178,6 +178,8 @@ Surfaces (STL files instead of a case)
   surface-remesh  a.stl -o b.stl --length l [--angle 30] [--bend degrees [--shortest s]] [--passes 6]
                   [--on solid length ...] [--growth 0.3]   other lengths on some solids, growing from where they meet the rest
                   [--finer place size ...]     shorter edges in the places that fill has
+                  [--clearance 0.25]           shorter edges where a curved wall is close to another, so that flat triangles
+                                                cut off no more than this share of the room between them; 0 for none
                   [--same-sides a,b]           side b becomes side a turned or moved, triangle for triangle
                   [--quads]                    triangles in pairs as squares, for fill --with hexahedra
   surface-pinch   a.stl -o b.stl --size s [--angle 30]   edges and faces narrower than s closed up
@@ -204,7 +206,7 @@ fn words_after(option: &str) -> Option<usize> {
         | "--about" | "--by" | "--mirror" | "--count" | "--tolerance" | "--thickness" | "--ratio" | "--along"
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
         | "--fluent" | "--cgns" | "--non-orthogonality" | "--skewness" | "--pyramid" | "--passes" | "--around"
-        | "--hold" | "--within" | "--wall" | "--regions" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--radius" | "--to" | "--first" | "--zones" | "--most" | "--symmetry" | "--cores" | "--mark" | "--flat" | "--weights" | "--rounds" | "--small" | "--same-sides"
+        | "--hold" | "--within" | "--wall" | "--regions" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--clearance" | "--radius" | "--to" | "--first" | "--zones" | "--most" | "--symmetry" | "--cores" | "--mark" | "--flat" | "--weights" | "--rounds" | "--small" | "--same-sides"
         | "--with" | "--bare" | "--cover" | "--gmsh" | "--growth" | "--largest" | "--near" | "--merge" | "--holes" | "--pieces" | "--levels" | "--labels" => 1,
         _ => return None,
     })
@@ -526,6 +528,7 @@ fn fill_bodies(case: &Path, args: &Args) -> Result<()> {
             angle: args.number("--angle", 30.0)?,
             turn: args.number("--bend", 0.0)?,
             shortest: args.number("--shortest", 0.1 * length)?,
+            gap: args.number("--clearance", 0.25)?,
             passes: args.count("--passes", 6)?,
             on: vec![],
             growth: args.number("--growth", 0.3)?,
@@ -1259,6 +1262,7 @@ fn on_surface(command: &str, args: &Args) -> Result<()> {
                 angle: args.number("--angle", 30.0)?,
                 turn: args.number("--bend", 0.0)?,
                 shortest: args.number("--shortest", 0.1 * length)?,
+                gap: args.number("--clearance", 0.25)?,
                 passes: args.count("--passes", 6)?,
                 on: args
                     .pairs("--on")

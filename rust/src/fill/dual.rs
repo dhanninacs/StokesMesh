@@ -274,14 +274,14 @@ impl Middles {
 /// Which way every triangle looks. One that is next to nothing but an edge looks any way: it goes with the triangles
 /// round it, those that most look like, or else the one across its middle side. Never with the one across its longest
 /// side alone, on which its third corner lies.
-fn looks(fans: &Fans, at: impl Fn(u32) -> V3, group: impl Fn(usize) -> u64, least: f64) -> Vec<V3> {
+fn looks(fans: &Fans, at: impl Fn(usize) -> [V3; 3], group: impl Fn(usize) -> u64, least: f64) -> Vec<V3> {
     let flat = |t: usize| {
-        let [a, b, c] = fans.triangles[t].map(&at);
+        let [a, b, c] = at(t);
         cross(sub(b, a), sub(c, a))
     };
     (0..fans.triangles.len())
         .map(|t| {
-            let p = fans.triangles[t].map(&at);
+            let p = at(t);
             let long = |k: usize| dist(p[k], p[(k + 1) % 3]);
             let mut sides = [0, 1, 2];
             sides.sort_by(|a, b| long(*a).total_cmp(&long(*b)));
@@ -300,7 +300,7 @@ fn looks(fans: &Fans, at: impl Fn(u32) -> V3, group: impl Fn(usize) -> u64, leas
 /// Edges that keep their shape: between patches and where the surface turns by more than `angle`.
 fn cuts(
     fans: &Fans,
-    at: impl Fn(u32) -> V3,
+    at: impl Fn(usize) -> [V3; 3],
     group: impl Fn(usize) -> u64,
     also: impl Fn(usize, usize) -> bool,
     angle: f64,
@@ -349,7 +349,7 @@ fn cuts(
 #[cfg(test)]
 pub fn sharp_edges(triangles: &[[u32; 3]], at: &[V3], angle: f64) -> usize {
     let fans = Fans::new(triangles, at.len());
-    let cut = cuts(&fans, |p| at[p as usize], |_| 0, |_, _| false, angle);
+    let cut = cuts(&fans, |t| triangles[t].map(|p| at[p as usize]), |_| 0, |_, _| false, angle);
     (0..triangles.len()).flat_map(|t| [0, 1, 2].map(|k| (t, k))).filter(|(t, k)| cut[*t][*k] && fans.near[*t][*k] != u32::MAX).count() / 2
 }
 
@@ -435,7 +435,13 @@ pub fn polyhedra(
         let q = front.triangles[t];
         both(t) && more.contains(&edge(foot(q[k]), foot(q[(k + 1) % 3])))
     };
-    let mut cut = cuts(&fans, foot, group, also, angle);
+    // An opening beside the layers is where it is: under them its triangles would have no room
+    let walls: HashSet<u32> = front.layers.iter().flat_map(|l| &l.patch).copied().collect();
+    let place = |t: usize| match front.from[t] {
+        From::Patch(p) if !walls.contains(&p) => front.triangles[t].map(|p| points[p as usize]),
+        _ => front.triangles[t].map(foot),
+    };
+    let mut cut = cuts(&fans, place, group, also, angle);
     let mut wall_cut = front.layers.as_ref().map(|l| vec![[false; 3]; l.triangles.len()]);
     for (t, f) in front.from.iter().enumerate() {
         if let From::Layer(j) = f {
@@ -460,7 +466,6 @@ pub fn polyhedra(
     };
     // The front divides its sectors as the wall below does
     let rounds = Rounds::new(&fans, &cut, &OnWall { angle: &|t, k| wide(own(t), k), place: &|t| mean(own(t)) });
-    let walls: HashSet<u32> = front.layers.iter().flat_map(|l| &l.patch).copied().collect();
     let on_wall = |t: u32| match front.from[t as usize] {
         From::Patch(p) => walls.contains(&p),
         From::Layer(_) => true,

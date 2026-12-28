@@ -130,8 +130,9 @@ pub fn narrow(surface: &Surface) -> Option<String> {
     let q = quality(surface);
     (q.angle < 3.0).then(|| {
         format!(
-            "The narrowest triangle has {:.2} degrees, at {:.6} {:.6} {:.6}: a small step or edge of the drawing. Cells there can \
-             come out inside out. surface-pinch --size {:.1e} takes it away; use it on this surface, after surface-remesh",
+            "The narrowest triangle has {:.2} degrees, at {:.6} {:.6} {:.6}: a small step or edge of the drawing, or a \
+             narrow gap. Cells there can come out inside out. surface-pinch --size {:.1e} takes a step away; use it on this surface, \
+             after surface-remesh. It would close a gap that is meant to be there: that needs a shorter --length, or blocks",
             q.angle,
             q.at[0],
             q.at[1],

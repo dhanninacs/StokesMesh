@@ -278,6 +278,15 @@ impl<'a> Tree<'a> {
 
     /// The nearest point on the surface within a distance: triangle, point, distance.
     pub fn nearest(&self, p: V3, within: f64) -> Option<(u32, V3, f64)> {
+        self.nearest_of(p, within, |_| true)
+    }
+
+    /// The same, on what faces the way of `normal`: where two walls are close, the other one may be nearer.
+    pub fn nearest_facing(&self, p: V3, normal: V3) -> Option<(u32, V3, f64)> {
+        self.nearest_of(p, f64::MAX, |c| dot(cross(sub(c[1], c[0]), sub(c[2], c[0])), normal) > 0.0)
+    }
+
+    fn nearest_of(&self, p: V3, within: f64, ok: impl Fn(&[V3; 3]) -> bool) -> Option<(u32, V3, f64)> {
         let mut best: Option<(u32, V3, f64)> = None;
         let mut limit = within;
         let away = |n: &Node| norm([0, 1, 2].map(|k| (n.low[k] - p[k]).max(p[k] - n.high[k]).max(0.0)));
@@ -304,7 +313,7 @@ impl<'a> Tree<'a> {
             for (t, corners) in self.list(n) {
                 let q = crate::improve::nearest_on(corners, p);
                 let d = dist(p, q);
-                if d < limit || (d <= limit && best.map_or(true, |b| *t < b.0)) {
+                if (d < limit || (d <= limit && best.map_or(true, |b| *t < b.0))) && ok(corners) {
                     limit = d;
                     best = Some((*t, q, d));
                 }

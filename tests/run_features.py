@@ -1157,6 +1157,41 @@ def filled_with_sharp_edges(b):
 
 
 @feature
+def walls_that_nearly_touch(b):
+    """Two balls a fiftieth of a cell apart, and a shaft whose bearing is closer than a flat triangle's curve is deep."""
+    room, _ = box((-1.2, -1, -0.503), (2.6, 1, 1))
+    balls = {f"ball{k}": inside_out(ball(np.array([1.002 * k, 0, 0]), 0.5, 24)) for k in (0, 1)}
+    write(b.parts / "balls.stl", room | balls)
+    for way in ("tetrahedra", "poly-hexcore"):
+        words = ("--with", way, "--walls", "ball0,ball1,low_z", "--layers", 4, "--first", 0.008)
+        r = filled(b, f"fill_balls_{way}", "balls", 0.1, *words)
+        # Repairs at the contact keep to the balls, instead of cutting across them
+        close(r["volume"], r["surface"]["volume"], 4e-4)
+
+    n, high, off = 180, 0.4, 0.001
+    turn = 2 * np.pi * np.arange(n + 1) / n
+    ring = lambda r, x, z: np.stack([x + r * np.cos(turn), r * np.sin(turn), np.full(n + 1, z)], 1)
+    s, t, u, v = ring(0.5, off, 0), ring(0.5, off, high), ring(0.502, 0, 0), ring(0.502, 0, high)
+    band = lambda p, q: [x for i in range(n) for x in ((p[i], p[i + 1], q[i + 1]), (p[i], q[i + 1], q[i]))]
+    write(b.parts / "bearing.stl", {"shaft": band(t, s), "bearing": band(u, v), "low": band(s, u), "high": band(v, t)})
+    even = b.work / "bearing.stl"
+    for gaps, sound in ((0.25, True), (0, False)):
+        run_tool("surface-remesh", b.parts / "bearing.stl", "--length", 0.1, "--clearance", gaps, "-o", even)
+        said = json.loads(run_tool("surface-check", even))
+        assert (said["crossings"] == 0) == sound, (gaps, said)
+        if sound:
+            close(said["volume"], np.pi * (0.502**2 - 0.25) * high, 0.02)
+    case = b.work / "film"
+    shutil.rmtree(case, ignore_errors=True)
+    run_parts.prepare(case)
+    words = ("--size", 0.008, "--along", 0.05, "--first", 2e-4, "--walls", "shaft,bearing")
+    run_tool("blocks", case, "--surface", b.parts / "bearing.stl", *words)
+    r = run_parts.check(case)
+    assert r["ok"], r["faults"]
+    close(r["volume"], np.pi * (0.502**2 - 0.25) * high, 0.01)
+
+
+@feature
 def filled_up_to_a_square_box(b):
     """A ball in a long box. The cubes go right up to its sides, which come out exactly, each its own patch."""
     low, high = np.array([-4.0, -3.0, -3.0]), np.array([8.0, 3.2, 3.0])

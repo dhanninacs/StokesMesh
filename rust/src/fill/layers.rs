@@ -810,7 +810,7 @@ fn close(
         if let Some(x) = &zone.tied {
             w.tie(twins::find(surface, x.leads, x.follows)?);
         }
-        let lines: Vec<[V3; 2]> = w.kept.iter().map(|(a, b)| [*a, *b].map(|p| part.points[p as usize])).collect();
+        let lines = w.lines();
         let column: HashMap<u32, usize> = feet.iter().enumerate().map(|(c, p)| (*p, c)).collect();
         let moving: BTreeSet<u32> = rim.iter().flat_map(|e| [e.0, e.1]).collect();
         let still: BTreeSet<u32> = fixed.iter().flat_map(|e| [e.0, e.1]).collect();

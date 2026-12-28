@@ -34,6 +34,7 @@ what was asked for.
 |---|---|
 | Too many cells | a longer `--length`; `--with poly-hexcore`; a larger `--growth` |
 | A narrow place with one cell across | `--on` with a third of its width on the walls there |
+| A film: a gap far thinner than its walls are wide | `blocks` for that part, with `--first` ([FILLING.md](FILLING.md)); `fill` leaves one flat cell across it |
 | Too coarse in a wake, a jet or a gap | `--finer place size` for both `surface-remesh` and `fill`: a box, ball, cylinder or cone, or `near:` a solid ([FILLING.md](FILLING.md)) |
 | Curves with corners | `--bend 15 --shortest l/5` |
 | A much larger or finer mesh than fits in memory | `multiply` after `decomposePar`: every cell of each piece split in eight, one piece at a time ([SCALING.md](SCALING.md)) |

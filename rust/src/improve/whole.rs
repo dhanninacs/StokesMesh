@@ -202,8 +202,8 @@ impl Near<'_> {
             let mut length = step;
             for _ in 0..5 {
                 let mut q = add(here, mul(way, length));
-                if let Hold::Slides(triangles) = hold {
-                    q = nearest_of(triangles, q);
+                if let Hold::Slides(wall) = hold {
+                    q = wall.to(q);
                 }
                 let than = best.map_or(now, |b| b.0);
                 let c = self.cost(q, than);
