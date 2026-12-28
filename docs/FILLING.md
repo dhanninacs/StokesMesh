@@ -99,7 +99,7 @@ stokesmesh fill . --surface surface.stl --with poly-hexcore --walls body --layer
 ```
 
 The cubes then go right up to the box, instead of ending a few rows before it, and only the space round the body is filled
-with anything else. The box has to be square to the axes, whole (nothing may touch it, not even a ground the body stands on)
+with anything else. The box has to be square to the axes, whole (a body may stand on one of its sides, but not touch an edge of it)
 and have one name at most on each of its six sides. Its own triangles are not used, so they may be as large as you like. The
 cubes are stretched by a few per cent where that makes a whole number of them fit. When the body is too near a side, the box
 is filled the usual way and the output says so.

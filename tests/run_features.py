@@ -1061,6 +1061,42 @@ def filled_up_to_a_square_box(b):
 
 
 @feature
+def filled_round_a_body_on_the_ground(b):
+    """A block and a tower standing on the bottom of a square box. Cubes go up to all six sides, and what is left of the
+    ground between them and the body has no more and no less than its area."""
+    low, high = np.array([-4.0, -5.0, 0.0]), np.array([6.0, 5.0, 5.0])
+    top = {"block": 1.0, "tower": 3.0}
+    whole = [(-4.0, -5.0, 0.0), (6.0, -5.0, 0.0), (6.0, 5.0, 0.0), (-4.0, 5.0, 0.0)]
+    foot = [(-0.5, -0.5, 0.0), (0.5, -0.5, 0.0), (0.5, 0.5, 0.0), (-0.5, 0.5, 0.0)]
+    ground = []
+    for k in range(4):
+        a, c, d, e = whole[k], whole[(k + 1) % 4], foot[(k + 1) % 4], foot[k]
+        ground += [(a, d, c), (a, e, d)]
+    for name, height in top.items():
+        sides = dict(box(low, high)[0]) | {"low_z": ground}
+        body = dict(box((-0.5, -0.5, 0.0), (0.5, 0.5, height))[0])
+        body.pop("low_z")
+        write(b.parts / f"{name}.stl", sides | {"body": [tuple(reversed(t)) for f in body.values() for t in f]})
+        for way in ("hexcore", "poly-hexcore"):
+            for layers in ((), ("--walls", "body", "--layers", 5, "--first", 0.004)):
+                case = b.work / f"fill_standing_{name}_{way}"
+                shutil.rmtree(case, ignore_errors=True)
+                run_parts.prepare(case)
+                run_tool("surface-remesh", b.parts / f"{name}.stl", "--length", 0.8, "--on", "body", 0.12, "-o", case / "s.stl")
+                words = ("--with", way, "--largest", 0.8, "--square", ",".join(sides), *layers)
+                said = run_tool("fill", case, "--surface", case / "s.stl", *words)
+                assert "too near" not in said and "again" not in said, said
+                r = run_parts.check(case)
+                assert r["ok"] and r["non_ortho"] < 70, (name, way, r)
+                close(r["volume"], 500.0 - height, 1e-6)
+                points, faces, _, _, patches = read(case)
+                own = [np.asarray(points)[faces[i]] for i in patches["low_z"]]
+                assert max(abs(p[:, 2]).max() for p in own) < 1e-9
+                area = sum(np.cross(p - p[0], np.roll(p, -1, 0) - p[0]).sum(0)[2] / 2 for p in own)
+                close(-area, 99.0, 1e-6)
+
+
+@feature
 def filled_finer_in_places(b):
     """Smaller cells in a wake, a box, a cylinder, a ball and near a body, in every kind of fill."""
     low, high = (-4.0, -3.0, -3.0), (8.0, 3.2, 3.0)

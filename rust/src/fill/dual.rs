@@ -430,7 +430,8 @@ pub fn polyhedra(
         if let From::Layer(j) = f {
             wall_cut.as_mut().unwrap()[*j as usize] = cut[t];
         } else if let From::Core(_) = f {
-            cut[t] = [false; 3];
+            // But for those that the ground round a body goes on from
+            cut[t] = fans.near[t].map(|o| o != u32::MAX && !matches!(front.from[o as usize], From::Core(_)));
         }
     }
     let at: Vec<V3> = points.clone();
@@ -493,6 +494,19 @@ pub fn polyhedra(
     let rim = points.len() as u32;
     let halves = rim + core.map_or(0, |c| c.rim.faces.len()) as u32;
     points.extend(core.iter().flat_map(|c| c.rim.faces.iter().chain(&c.rim.halves)));
+    let bounds: HashMap<(u32, u32), (u32, u32, u32)> = core
+        .iter()
+        .flat_map(|c| &c.rim.bounds)
+        .map(|([a, b], cube, face, half)| (((*a).min(*b), (*a).max(*b)), (cubes + cube, rim + face, halves + half)))
+        .collect();
+    let bound = |a: u32, b: u32| bounds.get(&(a.min(b), a.max(b))).copied();
+    for (t, q) in front.triangles.iter().enumerate().filter(|_| !bounds.is_empty()) {
+        for k in 0..3 {
+            if let (From::Patch(_), Some((_, _, half))) = (front.from[t], bound(q[k], q[(k + 1) % 3])) {
+                middles.edge[t][k] = half;
+            }
+        }
+    }
     let inside = points.len() as u32;
     points.extend(par::map(n, |i| mean(tets.corners[i].map(|p| at[p as usize]))));
 
@@ -538,7 +552,16 @@ pub fn polyhedra(
                 ring.clear();
                 ring.push(inside + i as u32);
                 let Some(stop) = walk(v[e[2]], v[e[3]], &mut ring) else { continue 'edge };
-                if let Some(t) = stop {
+                if let (Some(t), Some((cube, face, half))) = (stop, bound(a, b)) {
+                    // Where the ground round a body goes on from the cubes' sides
+                    let mut back = vec![];
+                    let Some(Some(s)) = walk(v[e[3]], v[e[2]], &mut back) else { continue 'edge };
+                    match front.from[t as usize] {
+                        From::Core(_) => ring.extend([cube, face, half, middles.centre[s as usize]]),
+                        _ => ring.extend([middles.centre[t as usize], half, face, cube]),
+                    }
+                    ring.extend(back.iter().rev());
+                } else if let Some(t) = stop {
                     if let From::Core(q) = front.from[t as usize] {
                         // On through the cubes, or only the one that two triangles of its side belong to
                         let mut back = vec![];
@@ -610,7 +633,13 @@ pub fn polyhedra(
     for (p, patch, faces, ends) in core.iter().flat_map(|c| &c.rim.points) {
         let mut ring: Vec<u32> = faces.iter().map(|f| rim + f).collect();
         if let Some([before, after]) = ends {
-            ring.insert(0, halves + before);
+            if faces.len() > 2 {
+                // Three quarters of the way round: in two
+                parts.face(&[halves + before, ring[0], ring[1], *p], *p, PATCH | patch);
+                ring.remove(0);
+            } else {
+                ring.insert(0, halves + before);
+            }
             ring.extend([halves + after, *p]);
         }
         parts.face(&ring, *p, PATCH | patch);

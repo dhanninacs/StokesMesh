@@ -7,6 +7,7 @@ pub mod dual;
 pub mod gmsh;
 pub mod layers;
 pub mod par;
+pub mod ring;
 pub mod tets;
 
 use crate::improve::{improve, repair, Limits};
@@ -156,10 +157,12 @@ fn square_box(surface: &Surface, wish: &Wish) -> Result<Option<core::Square>> {
     }
     let long = sub(high, low);
     let whole = |s: usize| long[(s / 2 + 1) % 3] * long[(s / 2 + 2) % 3];
-    if (0..6).any(|s| (area[s] - whole(s)).abs() > 1e-4 * whole(s)) {
-        return Err("--square: these do not make a whole box: something touches it, or a side is missing".into());
+    if (0..6).any(|s| area[s] == 0.0) {
+        return Err("--square: these do not make a whole box: a side is missing".into());
     }
-    Ok(Some(core::Square { low, high, patch }))
+    // What a body stands on is missing from that side
+    let touched = [0, 1, 2, 3, 4, 5].map(|s| (area[s] - whole(s)).abs() > 1e-7 * whole(s));
+    Ok(Some(core::Square { low, high, patch, touched, caps: vec![] }))
 }
 
 /// `cut` are edges of shared walls where the layers of the body behind end, which divide its polyhedra there.
@@ -174,7 +177,7 @@ fn fill_from(case: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>, 
     let cubes = matches!(wish.with, With::Hexcore | With::PolyHexcore);
     // Where Gmsh cannot fill the space round the cubes, they get more room, and then there are none
     let more = [Some(wish.core.rows), Some(wish.core.rows + 1.5)];
-    let square = if cubes { square_box(surface, wish)? } else { None };
+    let mut square = if cubes { square_box(surface, wish)? } else { None };
     let folder = case.join("constant/fill");
     let longest = surface.triangles.iter().flat_map(|t| [0, 1, 2].map(|k| (t[k], t[(k + 1) % 3])));
     let longest = longest.map(|(a, b)| dist(surface.points[a as usize], surface.points[b as usize])).fold(0.0, f64::max);
@@ -199,12 +202,19 @@ fn fill_from(case: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>, 
         };
         let mut core = None;
         if let Some(rows) = rows {
-            let inside = Surface {
+            let mut inside = Surface {
                 points: front.points.clone(),
                 triangles: front.triangles.clone(),
                 solid: vec![0; front.triangles.len()],
                 names: vec![String::new()],
             };
+            if let Some(s) = square.as_mut().filter(|_| up_to_it) {
+                let open = ring::outlines(&front.points, &front.triangles, s.low, s.high)?;
+                if (0..6).any(|k| s.touched[k] != open.iter().any(|o| o.side == k)) {
+                    return Err("--square: these do not make a whole box".into());
+                }
+                s.caps = ring::caps(&mut inside.points, &open);
+            }
             let square = square.as_ref().filter(|_| up_to_it);
             let room = core::Wish { rows, ..wish.core };
             core = core::fill(&inside, &room, &wish.finer, square, wish.with == With::PolyHexcore, &mut front.points);
@@ -218,6 +228,22 @@ fn fill_from(case: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>, 
                 front.from.extend(c.polygon.iter().map(|q| From::Core(*q)));
             }
             time(&mut said, "cubes");
+            if let Some(s) = square.filter(|s| s.touched.contains(&true)) {
+                // What is left of the sides that the body stands on
+                let made = ring::outlines(&front.points, &front.triangles, s.low, s.high)
+                    .and_then(|open| ring::fill(&folder, &wish.gmsh, &mut front.points, &open, s, sizes.as_deref()));
+                match made {
+                    Ok(made) => {
+                        front.triangles.extend(made.iter().map(|t| t.0));
+                        front.from.extend(made.iter().map(|t| From::Patch(s.patch[t.1])));
+                    }
+                    Err(e) => {
+                        said += &format!("  {e}; trying again with other cubes\n");
+                        continue;
+                    }
+                }
+                time(&mut said, "ground");
+            }
         }
         let (shells, volumes) = volumes(&front)?;
         let mut points = front.points.clone();

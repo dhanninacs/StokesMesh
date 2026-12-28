@@ -98,35 +98,60 @@ pub fn fill(
     script += sizes.unwrap_or("");
     // Last, as a Gmsh too old to know it goes no further in here
     script += "Mesh.Reproducible = 1;\n";
-    std::fs::write(folder.join("fill.geo"), script).map_err(fail)?;
+    let (bytes, text) = run(folder, program, "fill", "-3", &script)?;
+    let tetrahedra = read(&bytes, points, &sent, &used, 4).ok_or("Gmsh's mesh cannot be read")?;
+    if tetrahedra.is_empty() {
+        return Err(format!("Gmsh did not fill the volume: {}", errors(&text)));
+    }
+    if std::env::var_os("STOKESMESH_KEEP").is_none() {
+        let _ = std::fs::remove_file(folder.join("shells.msh"));
+    }
+    Ok(tetrahedra)
+}
+
+/// Triangles of the plane surfaces in `script`, their new points added to `points`, of which it has those `used`.
+pub fn flat(folder: &Path, program: &str, script: &str, points: &mut Vec<V3>, used: &[u32]) -> Result<Vec<[u32; 3]>> {
+    std::fs::create_dir_all(folder).map_err(|e| format!("Cannot make {}: {e}", folder.display()))?;
+    let script = format!("{script}Mesh.MshFileVersion = 4.1;\nMesh.Binary = 1;\nMesh.SaveAll = 1;\n");
+    let (bytes, text) = run(folder, program, "flat", "-2", &script)?;
+    let sent = points.clone();
+    let triangles = read(&bytes, points, &sent, used, 2).ok_or("Gmsh's mesh cannot be read")?;
+    if triangles.is_empty() {
+        return Err(format!("Gmsh did not fill the ground: {}", errors(&text)));
+    }
+    Ok(triangles)
+}
+
+fn errors(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().filter(|l| l.contains("Error") && !l.contains("Reproducible")).take(3).collect();
+    if lines.is_empty() { "see its log".to_string() } else { lines.join("; ") }
+}
+
+/// The mesh Gmsh makes from a script, and what it said.
+fn run(folder: &Path, program: &str, name: &str, dimension: &str, script: &str) -> Result<(Vec<u8>, String)> {
+    let fail = |e: std::io::Error| format!("Cannot write in {}: {e}", folder.display());
+    let (geo, msh) = (format!("{name}.geo"), format!("{name}ed.msh"));
+    std::fs::write(folder.join(&geo), script).map_err(fail)?;
     let program = find(program);
     let log = Command::new(&program)
-        .args(["fill.geo", "-3", "-nt", &par::threads().to_string(), "-o", "filled.msh", "-v", "4"])
+        .args([&geo, dimension, "-nt", &par::threads().to_string(), "-o", &msh, "-v", "4"])
         .current_dir(folder)
         // Threads that wait would otherwise keep the cores from those that work
         .env("OMP_WAIT_POLICY", "passive")
         .output()
         .map_err(|e| format!("Cannot start {}: {e}. Filling a volume needs Gmsh 4.12 or later on the PATH", program.display()))?;
     let text = String::from_utf8_lossy(&log.stdout).into_owned() + &String::from_utf8_lossy(&log.stderr);
-    std::fs::write(folder.join("log.gmsh"), &text).map_err(fail)?;
-    let said = || {
-        let lines: Vec<&str> = text.lines().filter(|l| l.contains("Error") && !l.contains("Reproducible")).take(3).collect();
-        if lines.is_empty() { "see its log".to_string() } else { lines.join("; ") }
-    };
-    let bytes = std::fs::read(folder.join("filled.msh")).map_err(|_| format!("Gmsh made no mesh: {}", said()))?;
-    let tetrahedra = read(&bytes, points, &sent, &used).ok_or("Gmsh's mesh cannot be read")?;
-    if tetrahedra.is_empty() {
-        return Err(format!("Gmsh did not fill the volume: {}", said()));
-    }
+    std::fs::write(folder.join(if name == "fill" { "log.gmsh".into() } else { format!("log.{name}") }), &text).map_err(fail)?;
+    let bytes = std::fs::read(folder.join(&msh)).map_err(|_| format!("Gmsh made no mesh: {}", errors(&text)))?;
     if std::env::var_os("STOKESMESH_KEEP").is_none() {
-        let _ = std::fs::remove_file(folder.join("shells.msh"));
-        let _ = std::fs::remove_file(folder.join("filled.msh"));
+        let _ = std::fs::remove_file(folder.join(&msh));
     }
-    Ok(tetrahedra)
+    Ok((bytes, text))
 }
 
-/// The tetrahedra in a binary file of version 4.1.
-pub fn read(bytes: &[u8], points: &mut Vec<V3>, sent: &[V3], used: &[u32]) -> Option<Vec<[u32; 4]>> {
+/// The cells with `N` corners in a binary file of version 4.1, where `wanted` is their kind: 4 for tetrahedra, 2 for
+/// triangles.
+pub fn read<const N: usize>(bytes: &[u8], points: &mut Vec<V3>, sent: &[V3], used: &[u32], wanted: i32) -> Option<Vec<[u32; N]>> {
     let find = |from: usize, what: &[u8]| -> Option<usize> {
         bytes[from..].windows(what.len()).position(|w| w == what).map(|i| from + i + what.len())
     };
@@ -157,7 +182,7 @@ pub fn read(bytes: &[u8], points: &mut Vec<V3>, sent: &[V3], used: &[u32]) -> Op
     at = find(at, b"$Elements\n")?;
     let blocks = long(at)?;
     at += 32;
-    let mut tetrahedra = vec![];
+    let mut cells = vec![];
     for _ in 0..blocks {
         let (kind, count) = (int(at + 8)?, long(at + 12)?);
         at += 20;
@@ -171,18 +196,20 @@ pub fn read(bytes: &[u8], points: &mut Vec<V3>, sent: &[V3], used: &[u32]) -> Op
         let size = count.checked_mul(8 * (1 + nodes))?;
         let block = bytes.get(at..at.checked_add(size)?)?;
         at += size;
-        if kind == 4 {
-            let made = par::map(count, |i| {
-                [8, 16, 24, 32].map(|k| {
-                    let id = u64::from_le_bytes(block[40 * i + k..40 * i + k + 8].try_into().unwrap());
+        if kind == wanted {
+            let long = 8 * (1 + N);
+            let made: Vec<[u32; N]> = par::map(count, |i| {
+                std::array::from_fn(|k| {
+                    let at = long * i + 8 * (k + 1);
+                    let id = u64::from_le_bytes(block[at..at + 8].try_into().unwrap());
                     number.get(id as usize).copied().unwrap_or(u32::MAX)
                 })
             });
             if made.iter().flatten().any(|p| *p == u32::MAX) {
                 return None;
             }
-            tetrahedra.extend(made);
+            cells.extend(made);
         }
     }
-    Some(tetrahedra)
+    Some(cells)
 }

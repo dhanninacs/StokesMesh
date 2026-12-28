@@ -111,7 +111,7 @@ const TOOLS: &[Tool] = &[
             knob("--growth", "number", "0.3", "how fast cubes grow away from the walls; smaller makes more cells"),
             knob("--rows", "number", "2", "other cells between the walls and the cubes; more is smoother"),
             FINER,
-            knob("--square", "a,b", "none", "solids that make a box square to the axes round everything; cubes fill up to its sides"),
+            knob("--square", "a,b", "none", "solids that make a box square to the axes round everything; cubes fill up to its sides, but for the ground round a body that stands on one"),
             knob("--as-made", "", "off", "leave the repairs out"),
             WORST_ANGLE,
             WORST_SKEW,
