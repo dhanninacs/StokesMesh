@@ -1,0 +1,177 @@
+{
+ "case": "propeller",
+ "what": "a ship's propeller in a cylinder; the shaft leaves through its end",
+ "from": "incompressibleFluid/propeller",
+ "ways": {
+  "hexcore": {
+   "exit": 0,
+   "seconds": 10.7,
+   "memory_GB": 0.2,
+   "cells": 339144,
+   "check": "OK",
+   "non_orthogonality": "64.9994",
+   "average": "20.9336",
+   "skewness": "3.11851",
+   "volume": "0.280561",
+   "layers": [
+    {
+     "wall": "propellerStem",
+     "faces": 2045,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.0007510756,
+     "total": 0.005588772,
+     "bare_at": null
+    },
+    {
+     "wall": "propellerTip",
+     "faces": 19323,
+     "covered": 0.9852,
+     "layers": 5,
+     "fewest": 2,
+     "most": 5,
+     "first": 0.0004500231,
+     "total": 0.003348929,
+     "bare_at": [
+      -0.02033948,
+      -0.02226393,
+      0.005046372
+     ]
+    }
+   ]
+  },
+  "poly-hexcore": {
+   "exit": 0,
+   "seconds": 22.1,
+   "memory_GB": 0.24,
+   "cells": 166004,
+   "check": "OK",
+   "non_orthogonality": "65.2851",
+   "average": "16.9797",
+   "skewness": "3.28455",
+   "volume": "0.280732",
+   "layers": [
+    {
+     "wall": "propellerStem",
+     "faces": 1066,
+     "covered": 1.0,
+     "layers": 6,
+     "fewest": 4,
+     "most": 7,
+     "first": 0.0007515125,
+     "total": 0.006247101,
+     "bare_at": null
+    },
+    {
+     "wall": "propellerTip",
+     "faces": 11808,
+     "covered": 0.9866,
+     "layers": 5,
+     "fewest": 1,
+     "most": 8,
+     "first": 0.0004500477,
+     "total": 0.003359436,
+     "bare_at": [
+      -0.01978286,
+      -0.02397527,
+      0.006395741
+     ]
+    }
+   ]
+  },
+  "cartesianMesh": {
+   "exit": 0,
+   "seconds": 26.9,
+   "memory_GB": 0.26,
+   "cells": 148021,
+   "check": "OK",
+   "non_orthogonality": "86.5818",
+   "average": "12.3817",
+   "skewness": "3.78781",
+   "volume": "0.280758",
+   "layers": [
+    {
+     "wall": "propellerStem",
+     "faces": 1664,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 6,
+     "first": 0.0004789034,
+     "total": 0.003614205,
+     "bare_at": null
+    },
+    {
+     "wall": "propellerTip",
+     "faces": 18374,
+     "covered": 0.9893,
+     "layers": 5,
+     "fewest": 1,
+     "most": 7,
+     "first": 0.0002345809,
+     "total": 0.001706807,
+     "bare_at": [
+      0.02016195,
+      0.01550042,
+      0.01988407
+     ]
+    }
+   ]
+  },
+  "tutorial": {
+   "exit": 0,
+   "seconds": 267.0,
+   "memory_GB": 1.68,
+   "cells": 525586,
+   "check": [
+    "Error in face pyramids: 4 faces are incorrectly oriented.",
+    "Max skewness = 12.8757, 8 highly skew faces detected which may impair the quality of the results"
+   ],
+   "non_orthogonality": "64.9974",
+   "average": "8.22107",
+   "skewness": "12.8757",
+   "volume": "0.279203"
+  }
+ },
+ "surface": {
+  "raw": {
+   "triangles": 37436,
+   "pieces": 5,
+   "closed": false,
+   "volume": 0.28151926380781805,
+   "open_edges": 952,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 1036
+  },
+  "wrap": {
+   "exit": 0,
+   "seconds": 21.5,
+   "memory_GB": 0.31,
+   "triangles": 544228,
+   "pieces": 1,
+   "closed": true,
+   "volume": 0.2813257916778698,
+   "open_edges": 0,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 0
+  },
+  "even": {
+   "exit": 0,
+   "seconds": 15.8,
+   "memory_GB": 0.27,
+   "triangles": 24666,
+   "pieces": 1,
+   "closed": true,
+   "volume": 0.2805605876944322,
+   "open_edges": 0,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 0
+  }
+ },
+ "host": "Windows AMD64, 4 threads, 13 GB"
+}

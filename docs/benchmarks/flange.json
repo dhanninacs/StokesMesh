@@ -16,12 +16,12 @@
   },
   "poly-hexcore": {
    "exit": 0,
-   "seconds": 2.6,
-   "memory_GB": 0.1,
-   "cells": 48155,
+   "seconds": 4.6,
+   "memory_GB": 0.11,
+   "cells": 48475,
    "check": "OK",
    "non_orthogonality": "64.9998",
-   "average": "13.9231",
+   "average": "14.1599",
    "skewness": "3.48731",
    "volume": "1.56276e-05"
   },

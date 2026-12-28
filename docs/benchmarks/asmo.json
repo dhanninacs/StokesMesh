@@ -5,7 +5,7 @@
  "ways": {
   "hexcore": {
    "exit": 0,
-   "seconds": 3.7,
+   "seconds": 3.9,
    "memory_GB": 0.1,
    "cells": 163371,
    "check": "OK",
@@ -85,18 +85,18 @@
   },
   "poly-hexcore": {
    "exit": 0,
-   "seconds": 11.1,
-   "memory_GB": 0.14,
-   "cells": 67217,
+   "seconds": 9.3,
+   "memory_GB": 0.12,
+   "cells": 67992,
    "check": "OK",
-   "non_orthogonality": "69.6095",
-   "average": "14.2038",
-   "skewness": "2.68125",
+   "non_orthogonality": "65",
+   "average": "14.5029",
+   "skewness": "2.71525",
    "volume": "6.8762",
    "layers": [
     {
      "wall": "defaultFaces0004",
-     "faces": 3272,
+     "faces": 3295,
      "covered": 0.9992,
      "layers": 5,
      "fewest": 1,
@@ -111,28 +111,28 @@
     },
     {
      "wall": "defaultFaces0006",
-     "faces": 3646,
-     "covered": 0.9995,
-     "layers": 6,
-     "fewest": 3,
+     "faces": 3670,
+     "covered": 0.9997,
+     "layers": 5,
+     "fewest": 2,
      "most": 12,
-     "first": 0.001499996,
-     "total": 0.01137457,
+     "first": 0.001499992,
+     "total": 0.01133506,
      "bare_at": [
-      0.001598472,
-      -0.01291277,
-      0.01659394
+      0.001286784,
+      -0.001389581,
+      0.01813081
      ]
     },
     {
      "wall": "defaultFaces0007",
-     "faces": 394,
-     "covered": 0.8157,
+     "faces": 406,
+     "covered": 0.82,
      "layers": 5,
      "fewest": 1,
-     "most": 7,
-     "first": 0.0007496839,
-     "total": 0.005442804,
+     "most": 9,
+     "first": 0.0007489585,
+     "total": 0.005377811,
      "bare_at": [
       0.1196855,
       -0.1019501,
@@ -141,35 +141,39 @@
     },
     {
      "wall": "defaultFaces0008",
-     "faces": 182,
-     "covered": 1.0,
+     "faces": 183,
+     "covered": 0.9992,
      "layers": 5,
      "fewest": 4,
      "most": 7,
      "first": 0.0015,
-     "total": 0.01163093,
-     "bare_at": null
+     "total": 0.01162681,
+     "bare_at": [
+      0.81,
+      -0.1085026,
+      0.1060523
+     ]
     },
     {
      "wall": "defaultFaces0009",
-     "faces": 460,
-     "covered": 0.868,
+     "faces": 485,
+     "covered": 0.872,
      "layers": 5,
      "fewest": 1,
      "most": 12,
-     "first": 0.0007500303,
-     "total": 0.005550662,
+     "first": 0.0007499481,
+     "total": 0.005458765,
      "bare_at": [
-      0.7202138,
-      -0.1015579,
-      -0.02728046
+      0.7120828,
+      -0.09703521,
+      -0.0251404
      ]
     }
    ]
   },
   "cartesianMesh": {
    "exit": 0,
-   "seconds": 8.2,
+   "seconds": 7.7,
    "memory_GB": 0.09,
    "cells": 73280,
    "check": "OK",
@@ -249,7 +253,7 @@
   },
   "tutorial": {
    "exit": 0,
-   "seconds": 7.0,
+   "seconds": 7.1,
    "memory_GB": 0.09,
    "cells": 52164,
    "check": "OK",
@@ -272,7 +276,7 @@
   },
   "even": {
    "exit": 0,
-   "seconds": 3.2,
+   "seconds": 3.0,
    "memory_GB": 0.02,
    "triangles": 23566,
    "pieces": 1,

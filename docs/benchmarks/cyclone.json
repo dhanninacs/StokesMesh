@@ -1,0 +1,137 @@
+{
+ "case": "cyclone",
+ "what": "a dust cyclone, open at its inlet and outlets",
+ "from": "incompressibleDenseParticleFluid/cyclone",
+ "ways": {
+  "hexcore": {
+   "exit": 0,
+   "seconds": 2.4,
+   "memory_GB": 0.09,
+   "cells": 145290,
+   "check": "OK",
+   "non_orthogonality": "64.998",
+   "average": "17.4988",
+   "skewness": "2.90255",
+   "volume": "1.1468",
+   "layers": [
+    {
+     "wall": "walls",
+     "faces": 16004,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 3,
+     "most": 5,
+     "first": 0.0045,
+     "total": 0.03349268,
+     "bare_at": null
+    }
+   ]
+  },
+  "poly-hexcore": {
+   "exit": 0,
+   "seconds": 9.2,
+   "memory_GB": 0.1,
+   "cells": 62816,
+   "check": "OK",
+   "non_orthogonality": "64.9998",
+   "average": "14.7706",
+   "skewness": "2.95168",
+   "volume": "1.14701",
+   "layers": [
+    {
+     "wall": "walls",
+     "faces": 8476,
+     "covered": 0.9995,
+     "layers": 5,
+     "fewest": 2,
+     "most": 8,
+     "first": 0.004501225,
+     "total": 0.0355012,
+     "bare_at": [
+      0.1471074,
+      -0.02522732,
+      0.6059425
+     ]
+    }
+   ]
+  },
+  "cartesianMesh": {
+   "exit": 0,
+   "seconds": 3.5,
+   "memory_GB": 0.08,
+   "cells": 67829,
+   "check": "OK",
+   "non_orthogonality": "56.675",
+   "average": "7.7769",
+   "skewness": "3.18988",
+   "volume": "1.14684",
+   "layers": [
+    {
+     "wall": "walls",
+     "faces": 11627,
+     "covered": 0.9491,
+     "layers": 5,
+     "fewest": 1,
+     "most": 6,
+     "first": 0.003057541,
+     "total": 0.02210673,
+     "bare_at": [
+      0.4364927,
+      0.2845956,
+      1.0
+     ]
+    }
+   ]
+  },
+  "tutorial": {
+   "exit": 0,
+   "seconds": 8.8,
+   "memory_GB": 0.2,
+   "cells": 30819,
+   "check": "OK",
+   "non_orthogonality": "39.8905",
+   "average": "4.75677",
+   "skewness": "3.77394",
+   "volume": "1.14596"
+  }
+ },
+ "surface": {
+  "raw": {
+   "triangles": 670,
+   "pieces": 1,
+   "closed": false,
+   "volume": 1.1071848650016345,
+   "open_edges": 54,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 0
+  },
+  "clean": {
+   "exit": 0,
+   "seconds": 0.0,
+   "memory_GB": 0.01,
+   "triangles": 720,
+   "pieces": 1,
+   "closed": true,
+   "volume": 1.1477014771354346,
+   "open_edges": 0,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 0
+  },
+  "even": {
+   "exit": 0,
+   "seconds": 0.9,
+   "memory_GB": 0.02,
+   "triangles": 16004,
+   "pieces": 1,
+   "closed": true,
+   "volume": 1.1468009520905265,
+   "open_edges": 0,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 0
+  }
+ },
+ "host": "Windows AMD64, 4 threads, 13 GB"
+}

@@ -103,8 +103,8 @@
   },
   "poly-hexcore": {
    "exit": 0,
-   "seconds": 1.4,
-   "memory_GB": 0.05,
+   "seconds": 1.5,
+   "memory_GB": 0.06,
    "cells": 36805,
    "check": "OK",
    "non_orthogonality": "64.9612",
@@ -197,7 +197,7 @@
   },
   "cartesianMesh": {
    "exit": 0,
-   "seconds": 3.0,
+   "seconds": 3.1,
    "memory_GB": 0.07,
    "cells": 46920,
    "check": "OK",
@@ -287,7 +287,7 @@
   },
   "tutorial": {
    "exit": 0,
-   "seconds": 9.0,
+   "seconds": 9.1,
    "memory_GB": 0.09,
    "cells": 76538,
    "check": "OK",

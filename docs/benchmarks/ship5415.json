@@ -33,67 +33,65 @@
   },
   "poly-hexcore": {
    "exit": 0,
-   "seconds": 22.2,
-   "memory_GB": 0.35,
-   "cells": 174267,
-   "check": [
-    "Max skewness = 6.95244, 1 highly skew faces detected which may impair the quality of the results"
-   ],
-   "non_orthogonality": "65.2735",
-   "average": "13.8586",
-   "skewness": "6.95244",
+   "seconds": 26.0,
+   "memory_GB": 0.37,
+   "cells": 176947,
+   "check": "OK",
+   "non_orthogonality": "71.695",
+   "average": "14.4898",
+   "skewness": "3.29915",
    "volume": "4.72307e+10",
    "layers": [
     {
      "wall": "HULL",
-     "faces": 14413,
+     "faces": 14649,
      "covered": 0.9973,
      "layers": 5,
      "fewest": 1,
      "most": 7,
      "first": 4.500021,
-     "total": 36.41509,
+     "total": 34.57834,
      "bare_at": [
-      5733.196,
-      -223.4237,
-      411.1487
+      5733.453,
+      -222.531,
+      411.1566
      ]
     }
    ]
   },
   "cartesianMesh": {
    "exit": 0,
-   "seconds": 35.1,
-   "memory_GB": 0.39,
-   "improved_in": 3.4,
-   "cells": 328692,
+   "seconds": 38.9,
+   "memory_GB": 0.4,
+   "improved_in": 1.9,
+   "cells": 328372,
    "check": "OK",
-   "non_orthogonality": "65.0012",
-   "average": "7.80341",
-   "skewness": "3.6519",
+   "non_orthogonality": "64.999",
+   "average": "7.74178",
+   "skewness": "3.49995",
    "volume": "4.72302e+10",
    "layers": [
     {
      "wall": "HULL",
-     "faces": 44983,
-     "covered": 1.0,
+     "faces": 44919,
+     "covered": 0.9996,
      "layers": 5,
      "fewest": 1,
      "most": 7,
-     "first": 1.869891,
-     "total": 13.88486,
+     "first": 1.870568,
+     "total": 13.88965,
      "bare_at": [
-      635.5876,
-      -1.450433,
-      -28.12866
+      376.4554,
+      267.0318,
+      606.1148
      ]
     }
    ]
   },
   "tutorial": {
    "exit": 0,
-   "seconds": 17.6,
-   "memory_GB": 0.08,
+   "seconds": 17.8,
+   "memory_GB": 0.09,
    "cells": 36180,
    "check": "OK",
    "non_orthogonality": "76.5563",
@@ -115,7 +113,7 @@
   },
   "wrap": {
    "exit": 0,
-   "seconds": 14.7,
+   "seconds": 15.2,
    "memory_GB": 0.27,
    "triangles": 479432,
    "pieces": 2,
@@ -128,7 +126,7 @@
   },
   "even": {
    "exit": 0,
-   "seconds": 7.7,
+   "seconds": 7.8,
    "memory_GB": 0.23,
    "triangles": 38680,
    "pieces": 2,

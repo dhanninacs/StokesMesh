@@ -5,7 +5,7 @@
  "ways": {
   "hexcore": {
    "exit": 0,
-   "seconds": 4.4,
+   "seconds": 4.3,
    "memory_GB": 0.35,
    "cells": 386103,
    "check": "OK",
@@ -484,14 +484,14 @@
   },
   "poly-hexcore": {
    "exit": 0,
-   "seconds": 7.1,
+   "seconds": 13.0,
    "memory_GB": 0.35,
-   "cells": 165308,
+   "cells": 166307,
    "check": "OK",
-   "non_orthogonality": "64.9997",
-   "average": "14.0949",
-   "skewness": "2.35965",
-   "volume": "49724.9",
+   "non_orthogonality": "65",
+   "average": "14.3317",
+   "skewness": "2.41307",
+   "volume": "49724.8",
    "layers": [
     {
      "wall": "orifice01_S44",
@@ -701,13 +701,13 @@
     },
     {
      "wall": "tubes_S62",
-     "faces": 663,
-     "covered": 0.9997,
+     "faces": 668,
+     "covered": 0.9982,
      "layers": 5,
      "fewest": 4,
      "most": 7,
-     "first": 0.0752788,
-     "total": 0.5641489,
+     "first": 0.07527764,
+     "total": 0.5634366,
      "bare_at": [
       -4.57787,
       4.157197,
@@ -716,28 +716,28 @@
     },
     {
      "wall": "tubes_S63",
-     "faces": 773,
-     "covered": 0.9994,
+     "faces": 775,
+     "covered": 0.9988,
      "layers": 5,
      "fewest": 3,
      "most": 7,
      "first": 0.07514383,
-     "total": 0.5611838,
+     "total": 0.5611726,
      "bare_at": [
-      1.110788,
-      5.248364,
-      79.94863
+      3.239412,
+      3.321185,
+      79.88593
      ]
     },
     {
      "wall": "tubes_S64",
-     "faces": 724,
-     "covered": 0.9996,
+     "faces": 729,
+     "covered": 0.9982,
      "layers": 6,
      "fewest": 4,
      "most": 7,
-     "first": 0.07532778,
-     "total": 0.6604233,
+     "first": 0.07532458,
+     "total": 0.6590708,
      "bare_at": [
       -6.956421,
       -1.629718,
@@ -746,13 +746,13 @@
     },
     {
      "wall": "tubes_S65",
-     "faces": 694,
-     "covered": 0.9991,
+     "faces": 697,
+     "covered": 0.9984,
      "layers": 6,
      "fewest": 4,
      "most": 7,
      "first": 0.07531583,
-     "total": 0.6503146,
+     "total": 0.644205,
      "bare_at": [
       4.667918,
       -1.340248,
@@ -761,13 +761,13 @@
     },
     {
      "wall": "tubes_S66",
-     "faces": 794,
-     "covered": 0.9991,
+     "faces": 796,
+     "covered": 0.9984,
      "layers": 6,
      "fewest": 3,
      "most": 7,
-     "first": 0.0751687,
-     "total": 0.5610259,
+     "first": 0.07516869,
+     "total": 0.561021,
      "bare_at": [
       1.735799,
       -6.60064,
@@ -776,32 +776,32 @@
     },
     {
      "wall": "tubes_S67",
-     "faces": 883,
-     "covered": 0.9992,
+     "faces": 889,
+     "covered": 0.9984,
      "layers": 5,
      "fewest": 4,
      "most": 7,
-     "first": 0.07497945,
-     "total": 0.5602202,
+     "first": 0.07498236,
+     "total": 0.5601804,
      "bare_at": [
-      -3.936974,
-      -3.555173,
-      79.94792
+      -3.804594,
+      -6.90547,
+      79.95077
      ]
     },
     {
      "wall": "tubes_S68",
-     "faces": 914,
-     "covered": 0.9999,
+     "faces": 918,
+     "covered": 0.9989,
      "layers": 6,
      "fewest": 3,
      "most": 7,
-     "first": 0.07524019,
-     "total": 0.5616671,
+     "first": 0.07523984,
+     "total": 0.5615316,
      "bare_at": [
-      1.121892,
-      5.478871,
-      64.98343
+      1.39227,
+      4.196681,
+      50.17197
      ]
     },
     {
@@ -821,13 +821,13 @@
     },
     {
      "wall": "tubes_S70",
-     "faces": 779,
-     "covered": 0.9995,
+     "faces": 781,
+     "covered": 0.9988,
      "layers": 6,
      "fewest": 4,
      "most": 7,
      "first": 0.07534005,
-     "total": 0.6793279,
+     "total": 0.6799483,
      "bare_at": [
       -7.868543,
       -0.2956398,
@@ -842,7 +842,7 @@
      "fewest": 4,
      "most": 7,
      "first": 0.07534889,
-     "total": 0.6553827,
+     "total": 0.6555946,
      "bare_at": [
       7.877234,
       0.2762525,
@@ -851,13 +851,13 @@
     },
     {
      "wall": "tubes_S72",
-     "faces": 908,
-     "covered": 0.9995,
+     "faces": 910,
+     "covered": 0.9992,
      "layers": 6,
      "fewest": 3,
      "most": 7,
      "first": 0.07526694,
-     "total": 0.5617887,
+     "total": 0.5617742,
      "bare_at": [
       1.110666,
       -5.187444,
@@ -866,13 +866,13 @@
     },
     {
      "wall": "tubes_S73",
-     "faces": 1021,
-     "covered": 0.9996,
+     "faces": 1030,
+     "covered": 0.9976,
      "layers": 6,
-     "fewest": 4,
+     "fewest": 3,
      "most": 7,
      "first": 0.07517477,
-     "total": 0.5609363,
+     "total": 0.5609305,
      "bare_at": [
       -3.008993,
       -3.306519,
@@ -909,7 +909,7 @@
      "fewest": 5,
      "most": 7,
      "first": 0.1817303,
-     "total": 1.448822,
+     "total": 1.445218,
      "bare_at": [
       6.220131,
       -5.902853,
@@ -918,13 +918,13 @@
     },
     {
      "wall": "fixedWalls_S77",
-     "faces": 407,
-     "covered": 0.9994,
+     "faces": 427,
+     "covered": 0.9992,
      "layers": 5,
      "fewest": 3,
      "most": 7,
-     "first": 0.1351617,
-     "total": 0.7961789,
+     "first": 0.1333151,
+     "total": 0.7742208,
      "bare_at": [
       8.303356,
       1.414238,
@@ -961,7 +961,7 @@
      "fewest": 4,
      "most": 7,
      "first": 0.1815431,
-     "total": 1.347229,
+     "total": 1.347517,
      "bare_at": [
       -6.783331,
       -5.235686,
@@ -970,21 +970,25 @@
     },
     {
      "wall": "fixedWalls_S81",
-     "faces": 408,
-     "covered": 1.0,
+     "faces": 477,
+     "covered": 0.9794,
      "layers": 5,
-     "fewest": 4,
+     "fewest": 3,
      "most": 7,
-     "first": 0.1361428,
-     "total": 0.7964298,
-     "bare_at": null
+     "first": 0.1336283,
+     "total": 0.7875281,
+     "bare_at": [
+      0.3943733,
+      7.151908,
+      80.0
+     ]
     }
    ]
   },
   "cartesianMesh": {
    "exit": 0,
-   "seconds": 27.8,
-   "memory_GB": 0.38,
+   "seconds": 28.2,
+   "memory_GB": 0.37,
    "cells": 404842,
    "check": "OK",
    "non_orthogonality": "79.169",
@@ -1454,15 +1458,13 @@
   },
   "tutorial": {
    "exit": 0,
-   "seconds": 21.4,
-   "memory_GB": 0.24,
-   "cells": 239667,
-   "check": [
-    "Error in face pyramids: 1 faces are incorrectly oriented."
-   ],
+   "seconds": 23.6,
+   "memory_GB": 0.25,
+   "cells": 239664,
+   "check": "OK",
    "non_orthogonality": "77.387",
-   "average": "11.1228",
-   "skewness": "2.46245",
+   "average": "11.1191",
+   "skewness": "2.73108",
    "volume": "49723.4"
   }
  },
@@ -1479,7 +1481,7 @@
   },
   "even": {
    "exit": 0,
-   "seconds": 12.6,
+   "seconds": 12.8,
    "memory_GB": 0.04,
    "triangles": 44256,
    "pieces": 1,

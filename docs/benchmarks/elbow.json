@@ -111,13 +111,13 @@
   },
   "poly-hexcore": {
    "exit": 0,
-   "seconds": 2.9,
+   "seconds": 3.1,
    "memory_GB": 0.06,
-   "cells": 37403,
+   "cells": 37407,
    "check": "OK",
    "non_orthogonality": "65",
-   "average": "15.7681",
-   "skewness": "3.11591",
+   "average": "15.7756",
+   "skewness": "2.69233",
    "volume": "11891.5",
    "layers": [
     {
@@ -133,7 +133,7 @@
     },
     {
      "wall": "bendOuter_S76",
-     "faces": 437,
+     "faces": 439,
      "covered": 0.9811,
      "layers": 5,
      "fewest": 3,
@@ -141,9 +141,9 @@
      "first": 0.1499471,
      "total": 1.122319,
      "bare_at": [
-      2.618732,
-      -6.931851,
-      5.230175
+      2.947201,
+      -5.907646,
+      6.219255
      ]
     },
     {
@@ -200,25 +200,25 @@
     },
     {
      "wall": "fixedWalls_S81",
-     "faces": 1367,
-     "covered": 0.9949,
+     "faces": 1371,
+     "covered": 0.9952,
      "layers": 6,
-     "fewest": 4,
+     "fewest": 1,
      "most": 7,
-     "first": 0.1501778,
-     "total": 1.371123,
+     "first": 0.1501771,
+     "total": 1.369784,
      "bare_at": [
-      6.849353,
-      -0.1148265,
-      -6.751577
+      6.857689,
+      -0.1108183,
+      -6.749047
      ]
     }
    ]
   },
   "cartesianMesh": {
    "exit": 0,
-   "seconds": 4.4,
-   "memory_GB": 0.08,
+   "seconds": 4.5,
+   "memory_GB": 0.07,
    "cells": 56216,
    "check": "OK",
    "non_orthogonality": "82.1309",
@@ -311,7 +311,7 @@
   },
   "tutorial": {
    "exit": 0,
-   "seconds": 7.8,
+   "seconds": 7.9,
    "memory_GB": 0.12,
    "cells": 106079,
    "check": "OK",

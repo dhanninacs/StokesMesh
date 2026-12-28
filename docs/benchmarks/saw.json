@@ -5,7 +5,7 @@
  "ways": {
   "hexcore": {
    "exit": 0,
-   "seconds": 7.1,
+   "seconds": 7.3,
    "memory_GB": 0.14,
    "cells": 220958,
    "check": "OK",
@@ -66,24 +66,24 @@
   },
   "poly-hexcore": {
    "exit": 0,
-   "seconds": 14.6,
-   "memory_GB": 0.13,
-   "cells": 92017,
+   "seconds": 16.2,
+   "memory_GB": 0.15,
+   "cells": 92710,
    "check": "OK",
-   "non_orthogonality": "68.1691",
-   "average": "13.2185",
+   "non_orthogonality": "75.9663",
+   "average": "13.3821",
    "skewness": "3.38035",
-   "volume": "3456.26",
+   "volume": "3456.25",
    "layers": [
     {
      "wall": "patch",
-     "faces": 7414,
-     "covered": 0.9994,
+     "faces": 7465,
+     "covered": 0.9995,
      "layers": 5,
      "fewest": 1,
      "most": 12,
-     "first": 0.06001256,
-     "total": 0.4536395,
+     "first": 0.06001141,
+     "total": 0.452287,
      "bare_at": [
       -15.34576,
       0.1536888,
@@ -92,28 +92,28 @@
     },
     {
      "wall": "patch000",
-     "faces": 2563,
+     "faces": 2585,
      "covered": 0.9999,
      "layers": 5,
-     "fewest": 3,
+     "fewest": 4,
      "most": 13,
-     "first": 0.06000245,
-     "total": 0.4485355,
+     "first": 0.06000208,
+     "total": 0.4484906,
      "bare_at": [
-      -8.331254,
-      0.1026039,
-      58.60135
+      -6.74027,
+      4.217979,
+      53.99894
      ]
     },
     {
      "wall": "patch003",
-     "faces": 2588,
-     "covered": 0.9999,
+     "faces": 2596,
+     "covered": 0.9996,
      "layers": 5,
      "fewest": 3,
      "most": 7,
-     "first": 0.06004223,
-     "total": 0.4568056,
+     "first": 0.0600423,
+     "total": 0.456802,
      "bare_at": [
       -4.104877,
       1.396712,
@@ -122,46 +122,46 @@
     },
     {
      "wall": "patch006",
-     "faces": 16,
-     "covered": 0.739,
-     "layers": 5,
+     "faces": 14,
+     "covered": 0.7385,
+     "layers": 1,
      "fewest": 1,
      "most": 5,
-     "first": 0.01713835,
-     "total": 0.09977571,
+     "first": 0.01586237,
+     "total": 0.02758831,
      "bare_at": [
-      -17.44323,
-      5.661932,
-      47.38042
+      -17.01579,
+      6.310843,
+      47.36731
      ]
     }
    ]
   },
   "cartesianMesh": {
    "exit": 0,
-   "seconds": 7.5,
+   "seconds": 8.0,
    "memory_GB": 0.12,
-   "improved_in": 0.9,
-   "cells": 100903,
+   "improved_in": 0.4,
+   "cells": 100783,
    "check": "OK",
-   "non_orthogonality": "64.6618",
-   "average": "8.86826",
-   "skewness": "3.68671",
+   "non_orthogonality": "62.532",
+   "average": "8.80195",
+   "skewness": "3.47035",
    "volume": "3452.68",
    "layers": [
     {
      "wall": "patch",
-     "faces": 9568,
-     "covered": 1.0,
+     "faces": 9552,
+     "covered": 0.9996,
      "layers": 5,
-     "fewest": 2,
+     "fewest": 3,
      "most": 6,
-     "first": 0.0405617,
-     "total": 0.2932538,
+     "first": 0.04057525,
+     "total": 0.2933309,
      "bare_at": [
-      -6.950515,
-      0.1659931,
-      58.72395
+      -17.79652,
+      5.375307,
+      47.71385
      ]
     },
     {
@@ -192,32 +192,27 @@
     },
     {
      "wall": "patch006",
-     "faces": 22,
-     "covered": 0.7021,
-     "layers": 5,
-     "fewest": 1,
-     "most": 5,
-     "first": 0.005768826,
-     "total": 0.03959553,
-     "bare_at": [
-      -17.66972,
-      5.301887,
-      47.39312
-     ]
+     "faces": 6,
+     "covered": 0.0,
+     "layers": 0,
+     "fewest": 0,
+     "most": 0,
+     "first": 0.0,
+     "total": 0.0,
+     "bare_at": null
     }
    ]
   },
   "tutorial": {
    "exit": 0,
-   "seconds": 65.6,
-   "memory_GB": 0.59,
+   "seconds": 60.9,
+   "memory_GB": 0.6,
+   "improved_in": 1.5,
    "cells": 629085,
-   "check": [
-    "Max skewness = 5.33213, 1 highly skew faces detected which may impair the quality of the results"
-   ],
-   "non_orthogonality": "57.3859",
-   "average": "5.33975",
-   "skewness": "5.33213",
+   "check": "OK",
+   "non_orthogonality": "60.6791",
+   "average": "5.34001",
+   "skewness": "3.41718",
    "volume": "3456.36"
   }
  },

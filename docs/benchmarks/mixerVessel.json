@@ -1,0 +1,262 @@
+{
+ "case": "mixerVessel",
+ "what": "a stirred vessel: shaft, turbines, sparger and thin baffles run through each other",
+ "from": "incompressibleVoF/mixerVessel",
+ "ways": {
+  "hexcore": {
+   "exit": 0,
+   "seconds": 8.9,
+   "memory_GB": 0.44,
+   "cells": 438461,
+   "check": "OK",
+   "non_orthogonality": "64.9991",
+   "average": "21.7495",
+   "skewness": "3.33863",
+   "volume": "0.244791",
+   "layers": [
+    {
+     "wall": "vessel",
+     "faces": 11910,
+     "covered": 0.9992,
+     "layers": 5,
+     "fewest": 3,
+     "most": 5,
+     "first": 0.003000087,
+     "total": 0.02232296,
+     "bare_at": [
+      -0.02941453,
+      -0.004548948,
+      -0.1008962
+     ]
+    },
+    {
+     "wall": "shaftRotating",
+     "faces": 1067,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.002170764,
+     "total": 0.01077513,
+     "bare_at": null
+    },
+    {
+     "wall": "shaft",
+     "faces": 154,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.003047856,
+     "total": 0.02230526,
+     "bare_at": null
+    },
+    {
+     "wall": "stirrer",
+     "faces": 15839,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 2,
+     "most": 5,
+     "first": 0.0009,
+     "total": 0.00669744,
+     "bare_at": [
+      -0.02722972,
+      -0.02908848,
+      0.7043088
+     ]
+    }
+   ]
+  },
+  "poly-hexcore": {
+   "exit": 0,
+   "seconds": 29.4,
+   "memory_GB": 0.45,
+   "cells": 196136,
+   "check": "OK",
+   "non_orthogonality": "67.8023",
+   "average": "19.6719",
+   "skewness": "3.49353",
+   "volume": "0.244864",
+   "layers": [
+    {
+     "wall": "vessel",
+     "faces": 6559,
+     "covered": 0.9946,
+     "layers": 5,
+     "fewest": 3,
+     "most": 12,
+     "first": 0.003001059,
+     "total": 0.0224896,
+     "bare_at": [
+      -0.1150651,
+      -0.1251316,
+      1.293067
+     ]
+    },
+    {
+     "wall": "shaftRotating",
+     "faces": 760,
+     "covered": 0.993,
+     "layers": 5,
+     "fewest": 3,
+     "most": 8,
+     "first": 0.001962176,
+     "total": 0.01205397,
+     "bare_at": [
+      -0.02158727,
+      -0.008242587,
+      0.2824052
+     ]
+    },
+    {
+     "wall": "shaft",
+     "faces": 185,
+     "covered": 0.9968,
+     "layers": 5,
+     "fewest": 4,
+     "most": 7,
+     "first": 0.003039316,
+     "total": 0.02298907,
+     "bare_at": [
+      0.004454925,
+      0.02319042,
+      1.080121
+     ]
+    },
+    {
+     "wall": "stirrer",
+     "faces": 11132,
+     "covered": 0.9969,
+     "layers": 5,
+     "fewest": 2,
+     "most": 12,
+     "first": 0.0009,
+     "total": 0.006704706,
+     "bare_at": [
+      -0.01621987,
+      0.02081313,
+      0.06
+     ]
+    }
+   ]
+  },
+  "cartesianMesh": {
+   "exit": 0,
+   "seconds": 34.7,
+   "memory_GB": 0.65,
+   "cells": 240255,
+   "check": "OK",
+   "non_orthogonality": "85.4135",
+   "average": "10.9596",
+   "skewness": "3.4182",
+   "volume": "0.244687",
+   "layers": [
+    {
+     "wall": "shaft",
+     "faces": 224,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.001818905,
+     "total": 0.01350911,
+     "bare_at": null
+    },
+    {
+     "wall": "shaftRotating",
+     "faces": 2840,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 6,
+     "first": 0.0004251343,
+     "total": 0.003205357,
+     "bare_at": null
+    },
+    {
+     "wall": "stirrer",
+     "faces": 21079,
+     "covered": 0.9993,
+     "layers": 5,
+     "fewest": 1,
+     "most": 7,
+     "first": 0.0004588568,
+     "total": 0.003341108,
+     "bare_at": [
+      -0.02955406,
+      -0.02679581,
+      0.7078108
+     ]
+    },
+    {
+     "wall": "vessel",
+     "faces": 10292,
+     "covered": 0.9996,
+     "layers": 5,
+     "fewest": 3,
+     "most": 6,
+     "first": 0.001740128,
+     "total": 0.01290403,
+     "bare_at": [
+      0.005418539,
+      0.02683803,
+      1.100945
+     ]
+    }
+   ]
+  },
+  "tutorial": {
+   "exit": 0,
+   "seconds": 317.3,
+   "memory_GB": 3.18,
+   "cells": 1006267,
+   "check": [
+    "Max skewness = 5.23877, 12 highly skew faces detected which may impair the quality of the results"
+   ],
+   "non_orthogonality": "64.9997",
+   "average": "4.95602",
+   "skewness": "5.23877",
+   "volume": "0.24587"
+  }
+ },
+ "surface": {
+  "raw": {
+   "triangles": 9880,
+   "pieces": 20,
+   "closed": false,
+   "volume": 0.25378041959720404,
+   "open_edges": 240,
+   "crowded_edges": 36,
+   "turned_edges": 36,
+   "crossings": 1184
+  },
+  "wrap": {
+   "exit": 0,
+   "seconds": 44.0,
+   "memory_GB": 0.81,
+   "triangles": 1463404,
+   "pieces": 3,
+   "closed": true,
+   "volume": 0.24503282789972794,
+   "open_edges": 0,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 0
+  },
+  "even": {
+   "exit": 0,
+   "seconds": 30.1,
+   "memory_GB": 0.69,
+   "triangles": 41990,
+   "pieces": 3,
+   "closed": true,
+   "volume": 0.2447898852493034,
+   "open_edges": 0,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 0
+  }
+ },
+ "host": "Windows AMD64, 4 threads, 13 GB"
+}
