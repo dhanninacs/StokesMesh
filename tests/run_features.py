@@ -5,6 +5,7 @@
 """
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -868,6 +869,54 @@ def surface_made_even(b):
     assert found["closed"] and found["triangles"] > 500 and abs(found["volume"] - 3) < 1e-6
     r = b.mesh("from_even", "cartesianMesh", "even", "maxCellSize 0.1;")
     assert r["corners_missed"] == 0 and abs(r["volume_error_pct"]) < 0.01
+
+
+def said(case):
+    """What the mesher's log says about the finished mesh."""
+    return (case / "log.mesh").read_text(errors="replace").split("The mesh fills")[-1]
+
+
+@feature
+def log_says_what_helps(b):
+    """A tip the mesh does not reach is named, and the setting the log gives reaches it."""
+    size = "maxCellSize 0.06;"
+    short = b.mesh("tip_short", "cartesianMesh", "wedge", size)
+    log = said(short["case"])
+    assert short["volume_error_pct"] < -2 and "stops short of 2 points" in log, log[:500]
+    where = np.array(re.search(r"furthest is at \(([^)]*)\)", log)[1].split(), float)
+    corners = np.array(b.facts["wedge"]["corners"], float)
+    assert np.linalg.norm(corners - where, axis=1).min() < 1e-6, where
+    assert "keepCellsIntersectingBoundary" in log
+
+    full = b.mesh("tip_full", "cartesianMesh", "wedge", size + " keepCellsIntersectingBoundary yes;")
+    assert abs(full["volume_error_pct"]) < 0.05 and "What helps" not in said(full["case"])
+
+    rough = b.mesh("rough_said", "cartesianMesh", "gyroid", "maxCellSize 0.03;", marked=True, ok=False)
+    assert ("Faces checkMesh will complain about" in said(rough["case"])) == (not rough["ok"])
+
+
+@feature
+def ship_hull(b):
+    """The tutorial passes checkMesh, and uses no value that was never set: that stopped one run in four."""
+    case = b.work / "ship"
+    shutil.rmtree(case, ignore_errors=True)
+    here = Path(__file__).resolve().parent
+    shutil.copytree(here.parent / "tutorials/cartesianMesh/ship5415Octree", case)
+    unset = b.work / "unset_memory.so"
+    subprocess.run(["g++", "-O1", "-shared", "-fPIC", "-o", unset, here / "unset_memory.C"], check=True)
+    # At 75 degrees fewer edges are marked, and layers of no height arise at the ends
+    for angle, good in ((75, False), (45, True)):
+        shutil.rmtree(case / "constant/polyMesh", ignore_errors=True)
+        subprocess.run(
+            ["surfaceFeatureEdges", "5415Joined2.stl", "5415Joined3.ftr", "-angle", str(angle)], cwd=case, check=True, capture_output=True
+        )
+        with open(case / "log.mesh", "w") as out:
+            code = subprocess.run(
+                ["cartesianMesh"], cwd=case, stdout=out, stderr=subprocess.STDOUT, env={**os.environ, "LD_PRELOAD": str(unset.resolve())}
+            ).returncode
+        assert code == 0, f"{angle} degrees: exit {code}"
+    r = run_parts.check(case)
+    assert r["ok"] or not good, r["faults"]
 
 
 @feature

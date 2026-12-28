@@ -639,7 +639,7 @@ void meshOptimizer::optimizeBoundaryLayer(const bool addBufferLayer)
         const scalar blOptMaxAngleBefore =
             allowedNonOrth < 0.0 ? 0.0 : worstNonOrthogonality(mesh_);
 
-        const pointField blOptPointsBefore(mesh_.points());
+        const pointField blOptPointsBefore(mesh_.points().used());
 
         {
             labelHashSet diagBad;
@@ -652,7 +652,7 @@ void meshOptimizer::optimizeBoundaryLayer(const bool addBufferLayer)
                  << endl;
         }
 
-           const pointField blStagePointsBefore(mesh_.points());
+           const pointField blStagePointsBefore(mesh_.points().used());
         optimiser.optimiseLayer();
 
         {

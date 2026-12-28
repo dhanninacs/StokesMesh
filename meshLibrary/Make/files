@@ -211,6 +211,8 @@ $(polyMeshGenAddressing)/polyMeshGenAddressingPointFaces.C
 $(polyMeshGenAddressing)/polyMeshGenAddressingPointPoints.C
 $(polyMeshGenAddressing)/polyMeshGenAddressingParallelAddressing.C
 
+utilities/meshes/meshReport/meshReport.C
+
 $(polyMeshGenChecks)/polyMeshGenChecks.C
 $(polyMeshGenChecks)/polyMeshGenChecksGeometry.C
 $(polyMeshGenChecks)/polyMeshGenChecksTopology.C

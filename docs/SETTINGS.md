@@ -238,3 +238,19 @@ cfMesh-OpenFOAM13 did.
 The log ends with the part of the surface's volume that the mesh fills, and warns below 90 % or above 110 %. A passage
 narrower than a cell can cut a part in two, and only the larger piece is kept. `cellsAcrossGaps 2;` or
 `keepCellsIntersectingBoundary 1;` prevent that.
+
+Below 99 % it also says at how many points of the surface the mesh stops short by more than a cell, and where the
+furthest is. The tip of a narrow wedge is the usual place. `keepCellsIntersectingBoundary yes;` fills it: the test
+wedge goes from 97.5 % to 100.0 %, with the same good cells. In a lattice with passages one cell wide it brings the
+volume from 91.9 % to 99.6 %, but with more skewed faces; there `cellsAcrossGaps 5;` followed by `stokesmesh improve`
+passes `checkMesh`. Only `cartesianMesh` knows this setting.
+
+## Faces `checkMesh` will complain about
+
+The log counts the faces the wrong way round and those with a skewness above 4, and says where the worst is and which
+wall it is next to. In this order:
+
+1. `stokesmesh improve <case>` settles most of them.
+2. Look at the layers. Where layers end in the middle of a smooth wall, because the next patch has none, give both the
+   same, or ask for fewer. The ship hull tutorial had such a strip.
+3. Smaller cells at that place, in `objectRefinements`.

@@ -220,9 +220,9 @@ scalar boundaryLayerOptimisation::calculateThickness
     }
 
     //- check the height variation
-    const scalar tanVal = (retHeight - suggestedNeiHeight) / (magDv + VSMALL);
-
-    if( tanVal > relThicknessTol_ )
+    //- at a corner both hairs can start at the same point, so this must not
+    //- divide by the distance between them
+    if( (retHeight - suggestedNeiHeight) > (relThicknessTol_ * magDv) )
     {
         retHeight = suggestedNeiHeight + relThicknessTol_ * magDv;
 
