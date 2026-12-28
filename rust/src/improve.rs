@@ -405,8 +405,8 @@ impl<'a> Near<'a> {
             let mut best = (cost, here);
             for d in WAYS {
                 let mut q = add(here, mul(d, step));
-                if let Hold::Slides(triangles) = hold {
-                    q = nearest_of(triangles, q);
+                if let Hold::Slides(wall) = hold {
+                    q = wall.to(q);
                 }
                 let less = |c: Cost, than: Cost| c.0 < than.0 || (c.0 == than.0 && c.1 < than.1 * (1.0 - 1e-3));
                 let c = self.cost(q, best.0);
@@ -431,9 +431,40 @@ impl<'a> Near<'a> {
 /// Where a point on the boundary may go.
 enum Hold {
     Free,
-    /// On the surface given by these triangles.
-    Slides(Vec<[V3; 3]>),
+    /// Along the wall it is on.
+    Slides(Wall),
     Fixed,
+}
+
+/// The wall round one of its points.
+struct Wall {
+    /// The corners of its triangles, each with the wall's normal there.
+    triangles: Vec<[(V3, V3); 3]>,
+    from: V3,
+    /// How far the point may go. On a curved wall not far, or the faces it leaves behind grow and cut off more of the curve.
+    most: f64,
+}
+
+impl Wall {
+    /// The nearest place on the wall to `p`, with the triangles bent between their corners. Halfway between where the planes
+    /// at the corners have it and where the flat triangle has it (Boubekeur and Alexa's Phong tessellation, 2008): exact to
+    /// the second order, so a point that slides along a ball stays on the ball.
+    fn to(&self, p: V3) -> V3 {
+        let far = dist(p, self.from);
+        let p = if far > self.most { add(self.from, mul(sub(p, self.from), self.most / far)) } else { p };
+        let flat = self.triangles.iter().map(|t| (t, nearest_on(&t.map(|c| c.0), p)));
+        let Some((t, q)) = flat.min_by(|a, b| dist(a.1, p).total_cmp(&dist(b.1, p))) else { return p };
+        let [a, b, c] = t.map(|x| x.0);
+        let n = cross(sub(b, a), sub(c, a));
+        let all = dot(n, n);
+        if all <= 0.0 {
+            return q;
+        }
+        let share = [(b, c), (c, a), (a, b)].map(|(x, y)| dot(cross(sub(x, q), sub(y, q)), n) / all);
+        let lift = (0..3).fold([0.0; 3], |s, k| add(s, mul(t[k].1, share[k] * dot(sub(t[k].0, q), t[k].1))));
+        // Flat walls stay flat to the last digit
+        if norm(lift) < 1e-9 * all.sqrt().sqrt() { q } else { add(q, mul(lift, 0.5)) }
+    }
 }
 
 pub fn nearest_on(triangle: &[V3; 3], p: V3) -> V3 {
@@ -468,10 +499,6 @@ pub fn nearest_on(triangle: &[V3; 3], p: V3) -> V3 {
     }
     let k = 1.0 / (va + vb + vc);
     add(a, add(mul(ab, vb * k), mul(ac, vc * k)))
-}
-
-pub fn nearest_of(triangles: &[[V3; 3]], p: V3) -> V3 {
-    triangles.iter().map(|t| nearest_on(t, p)).min_by(|a, b| dist(*a, p).total_cmp(&dist(*b, p))).unwrap_or(p)
 }
 
 /// The faces on the boundary round each of its points.
@@ -509,16 +536,27 @@ impl Rim {
         }
         let mut triangles = vec![];
         for f in ring {
+            let own = unit(g.face_area[f as usize]);
             let f = &mesh.faces[f as usize];
-            let at = |i: usize| mesh.points[f[i % f.len()] as usize];
+            // The normal at a corner is that of the faces there which go on smoothly from this one
+            let at = |i: usize| {
+                let p = f[i % f.len()];
+                let round = on[&p].iter().filter(|f| mesh.patch_of(**f as usize) == patch).map(|f| g.face_area[*f as usize]);
+                let normal = round.filter(|a| dot(unit(*a), own) > 0.9).fold([0.0; 3], add);
+                (mesh.points[p as usize], if norm(normal) > 0.0 { unit(normal) } else { own })
+            };
             if f.len() == 3 {
                 triangles.push([at(0), at(1), at(2)]);
             } else {
-                let m = mean((0..f.len()).map(at));
+                let m = (mean((0..f.len()).map(|i| at(i).0)), own);
                 triangles.extend((0..f.len()).map(|i| [at(i), at(i + 1), m]));
             }
         }
-        Hold::Slides(triangles)
+        let from = mesh.points[p as usize];
+        let curved = triangles.iter().flatten().any(|c| dot(c.1, n) < 1.0 - 1e-6);
+        let own = || faces.iter().flat_map(|f| &mesh.faces[*f as usize]).filter(|q| **q != p);
+        let beside = own().map(|q| dist(mesh.points[*q as usize], from)).sum::<f64>() / own().count().max(1) as f64;
+        Hold::Slides(Wall { triangles, from, most: if curved { 0.4 * beside } else { f64::MAX } })
     }
 }
 

@@ -550,7 +550,7 @@ fn a_sheet_gets_a_thickness() {
 #[test]
 fn triangles_are_made_even() {
     let s = skin(1);
-    let wish = remesh::Wish { length: 0.12, angle: 30.0, turn: 0.0, shortest: 0.01, passes: 6, on: vec![], growth: 0.3, finer: Default::default(), same: None };
+    let wish = remesh::Wish { length: 0.12, angle: 30.0, turn: 0.0, shortest: 0.01, gap: 0.25, passes: 6, on: vec![], growth: 0.3, finer: Default::default(), same: None };
     let r = remesh::remesh(&s, &wish).unwrap();
     closed(&r);
     assert!((r.volume() - 1.0).abs() < 1e-9, "volume {}", r.volume());
@@ -1014,7 +1014,7 @@ fn binary_faces_written_one_by_one_are_read() {
 }
 
 fn wish(length: f64) -> remesh::Wish {
-    remesh::Wish { length, angle: 30.0, turn: 0.0, shortest: 0.1 * length, passes: 5, on: vec![], growth: 0.3, finer: Default::default(), same: None }
+    remesh::Wish { length, angle: 30.0, turn: 0.0, shortest: 0.1 * length, gap: 0.25, passes: 5, on: vec![], growth: 0.3, finer: Default::default(), same: None }
 }
 
 /// Six tetrahedra in each cube of a grid, all the same way round, and the outside of it all.
@@ -1283,7 +1283,7 @@ fn slivers_are_not_cut_into_thousands_of_points() {
     s.solid = vec![0; s.triangles.len()];
     let tree = Tree::new(&s);
     let mut w = remesh::Work::new(&s, 30.0);
-    let lines = w.kept.iter().map(|(a, b)| [*a, *b].map(|p| s.points[p as usize])).collect();
+    let lines = w.lines();
     let guide = remesh::Guide::new(&tree, lines, 0.2, |_| 0.2);
     guide.pass(&mut w, &Default::default());
     // Four million before the short edges went between rounds of cutting; points that went are counted here too
@@ -1650,7 +1650,7 @@ fn longer_edges_on_an_opening_grow_from_its_rim() {
     }
     for long in [2e-3, 3e-3, 6e-3] {
         let on = vec![(1, long), (2, long)];
-        let wish = remesh::Wish { length: 1e-3, angle: 30.0, turn: 0.0, shortest: 1e-4, passes: 6, on, growth: 0.3, finer: Default::default(), same: None };
+        let wish = remesh::Wish { length: 1e-3, angle: 30.0, turn: 0.0, shortest: 1e-4, gap: 0.25, passes: 6, on, growth: 0.3, finer: Default::default(), same: None };
         let new = remesh::remesh(&s, &wish).unwrap();
         assert!(new.edges().values().all(|l| l.len() == 2));
         for t in (0..new.triangles.len()).filter(|t| new.solid[*t] == 0) {

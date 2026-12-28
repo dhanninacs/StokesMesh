@@ -7,7 +7,7 @@ use crate::sizes::Sizes;
 use crate::surface::*;
 use crate::twins::{self, On, Twins};
 use crate::vec3::*;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Clone, Copy, PartialEq, PartialOrd, Debug)]
 pub enum Hold {
@@ -27,6 +27,12 @@ pub struct Work {
     /// Kept edges, lower point first.
     pub kept: BTreeSet<(u32, u32)>,
     pub twins: Option<Twins>,
+}
+
+/// A kept edge, and the sum of the ways its walls face.
+pub struct Line {
+    ends: [V3; 2],
+    faces: V3,
 }
 
 fn pair(a: u32, b: u32) -> (u32, u32) {
@@ -95,6 +101,24 @@ impl Work {
     pub fn normal(&self, t: [u32; 3]) -> V3 {
         let [a, b, c] = t.map(|i| self.points[i as usize]);
         cross(sub(b, a), sub(c, a))
+    }
+    /// The kept edges as they are, to slide along.
+    pub fn lines(&self) -> Vec<Line> {
+        let line = |(a, b): &(u32, u32)| Line {
+            ends: [*a, *b].map(|p| self.points[p as usize]),
+            faces: self.on_edge(*a, *b).iter().fold([0.0; 3], |n, t| add(n, unit(self.normal(self.triangles[*t as usize])))),
+        };
+        self.kept.iter().map(line).collect()
+    }
+    /// The ways the walls at a point face, together: each by the share it has of the angle round the point.
+    fn faces(&self, p: u32) -> V3 {
+        self.around[p as usize].iter().fold([0.0; 3], |n, t| {
+            let t = self.triangles[*t as usize];
+            let k = t.iter().position(|q| *q == p).unwrap();
+            let [u, v] = [1, 2].map(|i| sub(self.points[t[(k + i) % 3] as usize], self.points[p as usize]));
+            let angle = norm(cross(u, v)).atan2(dot(u, v));
+            add(n, mul(unit(self.normal(t)), angle / std::f64::consts::PI))
+        })
     }
     fn longest(&self, t: [u32; 3]) -> f64 {
         let [a, b, c] = t.map(|i| self.points[i as usize]);
@@ -250,6 +274,9 @@ pub struct Wish {
     /// Shorter edges where the surface bends: degrees it may turn along one. Zero to have one length everywhere.
     pub turn: f64,
     pub shortest: f64,
+    /// Shorter edges where a curved wall is close to another: how much of the room between them a flat triangle may cut off.
+    /// Zero to leave such places alone.
+    pub gap: f64,
     pub passes: usize,
     /// Another length on these solids, by number. A shorter one grows by `growth` times the distance away from them; a
     /// longer one is reached that way too, from the length of the solids beside it.
@@ -264,16 +291,16 @@ pub struct Wish {
 /// What a surface that is being changed has to follow: the one it was made from, its kept edges and the lengths wanted.
 pub struct Guide<'a> {
     tree: &'a Tree<'a>,
-    to_line: Box<dyn Fn(V3) -> V3 + Sync + 'a>,
+    to_line: Box<dyn Fn(V3, V3) -> V3 + Sync + 'a>,
     length_at: Box<dyn Fn(V3) -> f64 + Sync + 'a>,
 }
 
 /// The nearest place on a set of lines, from places not much further away than `reach`.
-fn along<'a>(lines: Vec<[V3; 2]>, reach: f64) -> Box<dyn Fn(V3) -> V3 + Sync + 'a> {
+fn along<'a>(lines: Vec<Line>, reach: f64) -> Box<dyn Fn(V3, V3) -> V3 + Sync + 'a> {
     let mut line_box: HashMap<[i64; 3], Vec<usize>> = HashMap::new();
     let cell = 2.0 * reach;
     let at = move |p: V3| p.map(|x| (x / cell).floor() as i64);
-    for (i, [a, b]) in lines.iter().enumerate() {
+    for (i, Line { ends: [a, b], .. }) in lines.iter().enumerate() {
         let steps = (dist(*a, *b) / (0.5 * cell)).ceil().max(1.0) as usize;
         for k in 0..=steps {
             let list = line_box.entry(at(add(*a, mul(sub(*b, *a), k as f64 / steps as f64)))).or_default();
@@ -282,26 +309,114 @@ fn along<'a>(lines: Vec<[V3; 2]>, reach: f64) -> Box<dyn Fn(V3) -> V3 + Sync + '
             }
         }
     }
-    Box::new(move |p: V3| -> V3 {
+    Box::new(move |p: V3, faces: V3| -> V3 {
         let c = at(p);
-        let mut best = (f64::MAX, p);
+        // One that has walls facing the same ways goes before a nearer one that has not
+        let mut best = (false, f64::MAX, p);
         for x in -1..=1 {
             for y in -1..=1 {
                 for z in -1..=1 {
                     for i in line_box.get(&[c[0] + x, c[1] + y, c[2] + z]).into_iter().flatten() {
-                        let [a, b] = lines[*i];
+                        let [a, b] = lines[*i].ends;
                         let d = sub(b, a);
                         let s = (dot(sub(p, a), d) / dot(d, d).max(1e-300)).clamp(0.0, 1.0);
                         let q = add(a, mul(d, s));
-                        if dist(p, q) < best.0 {
-                            best = (dist(p, q), q);
+                        let (n, m) = (lines[*i].faces, faces);
+                        let same = norm(n) < 0.2 || norm(m) < 0.2 || dot(unit(n), unit(m)) > 0.3;
+                        if (same, best.1) > (best.0, dist(p, q)) {
+                            best = (same, dist(p, q), q);
                         }
                     }
                 }
             }
         }
-        best.1
+        best.2
     })
+}
+
+/// Where a curved wall bulges towards another one close by, the length its triangles need to stay clear of it, on both
+/// walls. In groups of about the same length, each a surface of triangles without size at the places.
+fn tight(surface: &Surface, tree: &Tree, bend: &[f64], wish: &Wish) -> Vec<(Surface, f64)> {
+    // An edge of length l on a radius r cuts off l^2 / 8r
+    let needs = |bend: f64, room: f64| (8.0 * wish.gap * room / bend).sqrt();
+    // How much a triangle's wall bends, above zero when its middle is on the side its normal points away from
+    let bends = |t: usize| -> f64 {
+        let (corners, n) = (surface.corners(t), unit(surface.area(t)));
+        let most = surface.triangles[t].iter().map(|p| bend[*p as usize]).fold(0.0, f64::max);
+        let round = tree.in_box(
+            std::array::from_fn(|k| corners.iter().map(|c| c[k]).fold(f64::MAX, f64::min)),
+            std::array::from_fn(|k| corners.iter().map(|c| c[k]).fold(f64::MIN, f64::max)),
+        );
+        // Its neighbours are below its plane on a wall that bends away from the normal
+        let below: f64 = round
+            .iter()
+            .filter(|o| surface.triangles[**o as usize].iter().any(|p| surface.triangles[t].contains(p)))
+            .filter(|o| dot(unit(surface.area(**o as usize)), n) > 0.7)
+            .flat_map(|o| surface.corners(*o as usize))
+            .map(|q| dot(sub(corners[0], q), n))
+            .sum();
+        if below >= 0.0 { most } else { -most }
+    };
+    let found = par::map(surface.triangles.len(), |t| {
+        let most = surface.triangles[t].iter().map(|p| bend[*p as usize]).fold(0.0, f64::max);
+        // Further away than this, triangles of the length asked for do no harm
+        let reach = most * wish.length * wish.length / (8.0 * wish.gap);
+        if reach <= 0.0 {
+            return vec![];
+        }
+        let ([a, b, c], n) = (surface.corners(t), unit(surface.area(t)));
+        let mine = bends(t);
+        let look = |p: V3| {
+            let mut least = f64::MAX;
+            for side in [1.0, -1.0] {
+                let start = add(p, mul(n, side * 1e-6 * wish.length));
+                let Some((far, other)) = tree.first_between(start, add(p, mul(n, side * reach))) else { continue };
+                if dot(unit(surface.area(other as usize)), n) > -0.7 {
+                    continue;
+                }
+                // Triangles cut off the outside of a bend. Its own does so towards the room when that is the inside; the
+                // other wall faces this one, so for it the same holds
+                let (mine, other) = (-side * mine, bends(other as usize));
+                let other = if side > 0.0 { -other } else { other };
+                if mine.max(other) > 0.0 {
+                    least = least.min(needs(mine.abs().max(other.abs()), far * reach));
+                }
+            }
+            least.max(wish.shortest)
+        };
+        // Places all over the triangle, near enough to each other for the length found
+        let long = dist(a, b).max(dist(b, c)).max(dist(c, a));
+        let mut parts = 1;
+        loop {
+            let mut out = vec![];
+            for i in 0..=parts {
+                for j in 0..=parts - i {
+                    let (u, v) = (i as f64 / parts as f64, j as f64 / parts as f64);
+                    // A little inside, or a place on an edge looks past the wall across
+                    let (u, v) = (0.01 + 0.97 * u, 0.01 + 0.97 * v);
+                    let p = add(a, add(mul(sub(b, a), u), mul(sub(c, a), v)));
+                    let l = look(p);
+                    if l < wish.length {
+                        out.push((p, l));
+                    }
+                }
+            }
+            let least = out.iter().map(|x| x.1).fold(wish.length, f64::min);
+            if long <= 2.0 * least * parts as f64 || parts >= 256 {
+                return out;
+            }
+            parts = ((long / (2.0 * least)).ceil() as usize).clamp(parts + 1, 256);
+        }
+    });
+    let mut groups: BTreeMap<i32, (Surface, f64)> = BTreeMap::new();
+    for (p, l) in found.into_iter().flatten() {
+        let (s, least) = groups.entry((l.ln() / 1.2f64.ln()).floor() as i32).or_insert((Surface::default(), l));
+        s.triangles.push([s.points.len() as u32; 3]);
+        s.solid.push(0);
+        s.points.push(p);
+        *least = least.min(l);
+    }
+    groups.into_values().collect()
 }
 
 fn trees(list: &[(Surface, f64)]) -> Vec<(Tree<'_>, f64)> {
@@ -323,7 +438,7 @@ pub fn remesh(surface: &Surface, wish: &Wish) -> Result<Surface> {
         w.tie(twins::find(surface, a, b)?);
     }
     // Kept edges as they were, to slide along
-    let lines: Vec<[V3; 2]> = w.kept.iter().map(|(a, b)| [*a, *b].map(|p| surface.points[p as usize])).collect();
+    let lines = w.lines();
     let only = |mine: &dyn Fn(usize) -> bool| {
         let mut part = surface.clone();
         part.triangles = (0..surface.triangles.len()).filter(|t| mine(*t)).map(|t| surface.triangles[t]).collect();
@@ -355,6 +470,8 @@ pub fn remesh(surface: &Surface, wish: &Wish) -> Result<Surface> {
             (only(&|t| surface.solid[t] == *s), *length, beside)
         })
         .collect();
+    let close = if wish.gap > 0.0 { tight(surface, &tree, &bend, wish) } else { vec![] };
+    let close = trees(&close);
     let near = trees(&shorter);
     let far: Vec<(Tree, f64, Vec<(Tree, f64)>)> = longer.iter().map(|(s, l, b)| (Tree::new(s), *l, trees(b))).collect();
     // Length wanted at a place, from how the surface bends there, growing slowly away from tight bends
@@ -388,6 +505,7 @@ pub fn remesh(surface: &Surface, wish: &Wish) -> Result<Surface> {
         let long = far.iter().filter(|(tree, on, _)| tree.nearest(p, 1e-6 * on).is_some());
         let long = long.map(|(_, on, beside)| grown(beside, *on)).fold(f64::MAX, f64::min);
         let mut l = grown(&near, if long < f64::MAX { long } else { wish.length }).min(wish.finer.at(p));
+        l = grown(&close, l);
         for x in -1..=1 {
             for y in -1..=1 {
                 for z in -1..=1 {
@@ -408,7 +526,7 @@ pub fn remesh(surface: &Surface, wish: &Wish) -> Result<Surface> {
 }
 
 impl<'a> Guide<'a> {
-    pub fn new(tree: &'a Tree<'a>, lines: Vec<[V3; 2]>, reach: f64, length_at: impl Fn(V3) -> f64 + Sync + 'a) -> Guide<'a> {
+    pub fn new(tree: &'a Tree<'a>, lines: Vec<Line>, reach: f64, length_at: impl Fn(V3) -> f64 + Sync + 'a) -> Guide<'a> {
         Guide { tree, to_line: along(lines, reach), length_at: Box::new(length_at) }
     }
 
@@ -558,12 +676,12 @@ impl<'a> Guide<'a> {
             if now.hold[i] == Hold::Edge {
                 let two: Vec<V3> =
                     near.iter().filter(|q| now.kept.contains(&pair(p, **q))).map(|q| old[*q as usize]).collect();
-                return (two.len() == 2).then(|| to_line(add(mul(old[i], 0.5), mul(mean(two), 0.5))));
+                return (two.len() == 2).then(|| to_line(add(mul(old[i], 0.5), mul(mean(two), 0.5)), now.faces(p)));
             }
             let n = unit(now.around[i].iter().fold([0.0; 3], |n, t| add(n, now.normal(now.triangles[*t as usize]))));
             let d = sub(mean(near.iter().map(|q| old[*q as usize])), old[i]);
             let q = add(old[i], mul(sub(d, mul(n, dot(n, d))), 0.7));
-            Some(tree.nearest(q, f64::MAX).map_or(q, |x| x.1))
+            Some(tree.nearest_facing(q, n).map_or(q, |x| x.1))
         });
         for (i, new) in new.into_iter().enumerate() {
             let Some(new) = new else { continue };
