@@ -5,6 +5,7 @@ use super::{fill_from, grow, only_surface, par, Wish};
 use crate::couple;
 use crate::mesh::Result;
 use crate::remesh::{self, Work};
+use crate::sizes::Sizes;
 use crate::skin;
 use crate::surface::*;
 use crate::vec3::*;
@@ -234,6 +235,8 @@ pub struct Order<'a> {
     pub triangles: remesh::Wish,
     /// Lengths on solids: `solid` in every body that has one so named, or `body/solid`.
     pub on: Vec<(String, f64)>,
+    /// Places with smaller cells, as `Sizes::add` takes them.
+    pub finer: Vec<(String, f64)>,
     pub only_surface: bool,
 }
 
@@ -254,17 +257,24 @@ pub fn mesh(case: &Path, order: &Order, wish: impl Fn(&str, &Surface, &[bool]) -
         bodies.push(Surface::read(&case.join(format!("constant/geometry/body_{name}.stl")))?);
     }
     let mut joined = join(&order.names, &bodies, 0.1 * order.triangles.length)?;
+    // The other side's name of a shared wall is as good as this side's
+    let is = |s: &Sheet, name: &str| {
+        let (own, other) = (order.names[s.body], s.behind.map(|j| order.names[j]));
+        named(own, &s.name, name) || other.is_some_and(|o| named(o, &format!("{o}_to_{own}"), name))
+    };
     let mut lengths = order.triangles.on.clone();
     for (name, length) in &order.on {
         let own = joined.sheets.iter().enumerate();
-        // The other side's name of a shared wall is as good as this side's
-        let is = |s: &Sheet| {
-            let (own, other) = (order.names[s.body], s.behind.map(|j| order.names[j]));
-            named(own, &s.name, name) || other.is_some_and(|o| named(o, &format!("{o}_to_{own}"), name))
-        };
-        lengths.extend(own.filter(|(_, s)| is(s)).map(|(i, _)| (i as u32, *length)));
+        lengths.extend(own.filter(|(_, s)| is(s, name)).map(|(i, _)| (i as u32, *length)));
     }
-    let even = remesh::remesh(&joined.surface, &remesh::Wish { on: lengths, ..order.triangles.clone() });
+    let mut finer = Sizes::new(order.triangles.growth);
+    for (text, size) in &order.finer {
+        if !finer.add(text, *size, &joined.surface, |s, name| is(&joined.sheets[s as usize], name))? {
+            return Err(format!("--finer {text}: there is no solid of that name"));
+        }
+    }
+    let triangles = remesh::Wish { on: lengths, finer: finer.clone(), ..order.triangles.clone() };
+    let even = remesh::remesh(&joined.surface, &triangles);
     let (even, folds) = skin::unfold(&even);
     joined.surface = even;
     // To be looked at: every wall by the names it has
@@ -279,7 +289,7 @@ pub fn mesh(case: &Path, order: &Order, wish: impl Fn(&str, &Surface, &[bool]) -
     let mut ends = HashSet::new();
     for (i, name) in order.names.iter().enumerate() {
         let (shell, shared) = joined.shell(i, &order.names);
-        let own = wish(name, &shell, &shared)?;
+        let own = Wish { finer: finer.clone(), ..wish(name, &shell, &shared)? };
         if order.only_surface {
             only_surface(&shell, &own.kinds).write_to(&couple::region(case, name)?.join("polyMesh"))?;
             continue;

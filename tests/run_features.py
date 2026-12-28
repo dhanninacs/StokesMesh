@@ -1022,6 +1022,63 @@ def filled_up_to_a_square_box(b):
 
 
 @feature
+def filled_finer_in_places(b):
+    """Smaller cells in a wake, a box, a cylinder, a ball and near a body, in every kind of fill."""
+    low, high = (-4.0, -3.0, -3.0), (8.0, 3.2, 3.0)
+    sides = box(low, high)[0]
+    write(b.parts / "ball_in_box.stl", sides | {"body": inside_out(ball(np.zeros(3), 0.5, 24))})
+    size = 0.16
+    places = {
+        "cone:0.6,0,0,4.4,0,0,0.5,0.9": lambda p: (
+            (p[:, 0] > 0.6) & (p[:, 0] < 4.4) & (np.hypot(p[:, 1], p[:, 2]) < 0.5 + 0.4 * (p[:, 0] - 0.6) / 3.8)
+        ),
+        "box:-3,-2,-2,-2,-1,-1": lambda p: np.all((p > (-3, -2, -2)) & (p < (-2, -1, -1)), axis=1),
+        "cylinder:-3,1.5,-1,-3,1.5,1,0.5": lambda p: (abs(p[:, 2]) < 1) & (np.hypot(p[:, 0] + 3, p[:, 1] - 1.5) < 0.5),
+        "ball:6,1.5,1.2,0.7": lambda p: np.linalg.norm(p - (6, 1.5, 1.2), axis=1) < 0.7,
+        "near:body,0.4": lambda p: np.linalg.norm(p, axis=1) < 0.9,
+    }
+    finer = [w for place in places for w in ("--finer", place, size)]
+    case = b.work / "finer"
+    shutil.rmtree(case, ignore_errors=True)
+    run_parts.prepare(case)
+    run_tool("surface-remesh", b.parts / "ball_in_box.stl", "--length", 0.8, "--on", "body", 0.12, *finer, "-o", case / "s.stl")
+    # The volume of a cell whose edges are as long as one; of a polyhedron round a point of such tetrahedra
+    for way, of_one in (("tetrahedra", 0.118), ("hexcore", 1.0), ("polyhedra", 0.65), ("poly-hexcore", 1.0)):
+        words = ("fill", case, "--surface", case / "s.stl", "--with", way, "--largest", 0.8, *finer)
+        run_tool(*words, *(("--square", ",".join(sides)) if way == "poly-hexcore" else ()))
+        r = run_parts.check(case)
+        assert r["ok"], f"{way}: {r['faults']}"
+        middle, volume = cells(case)
+        elsewhere = np.ones(len(volume), bool)
+        found = []
+        for place, inside in places.items():
+            own = inside(middle)
+            elsewhere &= ~own
+            # As much room as cells of the size asked for would take, or less
+            found.append((volume[own].mean() / of_one) ** (1 / 3) / size)
+            assert 0.4 < found[-1] < 1.15, f"{way}: cells of {found[-1]:.2f} times the size in {place}"
+        assert volume[elsewhere].max() > 0.05, "the whole mesh became fine"
+        print(f"  {way}: {r['cells']} cells, sizes {np.round(found, 2)} of those asked for")
+
+    # Several bodies: finer near the wall between two of them, on both sides of it
+    count = {}
+    for more in ((), ("--finer", "near:chip/chip_to_air,0.05", 0.04)):
+        case = b.work / "finer_bodies"
+        shutil.rmtree(case, ignore_errors=True)
+        run_parts.prepare(case)
+        (case / "constant/geometry").mkdir(parents=True, exist_ok=True)
+        for name in ("air", "chip", "heater"):
+            shutil.copy(b.parts / f"{name}.stl", case / f"constant/geometry/body_{name}.stl")
+        said = run_tool("fill-bodies", case, "--regions", "air,chip,heater", "--length", 0.1, "--with", "polyhedra", *more)
+        assert said.count(" match\n") == 2 and run_parts.check(case)["ok"], said
+        for name in ("air", "chip"):
+            log = subprocess.run(["checkMesh", "-region", name], cwd=case, capture_output=True, text=True).stdout
+            count.setdefault(name, []).append(int(re.search(r"cells: +(\d+)", log)[1]))
+    print(f"  cells of the bodies before and after: {count}")
+    assert all(after > 1.5 * before for before, after in count.values()), count
+
+
+@feature
 def body_put_into_another_mesh(b):
     """A ball with layers in a small box of its own, put into a block mesh twice, the second time turned."""
     outside = {"outside": [t for f in box((-1, -1, -1), (1, 1, 1))[0].values() for t in f]}

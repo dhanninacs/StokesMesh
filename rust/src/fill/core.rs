@@ -4,6 +4,7 @@
 
 use super::assemble::{Parts, PATCH};
 use super::par;
+use crate::sizes::Sizes;
 use crate::surface::*;
 use crate::vec3::*;
 use std::collections::{HashMap, HashSet};
@@ -141,7 +142,15 @@ impl Leaves {
 /// Cubes inside `front`, which points out of the volume. Points are added to `points`. With `square` the front is what
 /// lies in that box, and there is no answer when it is too near a side for cubes to cover all of them. `edges` asks for
 /// what only a mesh of cells round the points needs: `Core::edges` and `Core::rim`.
-pub fn fill(front: &Surface, wish: &Wish, square: Option<&Square>, edges: bool, points: &mut Vec<V3>) -> Option<Core> {
+/// `finer` says where cubes are to be smaller than their distance from the surface makes them.
+pub fn fill(
+    front: &Surface,
+    wish: &Wish,
+    finer: &Sizes,
+    square: Option<&Square>,
+    edges: bool,
+    points: &mut Vec<V3>,
+) -> Option<Core> {
     let tree = Tree::new(front);
     let length: Vec<f64> = par::map(front.triangles.len(), |t| {
         let [a, b, c] = front.corners(t);
@@ -155,6 +164,11 @@ pub fn fill(front: &Surface, wish: &Wish, square: Option<&Square>, edges: bool, 
         None => bounds(front.triangles.iter().flatten().map(|p| front.points[*p as usize])),
     };
     let mut largest = wish.largest.max(small);
+    // So that halving it comes to the smallest size asked for, not to little more than half of that
+    let finest = finer.smallest();
+    if finest < largest {
+        largest = finest * 2f64.powi((1.01 * largest / finest).log2().floor() as i32);
+    }
     // A whole number of cubes between two sides, which makes them a little longer one way than another
     let whole = [0, 1, 2].map(|k| ((high[k] - low[k]) / largest).round().max(1.0));
     let mut long = [largest; 3];
@@ -166,7 +180,7 @@ pub fn fill(front: &Surface, wish: &Wish, square: Option<&Square>, edges: bool, 
         }
     }
     let mut most = 1i64;
-    while largest / most as f64 > 1.1 * small && most < 1 << 12 {
+    while largest / most as f64 > (1.1 * small).min(1.05 * finest) && most < 1 << 12 {
         most *= 2;
     }
     let unit_size = largest / most as f64;
@@ -206,11 +220,11 @@ pub fn fill(front: &Surface, wish: &Wish, square: Option<&Square>, edges: bool, 
         inside: bool,
         // A triangle not far away
         near: u32,
-        of: &(&Tree, &[f64], &Wish, f64, f64, &(dyn Fn(V3) -> V3 + Sync), &[Option<&Tree>], bool),
+        of: &(&Tree, &[f64], &Wish, f64, f64, &(dyn Fn(V3) -> V3 + Sync), &[Option<&Tree>], bool, &Sizes),
         known: &mut Known,
         out: &mut Vec<(u64, u32)>,
     ) {
-        let (tree, length, wish, unit_size, largest, place, short, open) = of;
+        let (tree, length, wish, unit_size, largest, place, short, open, finer) = of;
         let size = c as f64 * unit_size;
         let half = 0.8661 * size;
         let p = place(at.map(|x| x as f64 + 0.5 * c as f64));
@@ -224,17 +238,18 @@ pub fn fill(front: &Surface, wish: &Wish, square: Option<&Square>, edges: bool, 
             inside = true;
         }
         let l = length[t as usize];
+        let asked = finer.within(p, half);
         if inside {
-            let wanted = (l + wish.growth * d).min(*largest);
+            let wanted = (l + wish.growth * d).min(*largest).min(asked);
             // As far as the nearest of its corners, in rows of what lies between
-            if size >= SHORTEST * l && size <= 1.05 * wanted && d - half >= 0.8 * wish.rows * l.max(0.5 * size) {
+            if (size >= SHORTEST * l || 2.0 * size > 1.05 * asked) && size <= 1.05 * wanted && d - half >= 0.8 * wish.rows * l.max(0.5 * size) {
                 out.push((pack(at), c as u32));
                 return;
             }
         }
         if c > 1 {
             let h = c / 2;
-            if (h as f64 * unit_size) < SHORTEST * l {
+            if (h as f64 * unit_size) < SHORTEST * l && size <= 1.05 * asked {
                 // What is nearest to a point of this cube is no further from its middle than this
                 let reach = 1.0001 * (d + 2.0 * half);
                 if !short[h.trailing_zeros() as usize].is_some_and(|s| s.any_within(p, reach)) {
@@ -246,7 +261,7 @@ pub fn fill(front: &Surface, wish: &Wish, square: Option<&Square>, edges: bool, 
             }
         }
     }
-    let of = (&tree, &length[..], wish, unit_size, largest, &place as &(dyn Fn(V3) -> V3 + Sync), &short[..], square.is_some());
+    let of = (&tree, &length[..], wish, unit_size, largest, &place as &(dyn Fn(V3) -> V3 + Sync), &short[..], square.is_some(), finer);
     // The largest cubes in blocks. Far from the surface one look settles a whole block of them
     let blocks = count.map(|n| (n + BLOCK - 1) / BLOCK);
     let (least, longest) = (sorted[0], *sorted.last().unwrap());
@@ -265,6 +280,7 @@ pub fn fill(front: &Surface, wish: &Wish, square: Option<&Square>, edges: bool, 
         let plain = nearest > 0.0
             && largest >= SHORTEST * longest
             && largest <= 1.05 * (least + wish.growth * nearest)
+            && largest <= 1.05 * finer.within(p, half)
             && nearest >= 0.8 * wish.rows * longest.max(0.5 * largest);
         if plain {
             if known.inside(&tree, p, d, square.is_some()) {

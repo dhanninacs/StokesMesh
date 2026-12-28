@@ -28,6 +28,7 @@ mod quads;
 mod quality;
 mod remesh;
 mod share;
+mod sizes;
 mod skin;
 mod surface;
 mod sweep;
@@ -86,6 +87,9 @@ From a surface mesh that stays as it is (Gmsh fills the space; it has to be on t
               [--bare e,f] [--cover name]   walls without layers; the name for openings that surface-wrap covered
               [--layers n --first h1 [--ratio 1.2 | --thickness t]]   layers on the walls; they run out where they do not fit
               [--largest h] [--growth 0.3] [--rows 2]   cubes: the largest, how fast they grow, cells between them and the walls
+              [--finer place size ...]      cells no larger than size there, growing with the distance; also for surface-remesh.
+                                                A place is box:x0,y0,z0,x1,y1,z1 | ball:x,y,z,r | cylinder:x0,y0,z0,x1,y1,z1,r
+                                                | cone:x0,y0,z0,x1,y1,z1,r0,r1 | near:solid,distance
               [--square g,h]                these make a box square to the axes round it all, which cubes fill right
                                                 up to its sides: fewer and squarer cells in a large open flow
               [--cores n] [--gmsh program] [--as-made]   all cores unless told; --as-made leaves out the repairs
@@ -164,6 +168,7 @@ Surfaces (STL files instead of a case)
   surface-leak    a.stl --size h --inside point [--json file]   the widest way out, and how wide
   surface-remesh  a.stl -o b.stl --length l [--angle 30] [--bend degrees [--shortest s]] [--passes 6]
                   [--on solid length ...] [--growth 0.3]   other lengths on some solids, growing from where they meet the rest
+                  [--finer place size ...]     shorter edges in the places that fill has
                   [--quads]                    triangles in pairs as squares, for fill --with hexahedra
   surface-pinch   a.stl -o b.stl --size s [--angle 30]   edges and faces narrower than s closed up
   surface-align   a.stl -o b.stl --patch name   turned so that this flat patch faces along an axis; then mesh, then
@@ -182,7 +187,7 @@ struct Args {
 /// How many words follow each option.
 fn words_after(option: &str) -> Option<usize> {
     Some(match option {
-        "--box" | "--turn" | "--body" | "--improve" | "--on" => 2,
+        "--box" | "--turn" | "--body" | "--improve" | "--on" | "--finer" => 2,
         "--hold-boundary" | "--join" | "--times" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" | "--quads" | "--only-surface" | "--regions-apart" | "--outer-only" | "--region" | "--check" | "--dry" | "--ascii" => 0,
         "-o" | "--worst" | "--json" | "--walls" | "--square" | "--mesh" | "--outer" | "--room" | "--rows" | "--layers" | "--cell-zone" | "--patch" | "--scale"
         | "--about" | "--by" | "--mirror" | "--count" | "--tolerance" | "--thickness" | "--ratio" | "--along"
@@ -386,9 +391,21 @@ fn how_to_fill(body: &str, surface: &surface::Surface, shared: &[bool], args: &A
         growth: args.number("--growth", 0.3)?,
         rows: args.number("--rows", 2.0)?,
     };
+    let finer = if body.is_empty() { finer(args, surface)? } else { Default::default() };
     let repair = if args.has("--as-made") { None } else { Some(limits(args)?) };
     let gmsh = args.get("--gmsh").unwrap_or("gmsh").into();
-    Ok(fill::Wish { with, layers, quads, gmsh, kinds, shared: shared.to_vec(), core, square, repair })
+    Ok(fill::Wish { with, layers, quads, gmsh, kinds, shared: shared.to_vec(), core, finer, square, repair })
+}
+
+/// The places of `--finer`.
+fn finer(args: &Args, surface: &surface::Surface) -> Result<sizes::Sizes> {
+    let mut finer = sizes::Sizes::new(args.number("--growth", 0.3)?);
+    for (text, size) in args.pairs("--finer") {
+        if !finer.add(text, number("--finer", size)?, surface, |s, name| surface.names[s as usize] == name)? {
+            return Err(format!("--finer {text}: there is no solid of that name"));
+        }
+    }
+    Ok(finer)
 }
 
 /// A volume mesh from a surface mesh that is kept as it is.
@@ -448,7 +465,9 @@ fn fill_bodies(case: &Path, args: &Args) -> Result<()> {
             passes: args.count("--passes", 6)?,
             on: vec![],
             growth: args.number("--growth", 0.3)?,
+            finer: Default::default(),
         },
+        finer: args.pairs("--finer").into_iter().map(|(t, l)| Ok((t.to_string(), number("--finer", l)?))).collect::<Result<_>>()?,
         on: args.pairs("--on").into_iter().map(|(n, l)| Ok((n.to_string(), number("--on", l)?))).collect::<Result<_>>()?,
         only_surface: args.has("--only-surface"),
     };
@@ -1160,9 +1179,10 @@ fn on_surface(command: &str, args: &Args) -> Result<()> {
                     })
                     .collect::<Result<_>>()?,
                 growth: args.number("--growth", 0.3)?,
+                finer: finer(args, &s)?,
             };
-            if args.has("--quads") && (!wish.on.is_empty() || wish.turn > 0.0) {
-                return Err("Squares have one --length everywhere: leave --on and --bend out".into());
+            if args.has("--quads") && (!wish.on.is_empty() || wish.turn > 0.0 || !wish.finer.is_empty()) {
+                return Err("Squares have one --length everywhere: leave --on, --finer and --bend out".into());
             }
             let even = if args.has("--quads") { quads::squares(&s, &wish) } else { remesh::remesh(&s, &wish) };
             let (new, left) = skin::unfold(&even);

@@ -2,6 +2,7 @@
 //! Kobbelt, Symposium on Geometry Processing, 2004). Sharp edges, open rims and borders between solids are kept.
 
 use crate::fill::par;
+use crate::sizes::Sizes;
 use crate::surface::*;
 use crate::vec3::*;
 use std::collections::{BTreeSet, HashMap};
@@ -232,6 +233,8 @@ pub struct Wish {
     /// longer one is reached that way too, from the length of the solids beside it.
     pub on: Vec<(u32, f64)>,
     pub growth: f64,
+    /// Places with shorter edges.
+    pub finer: Sizes,
 }
 
 /// What a surface that is being changed has to follow: the one it was made from, its kept edges and the lengths wanted.
@@ -349,7 +352,7 @@ pub fn remesh(surface: &Surface, wish: &Wish) -> Surface {
         // side lying flat against it
         let long = far.iter().filter(|(tree, on, _)| tree.nearest(p, 1e-6 * on).is_some());
         let long = long.map(|(_, on, beside)| grown(beside, *on)).fold(f64::MAX, f64::min);
-        let mut l = grown(&near, if long < f64::MAX { long } else { wish.length });
+        let mut l = grown(&near, if long < f64::MAX { long } else { wish.length }).min(wish.finer.at(p));
         for x in -1..=1 {
             for y in -1..=1 {
                 for z in -1..=1 {
