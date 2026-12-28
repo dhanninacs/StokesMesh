@@ -291,6 +291,7 @@ $(meshSurfaceEngine)/meshSurfaceEngine.C
 $(meshSurfaceEngine)/meshSurfaceEngineCalculateBoundaryNodesAndFaces.C
 $(meshSurfaceEngine)/meshSurfaceEngineParallelAddressing.C
 $(meshSurfaceEngine)/meshSurfaceEngineModifier.C
+$(meshSurfaceEngine)/meshSurfaceEngineModifierMoveInWaves.C
 
 $(meshSurfacePartitioner)/meshSurfacePartitioner.C
 $(meshSurfacePartitioner)/meshSurfacePartitionerFunctions.C

@@ -40,6 +40,29 @@ cells with `cartesianMesh`, 0.6 GB with `tetMesh` and 0.5 GB with `blocks`.
 
 More than 8 threads bring nothing: much of the work still runs on one. The points of a mesh can differ a little with the number of threads.
 
+These two tables are from before the work of 28 December 2026 below, which has not been timed on that computer.
+
+## Where the time goes in `cartesianMesh`
+
+An open flow round a ball without layers, 1.12 million cells, on an Intel N95 (4 cores):
+
+| Stage | 1 thread | 4 threads |
+|---|---|---|
+| Cells of the grid | 5.8 s | 3.1 s |
+| Surface and edges | 10.6 s | 5.5 s |
+| Smoothing the surface | 7.0 s | 3.4 s |
+| Improving the cells, with the checks of each step | 20.7 s | 9.4 s |
+| Checks between the stages | 8.9 s | 4.3 s |
+| The rest, with writing | 2.2 s | 2.2 s |
+| **Total** | **55.2 s** | **27.9 s** |
+
+Until 28 December 2026 this took 66 s and 39 s: the checks and the smoothing of the surface used one core, and each face was
+measured six times for one check. The mesh is the same to the last byte.
+
+The grid still carries every far cube through all stages. For a small body in a large box, `stokesmesh fill --with hexcore` or
+`poly-hexcore` with `--square` is several times faster: at 3.9 million cells, 24 s and 36 s, where `cartesianMesh` took 137 s before
+this work.
+
 ## Past what fits in memory
 
 `stokesmesh multiply` splits every cell of a finished mesh at its corners: a cube into eight, a tetrahedron into four the first time
