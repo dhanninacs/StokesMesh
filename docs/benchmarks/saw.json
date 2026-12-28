@@ -1,0 +1,250 @@
+{
+ "case": "saw",
+ "what": "half a cyclone's scroll with its outlet pipe",
+ "from": "cartesianMesh/sawOctree",
+ "ways": {
+  "hexcore": {
+   "exit": 0,
+   "seconds": 7.1,
+   "memory_GB": 0.14,
+   "cells": 220958,
+   "check": "OK",
+   "non_orthogonality": "73.1555",
+   "average": "17.0782",
+   "skewness": "3.41249",
+   "volume": "3455.8",
+   "layers": [
+    {
+     "wall": "patch",
+     "faces": 14301,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 1,
+     "most": 5,
+     "first": 0.06,
+     "total": 0.446496,
+     "bare_at": null
+    },
+    {
+     "wall": "patch000",
+     "faces": 4561,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.0599997,
+     "total": 0.4464853,
+     "bare_at": null
+    },
+    {
+     "wall": "patch003",
+     "faces": 4911,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.06000061,
+     "total": 0.4465046,
+     "bare_at": null
+    },
+    {
+     "wall": "patch006",
+     "faces": 14,
+     "covered": 0.7771,
+     "layers": 1,
+     "fewest": 1,
+     "most": 5,
+     "first": 0.01665277,
+     "total": 0.02151624,
+     "bare_at": [
+      -16.78193,
+      6.64256,
+      47.38891
+     ]
+    }
+   ]
+  },
+  "poly-hexcore": {
+   "exit": 0,
+   "seconds": 14.6,
+   "memory_GB": 0.13,
+   "cells": 92017,
+   "check": "OK",
+   "non_orthogonality": "68.1691",
+   "average": "13.2185",
+   "skewness": "3.38035",
+   "volume": "3456.26",
+   "layers": [
+    {
+     "wall": "patch",
+     "faces": 7414,
+     "covered": 0.9994,
+     "layers": 5,
+     "fewest": 1,
+     "most": 12,
+     "first": 0.06001256,
+     "total": 0.4536395,
+     "bare_at": [
+      -15.34576,
+      0.1536888,
+      50.71284
+     ]
+    },
+    {
+     "wall": "patch000",
+     "faces": 2563,
+     "covered": 0.9999,
+     "layers": 5,
+     "fewest": 3,
+     "most": 13,
+     "first": 0.06000245,
+     "total": 0.4485355,
+     "bare_at": [
+      -8.331254,
+      0.1026039,
+      58.60135
+     ]
+    },
+    {
+     "wall": "patch003",
+     "faces": 2588,
+     "covered": 0.9999,
+     "layers": 5,
+     "fewest": 3,
+     "most": 7,
+     "first": 0.06004223,
+     "total": 0.4568056,
+     "bare_at": [
+      -4.104877,
+      1.396712,
+      46.12017
+     ]
+    },
+    {
+     "wall": "patch006",
+     "faces": 16,
+     "covered": 0.739,
+     "layers": 5,
+     "fewest": 1,
+     "most": 5,
+     "first": 0.01713835,
+     "total": 0.09977571,
+     "bare_at": [
+      -17.44323,
+      5.661932,
+      47.38042
+     ]
+    }
+   ]
+  },
+  "cartesianMesh": {
+   "exit": 0,
+   "seconds": 7.5,
+   "memory_GB": 0.12,
+   "improved_in": 0.9,
+   "cells": 100903,
+   "check": "OK",
+   "non_orthogonality": "64.6618",
+   "average": "8.86826",
+   "skewness": "3.68671",
+   "volume": "3452.68",
+   "layers": [
+    {
+     "wall": "patch",
+     "faces": 9568,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 2,
+     "most": 6,
+     "first": 0.0405617,
+     "total": 0.2932538,
+     "bare_at": [
+      -6.950515,
+      0.1659931,
+      58.72395
+     ]
+    },
+    {
+     "wall": "patch000",
+     "faces": 3408,
+     "covered": 0.9999,
+     "layers": 5,
+     "fewest": 3,
+     "most": 7,
+     "first": 0.03958582,
+     "total": 0.2864275,
+     "bare_at": [
+      -0.05493875,
+      6.971512,
+      58.69779
+     ]
+    },
+    {
+     "wall": "patch003",
+     "faces": 2657,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 6,
+     "first": 0.04243148,
+     "total": 0.308627,
+     "bare_at": null
+    },
+    {
+     "wall": "patch006",
+     "faces": 22,
+     "covered": 0.7021,
+     "layers": 5,
+     "fewest": 1,
+     "most": 5,
+     "first": 0.005768826,
+     "total": 0.03959553,
+     "bare_at": [
+      -17.66972,
+      5.301887,
+      47.39312
+     ]
+    }
+   ]
+  },
+  "tutorial": {
+   "exit": 0,
+   "seconds": 65.6,
+   "memory_GB": 0.59,
+   "cells": 629085,
+   "check": [
+    "Max skewness = 5.33213, 1 highly skew faces detected which may impair the quality of the results"
+   ],
+   "non_orthogonality": "57.3859",
+   "average": "5.33975",
+   "skewness": "5.33213",
+   "volume": "3456.36"
+  }
+ },
+ "surface": {
+  "raw": {
+   "triangles": 13576,
+   "pieces": 1,
+   "closed": true,
+   "volume": 3456.6861071184003,
+   "open_edges": 0,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 0
+  },
+  "even": {
+   "exit": 0,
+   "seconds": 1.6,
+   "memory_GB": 0.03,
+   "triangles": 30776,
+   "pieces": 1,
+   "closed": true,
+   "volume": 3455.8055022315034,
+   "open_edges": 0,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 0
+  }
+ },
+ "host": "Windows AMD64, 4 threads, 13 GB"
+}

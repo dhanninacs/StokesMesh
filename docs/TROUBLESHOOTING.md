@@ -28,7 +28,7 @@ those three do not know.
 | `Gmsh did not fill the volume` | Almost always a crossing or a sliver | `surface-check` the surface mesh; `surface-pinch` it; smaller `--length` there |
 | Gmsh is not found | | FoamWin has it. On Linux `apt install gmsh`, version 4.12 or later |
 | Far more cells than you thought | The size at the walls goes too far inside | A larger `--growth`, or `--largest`; `poly-hexcore` instead of `tetrahedra` |
-| It takes very long, or no memory is left | | About 1 GB for a million cells is normal. Beyond that use longer edges, then [split the cells piece by piece](SCALING.md) |
+| It takes very long, or no memory is left | | It takes about 1 GB for a million cells. With less, use longer edges, then [split the cells piece by piece](SCALING.md) |
 
 ## `cartesianMesh`, `tetMesh`, `pMesh`
 

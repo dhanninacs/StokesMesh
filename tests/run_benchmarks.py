@@ -273,11 +273,19 @@ class Bench:
         if done["exit"] == 0:
             for wall in filter(None, case.walls.split(",")):
                 self.step(at, "log.type", "stokesmesh", "patch-type", ".", wall, "wall")
-            if "stokesmesh improve" in (at / "log.mesh").read_text(errors="replace"):
-                # As its log says to
-                more = self.step(at, "log.improve", "stokesmesh", "improve", ".")
-                done |= {"improved_in": more["seconds"], "seconds": round(done["seconds"] + more["seconds"], 1)}
+            done = self.improved(at, done)
         return at, done
+
+    def improved(self, at, done):
+        """Where the grid mesher left faces that fail the check, what its log and the guides say to do."""
+        for extra in ([], ["--join"]):
+            self.step(at, "log.check", "stokesmesh", "check", ".")
+            if "Mesh OK" in (at / "log.check").read_text(errors="replace"):
+                break
+            more = self.step(at, "log.improve", "stokesmesh", "improve", ".", *extra)
+            took = round(done.get("improved_in", 0) + more["seconds"], 1)
+            done |= {"improved_in": took, "seconds": round(done["seconds"] + more["seconds"], 1)}
+        return done
 
     def tutorial(self, name, case, way):
         """The case as it is shipped. OpenFOAM's are run by its own Allrun steps, on one core."""
@@ -287,7 +295,7 @@ class Bench:
             shutil.copytree(HERE / case.source, at)
             for k, words in enumerate(case.tutorial):
                 done = self.step(at, f"log.{k}" if k + 1 < len(case.tutorial) else "log.mesh", *words.split())
-            return at, done
+            return at, self.improved(at, done) if done["exit"] == 0 else done
         shutil.copytree(self.openfoam / case.source, at)
         shapes = at / "constant/geometry"
         shapes.mkdir(parents=True, exist_ok=True)
@@ -378,6 +386,10 @@ def table(folder):
             faces = sum(w["faces"] for w in walls)
             covered = f"{100 * sum(w['covered'] * w['faces'] for w in walls) / faces:.0f} %" if faces else ""
             check = r.get("check")
+            if r["exit"] == "timeout":
+                out.append(f"| {name} | {way} | | {r['seconds']:g} | {r.get('memory_GB', 0):g} | | | | | not finished in {r['seconds'] / 60:.0f} minutes |")
+                name = ""
+                continue
             verdict = "OK" if check == "OK" else "; ".join(check) if isinstance(check, list) else r.get("said") or f"ended with {r['exit']}"
             what = way + (", then `improve`" if "improved_in" in r else "")
             out.append(f"| {name} | {what} | {r.get('cells', 0):,} | {r.get('seconds', 0):g} | {r.get('memory_GB', 0):g} | "

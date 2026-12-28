@@ -1215,7 +1215,9 @@ fn polyhedra_fill_the_same_volume() {
         triangles: outside,
         ..layers::Front::empty()
     };
-    let (parts, n) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default());
+    let plain = vec![false; points.len()];
+    let (parts, of) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default(), &plain);
+    let n = of.len();
     let patch = Patch { name: "all".into(), kind: "wall".into(), extra: vec![], start: 0, size: 0 };
     let m = parts.finish(points, n, vec![patch]);
     // One cell for each point; the box is met exactly because its edges and corners are kept
@@ -1232,8 +1234,8 @@ fn polyhedra_fill_the_same_volume() {
     assert!(order.windows(2).all(|w| w[0] <= w[1]) && order.iter().all(|x| x.0 < x.1));
 }
 
-#[test]
-fn layers_of_polyhedra_run_out_without_slivers() {
+/// A box of tetrahedra in a shell of two layers, which has none on the middle of its top.
+fn box_in_layers() -> (Vec<V3>, fill::tets::Tets, layers::Front) {
     let (mut points, cells, outside) = grid_of_tetrahedra(4);
     let tets = fill::tets::Tets::new(&points, cells, &outside).unwrap();
     let mut on: Vec<u32> = outside.iter().flatten().copied().collect();
@@ -1268,7 +1270,15 @@ fn layers_of_polyhedra_run_out_without_slivers() {
         layers: Some(made),
         ..layers::Front::empty()
     };
-    let (parts, n) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default());
+    (points, tets, front)
+}
+
+#[test]
+fn layers_of_polyhedra_run_out_without_slivers() {
+    let (mut points, tets, front) = box_in_layers();
+    let plain = vec![false; points.len()];
+    let (parts, of) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default(), &plain);
+    let n = of.len();
     let m = parts.finish(points, n, vec![Patch { name: "all".into(), kind: "wall".into(), extra: vec![], start: 0, size: 0 }]);
     let g = m.geometry();
     // One for each point, and two for each side of the wall at every column but the bare one, whose would be slivers
@@ -1280,6 +1290,59 @@ fn layers_of_polyhedra_run_out_without_slivers() {
         let shape = |(f, out): &(u32, bool)| (g.face_centre[*f as usize], mul(g.face_area[*f as usize], if *out { 1.0 } else { -1.0 }));
         let deep = fill::dual::depth(&faces.iter().map(shape).collect::<Vec<_>>());
         assert!(deep > 0.0 && g.cell_volume[c] > 1e-4, "cell {c}: {deep} {}", g.cell_volume[c]);
+    }
+}
+
+/// Every cell closed, seen whole from its middle, and together as large as `whole`.
+fn assert_sound(m: &Mesh, whole: f64) {
+    let g = m.geometry();
+    let sum: f64 = g.cell_volume.iter().sum();
+    assert!((sum - whole).abs() < 1e-9, "{sum} for {whole}");
+    for (c, faces) in m.cells().iter().enumerate() {
+        let shape = |(f, out): &(u32, bool)| (g.face_centre[*f as usize], mul(g.face_area[*f as usize], if *out { 1.0 } else { -1.0 }));
+        let shape: Vec<(V3, V3)> = faces.iter().map(shape).collect();
+        assert!(norm(shape.iter().fold([0.0; 3], |s, f| add(s, f.1))) < 1e-12, "cell {c} is not closed");
+        assert!(fill::dual::depth(&shape) > 0.0, "cell {c} is turned over");
+        let mut edges: std::collections::HashMap<(u32, u32), i32> = Default::default();
+        for (f, out) in faces {
+            let k = &m.faces[*f as usize];
+            for i in 0..k.len() {
+                let (a, b) = (k[i], k[(i + 1) % k.len()]);
+                *edges.entry((a.min(b), a.max(b))).or_default() += if (a < b) == *out { 1 } else { -1 };
+            }
+        }
+        assert!(edges.values().all(|n| *n == 0), "cell {c} has an open edge");
+    }
+}
+
+#[test]
+fn plain_points_leave_tetrahedra_and_prisms() {
+    let patch = || vec![Patch { name: "all".into(), kind: "wall".into(), extra: vec![], start: 0, size: 0 }];
+    let some = |n: usize, one_in: usize| -> Vec<bool> { (0..n).map(|i| (i * 7919 + 13) % 101 % one_in == 0).collect() };
+    for one_in in [1, 2, 3, 9] {
+        let (mut points, cells, outside) = grid_of_tetrahedra(4);
+        let tets = fill::tets::Tets::new(&points, cells, &outside).unwrap();
+        let from = vec![layers::From::Patch(0); outside.len()];
+        let front = layers::Front { points: points.clone(), from, triangles: outside, ..layers::Front::empty() };
+        let plain = some(points.len(), one_in);
+        let (parts, of) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default(), &plain);
+        let m = parts.finish(points, of.len(), patch());
+        assert_sound(&m, 1.0);
+        if one_in == 1 {
+            assert_eq!(m.n_cells(), tets.corners.len());
+        }
+
+        let (mut points, tets, front) = box_in_layers();
+        // The tetrahedra and prisms of the same box
+        let (parts, n) = fill::tetrahedra(&tets, &front, None, false);
+        let whole: f64 = parts.finish(points.clone(), n, patch()).geometry().cell_volume.iter().sum();
+        let plain = some(points.len(), one_in);
+        let (parts, of) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default(), &plain);
+        let m = parts.finish(points, of.len(), patch());
+        // Beside the bare point the polyhedra follow the wall in another way than the prisms
+        let sum: f64 = m.geometry().cell_volume.iter().sum();
+        assert!((sum - whole).abs() < if one_in == 1 { 1e-9 } else { 5e-3 }, "{sum} for {whole}");
+        assert_sound(&m, sum);
     }
 }
 

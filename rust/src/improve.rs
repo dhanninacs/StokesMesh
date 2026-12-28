@@ -609,6 +609,8 @@ pub struct Outcome {
     pub changed: usize,
     /// Faces still turned over.
     pub folded: usize,
+    /// Of a `repair` that left faces `checkMesh` counts as errors: the cells at such faces before any were joined.
+    pub stuck: Vec<u32>,
 }
 
 /// Move points near faces that are over the limits until they are not, or until nothing helps. Points on the boundary
@@ -625,7 +627,7 @@ fn improve_at(mesh: &Mesh, start: Limits, limits: Limits, passes: usize, held: i
     let mut bad = w.bad();
     let bad_before = bad.len();
     if bad.is_empty() {
-        return Outcome { mesh: mesh.clone(), bad_before, bad_after: 0, moved: 0, changed: 0, folded: 0 };
+        return Outcome { mesh: mesh.clone(), bad_before, bad_after: 0, moved: 0, changed: 0, folded: 0, stuck: vec![] };
     }
     w.limits = limits;
     w.cells = mesh.cells();
@@ -749,7 +751,7 @@ fn improve_at(mesh: &Mesh, start: Limits, limits: Limits, passes: usize, held: i
     let folded = bad.iter().filter(|f| w.folded(&[**f]) > 0).count();
     let mut new = mesh.clone();
     new.points = std::mem::take(&mut w.points);
-    Outcome { mesh: new, bad_before, bad_after: bad.len(), moved: moved.len(), changed: 0, folded }
+    Outcome { mesh: new, bad_before, bad_after: bad.len(), moved: moved.len(), changed: 0, folded, stuck: vec![] }
 }
 
 /// For cells at these faces, the worst first, the neighbours that may go into them because the two together are better
@@ -799,6 +801,12 @@ pub fn repair(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch) 
     if done.bad_after == 0 {
         return done;
     }
+    let failed = Limits { non_orthogonality: 88.0, pyramid: 1e-300, skewness: limits.skewness.max(3.95) };
+    let stuck = |m: &Mesh| -> Vec<u32> {
+        let sides = |f: u32| [m.owner.get(f as usize), m.neighbour.get(f as usize)].into_iter().flatten().copied();
+        Work::new(m, &m.geometry(), failed).bad().into_iter().flat_map(sides).collect()
+    };
+    let first = stuck(&done.mesh);
     let mut best = (usize::MAX, usize::MAX);
     let mut now = done.mesh.clone();
     let (mut changed, mut idle) = (0, 0);
@@ -815,6 +823,9 @@ pub fn repair(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch) 
     }
     if done.changed > 0 {
         done.bad_after = Work::new(&done.mesh, &done.mesh.geometry(), limits).bad().len();
+    }
+    if !first.is_empty() && !stuck(&done.mesh).is_empty() {
+        done.stuck = first;
     }
     done
 }
@@ -956,6 +967,49 @@ fn inside_of(g: &Geometry, faces: &[Outer], start: V3) -> (f64, V3) {
 /// many. That is a corner of the cell on the boundary or a new point inside; if there is neither, the cell takes
 /// neighbours with it. The boundary keeps its shape: only flat faces are cut there, and none that is held. None if
 /// nothing was divided.
+/// Cells that moving points will hardly mend: with a face that is turned over, or at a face far over the limits.
+/// Cubes are not among `cells`: those are always good.
+pub fn unfit(parts: &Parts, points: &[V3], cells: usize, limits: Limits) -> Vec<u32> {
+    let limits = Limits { non_orthogonality: 85.0, pyramid: 1e-300, skewness: 1.2 * limits.skewness };
+    let shape: Vec<(V3, V3)> = par::map(parts.sides.len(), |f| face_geometry(points, parts.corners(f)));
+    let mut of: Vec<Vec<(u32, bool)>> = vec![vec![]; cells];
+    for (f, (a, b)) in parts.sides.iter().enumerate() {
+        for (c, out) in [(a, true), (b, false)] {
+            if let Some(list) = of.get_mut(*c as usize) {
+                list.push((f as u32, out));
+            }
+        }
+    }
+    let sides = |c: usize| {
+        of[c].iter().map(|(f, out)| {
+            let (m, a) = shape[*f as usize];
+            (m, if *out { a } else { mul(a, -1.0) })
+        })
+    };
+    let middle: Vec<(V3, f64)> = par::map(cells, |c| if of[c].is_empty() { ([0.0; 3], 0.0) } else { middle_of(sides(c)) });
+    let mut bad: Vec<u32> = par::ranges(cells, 256, |r| {
+        r.filter(|c| !of[*c].is_empty() && (middle[*c].1 <= 0.0 || sides(*c).any(|(m, a)| dot(a, sub(m, middle[*c].0)) <= 0.0)))
+            .map(|c| c as u32)
+            .collect::<Vec<u32>>()
+    })
+    .concat();
+    let turned: HashSet<u32> = bad.iter().copied().collect();
+    for (f, (a, b)) in parts.sides.iter().enumerate() {
+        // Next to a cell that is turned over any angle can come out
+        if turned.contains(a) || turned.contains(b) || *a as usize >= cells || (*b & PATCH == 0 && *b as usize >= cells) {
+            continue;
+        }
+        let other = (*b & PATCH == 0).then(|| middle[*b as usize]);
+        if fault(&limits, shape[f], middle[*a as usize], other, || parts.corners(f).iter().map(|p| points[*p as usize])) > 0.0 {
+            bad.push(*a);
+            bad.extend(other.map(|_| *b));
+        }
+    }
+    bad.sort_unstable();
+    bad.dedup();
+    bad
+}
+
 fn divide_folded(mesh: &Mesh, unfit: Limits, held: impl Fn(&Patch) -> bool) -> Option<(Mesh, usize)> {
     let g = mesh.geometry();
     let mut w = Work::new(mesh, &g, unfit);

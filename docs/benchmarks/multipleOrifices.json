@@ -1,0 +1,1495 @@
+{
+ "case": "multipleOrifices",
+ "what": "six tubes, each with an orifice of its own",
+ "from": "cartesianMesh/multipleOrifices",
+ "ways": {
+  "hexcore": {
+   "exit": 0,
+   "seconds": 4.4,
+   "memory_GB": 0.35,
+   "cells": 386103,
+   "check": "OK",
+   "non_orthogonality": "64.8049",
+   "average": "17.4755",
+   "skewness": "2.56041",
+   "volume": "49704.5",
+   "layers": [
+    {
+     "wall": "orifice01_S44",
+     "faces": 320,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.01511951,
+     "total": 0.1124302,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice01_S45",
+     "faces": 2516,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.01499943,
+     "total": 0.1116301,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice01_S46",
+     "faces": 2524,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.01499933,
+     "total": 0.1116306,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice02_S47",
+     "faces": 296,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.02275159,
+     "total": 0.1688037,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice02_S48",
+     "faces": 1095,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.02249369,
+     "total": 0.1674395,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice02_S49",
+     "faces": 1087,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.02249155,
+     "total": 0.1674371,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice03_S50",
+     "faces": 301,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.03564862,
+     "total": 0.2733004,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice03_S51",
+     "faces": 192,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.04048406,
+     "total": 0.2910528,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice03_S52",
+     "faces": 291,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.03725352,
+     "total": 0.2730268,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice04_S53",
+     "faces": 195,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.02280212,
+     "total": 0.1697056,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice04_S54",
+     "faces": 1114,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.02249578,
+     "total": 0.167446,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice04_S55",
+     "faces": 1119,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.02249478,
+     "total": 0.167444,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice05_S56",
+     "faces": 367,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.03744656,
+     "total": 0.2786416,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice05_S57",
+     "faces": 114,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.04159758,
+     "total": 0.2987344,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice05_S58",
+     "faces": 373,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.03744291,
+     "total": 0.2785211,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice06_S59",
+     "faces": 154,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.03340981,
+     "total": 0.2613884,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice06_S60",
+     "faces": 154,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.03341691,
+     "total": 0.2614978,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice06_S61",
+     "faces": 292,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.03980042,
+     "total": 0.2894652,
+     "bare_at": null
+    },
+    {
+     "wall": "tubes_S62",
+     "faces": 1255,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.07519672,
+     "total": 0.5598884,
+     "bare_at": null
+    },
+    {
+     "wall": "tubes_S63",
+     "faces": 1424,
+     "covered": 0.9999,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.07506796,
+     "total": 0.5592616,
+     "bare_at": [
+      1.778661,
+      3.74743,
+      68.11933
+     ]
+    },
+    {
+     "wall": "tubes_S64",
+     "faces": 1386,
+     "covered": 0.9996,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.07524501,
+     "total": 0.5600846,
+     "bare_at": [
+      -6.902034,
+      -1.666973,
+      66.68957
+     ]
+    },
+    {
+     "wall": "tubes_S65",
+     "faces": 1318,
+     "covered": 0.9996,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.07523011,
+     "total": 0.5600249,
+     "bare_at": [
+      7.103666,
+      1.540215,
+      67.29697
+     ]
+    },
+    {
+     "wall": "tubes_S66",
+     "faces": 1466,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.07509745,
+     "total": 0.5592012,
+     "bare_at": null
+    },
+    {
+     "wall": "tubes_S67",
+     "faces": 1644,
+     "covered": 0.9993,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.07491095,
+     "total": 0.5586885,
+     "bare_at": [
+      -1.765447,
+      -3.754983,
+      68.28676
+     ]
+    },
+    {
+     "wall": "tubes_S68",
+     "faces": 1706,
+     "covered": 0.9999,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.07513813,
+     "total": 0.5597073,
+     "bare_at": [
+      1.226402,
+      5.873289,
+      64.83698
+     ]
+    },
+    {
+     "wall": "tubes_S69",
+     "faces": 1454,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.07525066,
+     "total": 0.56019,
+     "bare_at": null
+    },
+    {
+     "wall": "tubes_S70",
+     "faces": 1495,
+     "covered": 0.9999,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.07526502,
+     "total": 0.5600752,
+     "bare_at": [
+      -4.553477,
+      1.227551,
+      64.8909
+     ]
+    },
+    {
+     "wall": "tubes_S71",
+     "faces": 1479,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.07524827,
+     "total": 0.5601632,
+     "bare_at": null
+    },
+    {
+     "wall": "tubes_S72",
+     "faces": 1694,
+     "covered": 0.9999,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.07517908,
+     "total": 0.5598777,
+     "bare_at": [
+      3.089749,
+      -3.300407,
+      64.81454
+     ]
+    },
+    {
+     "wall": "tubes_S73",
+     "faces": 1920,
+     "covered": 0.9998,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.07508804,
+     "total": 0.559567,
+     "bare_at": [
+      -1.428795,
+      -4.130844,
+      64.89347
+     ]
+    },
+    {
+     "wall": "fixedWalls_S74",
+     "faces": 4716,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.1800714,
+     "total": 1.340054,
+     "bare_at": null
+    },
+    {
+     "wall": "fixedWalls_S75",
+     "faces": 394,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.1801188,
+     "total": 1.342358,
+     "bare_at": null
+    },
+    {
+     "wall": "fixedWalls_S76",
+     "faces": 363,
+     "covered": 0.9993,
+     "layers": 5,
+     "fewest": 3,
+     "most": 5,
+     "first": 0.1804191,
+     "total": 1.337482,
+     "bare_at": [
+      -4.232314,
+      -7.490672,
+      49.88908
+     ]
+    },
+    {
+     "wall": "fixedWalls_S77",
+     "faces": 616,
+     "covered": 0.9987,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.1544144,
+     "total": 0.7909652,
+     "bare_at": [
+      -3.944685,
+      -3.0312,
+      50.0
+     ]
+    },
+    {
+     "wall": "fixedWalls_S78",
+     "faces": 4722,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.1800668,
+     "total": 1.340035,
+     "bare_at": null
+    },
+    {
+     "wall": "fixedWalls_S79",
+     "faces": 395,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.1802976,
+     "total": 1.342322,
+     "bare_at": null
+    },
+    {
+     "wall": "fixedWalls_S80",
+     "faces": 349,
+     "covered": 0.9978,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.1804839,
+     "total": 1.336707,
+     "bare_at": [
+      8.54184,
+      1.045213,
+      80.11175
+     ]
+    },
+    {
+     "wall": "fixedWalls_S81",
+     "faces": 622,
+     "covered": 0.9986,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.1556316,
+     "total": 0.7957235,
+     "bare_at": [
+      6.239367,
+      -2.459976,
+      80.0
+     ]
+    }
+   ]
+  },
+  "poly-hexcore": {
+   "exit": 0,
+   "seconds": 7.1,
+   "memory_GB": 0.35,
+   "cells": 165308,
+   "check": "OK",
+   "non_orthogonality": "64.9997",
+   "average": "14.0949",
+   "skewness": "2.35965",
+   "volume": "49724.9",
+   "layers": [
+    {
+     "wall": "orifice01_S44",
+     "faces": 178,
+     "covered": 0.998,
+     "layers": 5,
+     "fewest": 3,
+     "most": 7,
+     "first": 0.01512522,
+     "total": 0.117404,
+     "bare_at": [
+      -2.766832,
+      -5.113963,
+      65.96275
+     ]
+    },
+    {
+     "wall": "orifice01_S45",
+     "faces": 1316,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 7,
+     "first": 0.01499996,
+     "total": 0.1118104,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice01_S46",
+     "faces": 1320,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 7,
+     "first": 0.01500015,
+     "total": 0.1118988,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice02_S47",
+     "faces": 173,
+     "covered": 0.9931,
+     "layers": 5,
+     "fewest": 3,
+     "most": 7,
+     "first": 0.02294127,
+     "total": 0.1832888,
+     "bare_at": [
+      3.492238,
+      -5.125702,
+      66.79217
+     ]
+    },
+    {
+     "wall": "orifice02_S48",
+     "faces": 609,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 3,
+     "most": 7,
+     "first": 0.02249458,
+     "total": 0.1675879,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice02_S49",
+     "faces": 605,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 3,
+     "most": 7,
+     "first": 0.02249058,
+     "total": 0.1676074,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice03_S50",
+     "faces": 189,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 7,
+     "first": 0.03611327,
+     "total": 0.2742813,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice03_S51",
+     "faces": 122,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 3,
+     "most": 7,
+     "first": 0.03966353,
+     "total": 0.3164529,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice03_S52",
+     "faces": 181,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 7,
+     "first": 0.03589555,
+     "total": 0.2761953,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice04_S53",
+     "faces": 109,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 7,
+     "first": 0.02298231,
+     "total": 0.1984732,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice04_S54",
+     "faces": 624,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 3,
+     "most": 7,
+     "first": 0.02249263,
+     "total": 0.1676102,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice04_S55",
+     "faces": 625,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 3,
+     "most": 7,
+     "first": 0.02249198,
+     "total": 0.1675523,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice05_S56",
+     "faces": 220,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 7,
+     "first": 0.03643853,
+     "total": 0.2790529,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice05_S57",
+     "faces": 72,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 3,
+     "most": 7,
+     "first": 0.04001071,
+     "total": 0.317261,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice05_S58",
+     "faces": 231,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 8,
+     "first": 0.03646738,
+     "total": 0.2808424,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice06_S59",
+     "faces": 116,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 7,
+     "first": 0.03308036,
+     "total": 0.269069,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice06_S60",
+     "faces": 116,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 7,
+     "first": 0.03305355,
+     "total": 0.2697793,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice06_S61",
+     "faces": 186,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 8,
+     "first": 0.03896121,
+     "total": 0.3007485,
+     "bare_at": null
+    },
+    {
+     "wall": "tubes_S62",
+     "faces": 663,
+     "covered": 0.9997,
+     "layers": 5,
+     "fewest": 4,
+     "most": 7,
+     "first": 0.0752788,
+     "total": 0.5641489,
+     "bare_at": [
+      -4.57787,
+      4.157197,
+      79.94811
+     ]
+    },
+    {
+     "wall": "tubes_S63",
+     "faces": 773,
+     "covered": 0.9994,
+     "layers": 5,
+     "fewest": 3,
+     "most": 7,
+     "first": 0.07514383,
+     "total": 0.5611838,
+     "bare_at": [
+      1.110788,
+      5.248364,
+      79.94863
+     ]
+    },
+    {
+     "wall": "tubes_S64",
+     "faces": 724,
+     "covered": 0.9996,
+     "layers": 6,
+     "fewest": 4,
+     "most": 7,
+     "first": 0.07532778,
+     "total": 0.6604233,
+     "bare_at": [
+      -6.956421,
+      -1.629718,
+      79.95041
+     ]
+    },
+    {
+     "wall": "tubes_S65",
+     "faces": 694,
+     "covered": 0.9991,
+     "layers": 6,
+     "fewest": 4,
+     "most": 7,
+     "first": 0.07531583,
+     "total": 0.6503146,
+     "bare_at": [
+      4.667918,
+      -1.340248,
+      79.94615
+     ]
+    },
+    {
+     "wall": "tubes_S66",
+     "faces": 794,
+     "covered": 0.9991,
+     "layers": 6,
+     "fewest": 3,
+     "most": 7,
+     "first": 0.0751687,
+     "total": 0.5610259,
+     "bare_at": [
+      1.735799,
+      -6.60064,
+      79.94527
+     ]
+    },
+    {
+     "wall": "tubes_S67",
+     "faces": 883,
+     "covered": 0.9992,
+     "layers": 5,
+     "fewest": 4,
+     "most": 7,
+     "first": 0.07497945,
+     "total": 0.5602202,
+     "bare_at": [
+      -3.936974,
+      -3.555173,
+      79.94792
+     ]
+    },
+    {
+     "wall": "tubes_S68",
+     "faces": 914,
+     "covered": 0.9999,
+     "layers": 6,
+     "fewest": 3,
+     "most": 7,
+     "first": 0.07524019,
+     "total": 0.5616671,
+     "bare_at": [
+      1.121892,
+      5.478871,
+      64.98343
+     ]
+    },
+    {
+     "wall": "tubes_S69",
+     "faces": 763,
+     "covered": 0.9997,
+     "layers": 6,
+     "fewest": 4,
+     "most": 7,
+     "first": 0.07533452,
+     "total": 0.643362,
+     "bare_at": [
+      -4.879341,
+      5.407978,
+      50.06195
+     ]
+    },
+    {
+     "wall": "tubes_S70",
+     "faces": 779,
+     "covered": 0.9995,
+     "layers": 6,
+     "fewest": 4,
+     "most": 7,
+     "first": 0.07534005,
+     "total": 0.6793279,
+     "bare_at": [
+      -7.868543,
+      -0.2956398,
+      50.06536
+     ]
+    },
+    {
+     "wall": "tubes_S71",
+     "faces": 776,
+     "covered": 0.9999,
+     "layers": 6,
+     "fewest": 4,
+     "most": 7,
+     "first": 0.07534889,
+     "total": 0.6553827,
+     "bare_at": [
+      7.877234,
+      0.2762525,
+      64.97436
+     ]
+    },
+    {
+     "wall": "tubes_S72",
+     "faces": 908,
+     "covered": 0.9995,
+     "layers": 6,
+     "fewest": 3,
+     "most": 7,
+     "first": 0.07526694,
+     "total": 0.5617887,
+     "bare_at": [
+      1.110666,
+      -5.187444,
+      50.0589
+     ]
+    },
+    {
+     "wall": "tubes_S73",
+     "faces": 1021,
+     "covered": 0.9996,
+     "layers": 6,
+     "fewest": 4,
+     "most": 7,
+     "first": 0.07517477,
+     "total": 0.5609363,
+     "bare_at": [
+      -3.008993,
+      -3.306519,
+      50.0516
+     ]
+    },
+    {
+     "wall": "fixedWalls_S74",
+     "faces": 2421,
+     "covered": 1.0,
+     "layers": 6,
+     "fewest": 4,
+     "most": 7,
+     "first": 0.1800835,
+     "total": 1.641416,
+     "bare_at": null
+    },
+    {
+     "wall": "fixedWalls_S75",
+     "faces": 253,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 3,
+     "most": 6,
+     "first": 0.1800245,
+     "total": 1.344847,
+     "bare_at": null
+    },
+    {
+     "wall": "fixedWalls_S76",
+     "faces": 237,
+     "covered": 0.9949,
+     "layers": 6,
+     "fewest": 5,
+     "most": 7,
+     "first": 0.1817303,
+     "total": 1.448822,
+     "bare_at": [
+      6.220131,
+      -5.902853,
+      49.91846
+     ]
+    },
+    {
+     "wall": "fixedWalls_S77",
+     "faces": 407,
+     "covered": 0.9994,
+     "layers": 5,
+     "fewest": 3,
+     "most": 7,
+     "first": 0.1351617,
+     "total": 0.7961789,
+     "bare_at": [
+      8.303356,
+      1.414238,
+      50.0
+     ]
+    },
+    {
+     "wall": "fixedWalls_S78",
+     "faces": 2424,
+     "covered": 1.0,
+     "layers": 6,
+     "fewest": 5,
+     "most": 7,
+     "first": 0.1800847,
+     "total": 1.619313,
+     "bare_at": null
+    },
+    {
+     "wall": "fixedWalls_S79",
+     "faces": 254,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 7,
+     "first": 0.1801948,
+     "total": 1.34801,
+     "bare_at": null
+    },
+    {
+     "wall": "fixedWalls_S80",
+     "faces": 230,
+     "covered": 0.9955,
+     "layers": 5,
+     "fewest": 4,
+     "most": 7,
+     "first": 0.1815431,
+     "total": 1.347229,
+     "bare_at": [
+      -6.783331,
+      -5.235686,
+      80.0776
+     ]
+    },
+    {
+     "wall": "fixedWalls_S81",
+     "faces": 408,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 7,
+     "first": 0.1361428,
+     "total": 0.7964298,
+     "bare_at": null
+    }
+   ]
+  },
+  "cartesianMesh": {
+   "exit": 0,
+   "seconds": 27.8,
+   "memory_GB": 0.38,
+   "cells": 404842,
+   "check": "OK",
+   "non_orthogonality": "79.169",
+   "average": "10.7385",
+   "skewness": "3.76435",
+   "volume": "49740.6",
+   "layers": [
+    {
+     "wall": "fixedWalls_S74",
+     "faces": 2880,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 6,
+     "first": 0.1212883,
+     "total": 0.9225184,
+     "bare_at": null
+    },
+    {
+     "wall": "fixedWalls_S75",
+     "faces": 344,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 6,
+     "first": 0.1130478,
+     "total": 0.8171993,
+     "bare_at": null
+    },
+    {
+     "wall": "fixedWalls_S76",
+     "faces": 984,
+     "covered": 0.9993,
+     "layers": 5,
+     "fewest": 4,
+     "most": 6,
+     "first": 0.05388899,
+     "total": 0.397108,
+     "bare_at": [
+      -1.403388,
+      -8.410154,
+      49.97109
+     ]
+    },
+    {
+     "wall": "fixedWalls_S77",
+     "faces": 1803,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 2,
+     "most": 5,
+     "first": 0.03232478,
+     "total": 0.2387447,
+     "bare_at": null
+    },
+    {
+     "wall": "fixedWalls_S78",
+     "faces": 2880,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 6,
+     "first": 0.1212952,
+     "total": 0.9227447,
+     "bare_at": null
+    },
+    {
+     "wall": "fixedWalls_S79",
+     "faces": 344,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 6,
+     "first": 0.113041,
+     "total": 0.8172039,
+     "bare_at": null
+    },
+    {
+     "wall": "fixedWalls_S80",
+     "faces": 984,
+     "covered": 0.9992,
+     "layers": 5,
+     "fewest": 4,
+     "most": 6,
+     "first": 0.05388513,
+     "total": 0.3971347,
+     "bare_at": [
+      -1.430156,
+      8.405842,
+      80.02903
+     ]
+    },
+    {
+     "wall": "fixedWalls_S81",
+     "faces": 1817,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 2,
+     "most": 6,
+     "first": 0.0324412,
+     "total": 0.2393428,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice01_S44",
+     "faces": 326,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.00791165,
+     "total": 0.05930526,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice01_S45",
+     "faces": 4263,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 6,
+     "first": 0.006974265,
+     "total": 0.05135146,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice01_S46",
+     "faces": 4314,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 1,
+     "most": 5,
+     "first": 0.007031412,
+     "total": 0.05169854,
+     "bare_at": [
+      -2.858482,
+      -5.395688,
+      66.95383
+     ]
+    },
+    {
+     "wall": "orifice02_S47",
+     "faces": 214,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 3,
+     "most": 6,
+     "first": 0.01538603,
+     "total": 0.1114825,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice02_S48",
+     "faces": 1178,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 6,
+     "first": 0.01363912,
+     "total": 0.1013953,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice02_S49",
+     "faces": 1154,
+     "covered": 0.9957,
+     "layers": 5,
+     "fewest": 3,
+     "most": 6,
+     "first": 0.01308608,
+     "total": 0.09712556,
+     "bare_at": [
+      4.844278,
+      -5.166015,
+      67.58623
+     ]
+    },
+    {
+     "wall": "orifice03_S50",
+     "faces": 1092,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 6,
+     "first": 0.01368096,
+     "total": 0.1025417,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice03_S51",
+     "faces": 440,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.01478588,
+     "total": 0.1108053,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice03_S52",
+     "faces": 1027,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 6,
+     "first": 0.01330278,
+     "total": 0.1009778,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice04_S53",
+     "faces": 129,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 6,
+     "first": 0.01598512,
+     "total": 0.1168377,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice04_S54",
+     "faces": 1236,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.01373335,
+     "total": 0.1015959,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice04_S55",
+     "faces": 1176,
+     "covered": 0.9957,
+     "layers": 5,
+     "fewest": 3,
+     "most": 6,
+     "first": 0.01320184,
+     "total": 0.09919117,
+     "bare_at": [
+      4.835828,
+      5.078358,
+      67.72692
+     ]
+    },
+    {
+     "wall": "orifice05_S56",
+     "faces": 1105,
+     "covered": 0.998,
+     "layers": 5,
+     "fewest": 3,
+     "most": 6,
+     "first": 0.01317155,
+     "total": 0.09837308,
+     "bare_at": [
+      -4.83846,
+      5.267262,
+      67.43835
+     ]
+    },
+    {
+     "wall": "orifice05_S57",
+     "faces": 254,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 3,
+     "most": 6,
+     "first": 0.01551647,
+     "total": 0.1149809,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice05_S58",
+     "faces": 1176,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.01357445,
+     "total": 0.101381,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice06_S59",
+     "faces": 782,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 6,
+     "first": 0.01289768,
+     "total": 0.09779899,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice06_S60",
+     "faces": 804,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.01313019,
+     "total": 0.09949227,
+     "bare_at": null
+    },
+    {
+     "wall": "orifice06_S61",
+     "faces": 601,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 6,
+     "first": 0.01565355,
+     "total": 0.1166882,
+     "bare_at": null
+    },
+    {
+     "wall": "tubes_S62",
+     "faces": 2836,
+     "covered": 0.9993,
+     "layers": 5,
+     "fewest": 3,
+     "most": 6,
+     "first": 0.02769515,
+     "total": 0.2079589,
+     "bare_at": [
+      -4.770425,
+      5.879587,
+      67.54968
+     ]
+    },
+    {
+     "wall": "tubes_S63",
+     "faces": 2772,
+     "covered": 0.9996,
+     "layers": 5,
+     "fewest": 3,
+     "most": 6,
+     "first": 0.02762013,
+     "total": 0.2073709,
+     "bare_at": [
+      3.464514,
+      3.355034,
+      67.81894
+     ]
+    },
+    {
+     "wall": "tubes_S64",
+     "faces": 2872,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 6,
+     "first": 0.02815549,
+     "total": 0.2097933,
+     "bare_at": null
+    },
+    {
+     "wall": "tubes_S65",
+     "faces": 2776,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 6,
+     "first": 0.02815011,
+     "total": 0.2097769,
+     "bare_at": null
+    },
+    {
+     "wall": "tubes_S66",
+     "faces": 2738,
+     "covered": 0.9996,
+     "layers": 5,
+     "fewest": 2,
+     "most": 6,
+     "first": 0.02784277,
+     "total": 0.2083231,
+     "bare_at": [
+      2.542616,
+      -3.352857,
+      67.67202
+     ]
+    },
+    {
+     "wall": "tubes_S67",
+     "faces": 3815,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 6,
+     "first": 0.015683,
+     "total": 0.1139219,
+     "bare_at": null
+    },
+    {
+     "wall": "tubes_S68",
+     "faces": 3144,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 6,
+     "first": 0.02802184,
+     "total": 0.2102898,
+     "bare_at": null
+    },
+    {
+     "wall": "tubes_S69",
+     "faces": 3150,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 6,
+     "first": 0.02801374,
+     "total": 0.2103107,
+     "bare_at": null
+    },
+    {
+     "wall": "tubes_S70",
+     "faces": 3256,
+     "covered": 0.9999,
+     "layers": 5,
+     "fewest": 3,
+     "most": 6,
+     "first": 0.02814443,
+     "total": 0.2097827,
+     "bare_at": [
+      -4.867789,
+      -1.523683,
+      64.96212
+     ]
+    },
+    {
+     "wall": "tubes_S71",
+     "faces": 3256,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 6,
+     "first": 0.02814377,
+     "total": 0.2097503,
+     "bare_at": null
+    },
+    {
+     "wall": "tubes_S72",
+     "faces": 3148,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 6,
+     "first": 0.02806137,
+     "total": 0.2107233,
+     "bare_at": null
+    },
+    {
+     "wall": "tubes_S73",
+     "faces": 4381,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 2,
+     "most": 6,
+     "first": 0.02387503,
+     "total": 0.1763566,
+     "bare_at": null
+    }
+   ]
+  },
+  "tutorial": {
+   "exit": 0,
+   "seconds": 21.4,
+   "memory_GB": 0.24,
+   "cells": 239667,
+   "check": [
+    "Error in face pyramids: 1 faces are incorrectly oriented."
+   ],
+   "non_orthogonality": "77.387",
+   "average": "11.1228",
+   "skewness": "2.46245",
+   "volume": "49723.4"
+  }
+ },
+ "surface": {
+  "raw": {
+   "triangles": 11888,
+   "pieces": 1,
+   "closed": true,
+   "volume": 49806.538736647526,
+   "open_edges": 0,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 0
+  },
+  "even": {
+   "exit": 0,
+   "seconds": 12.6,
+   "memory_GB": 0.04,
+   "triangles": 44256,
+   "pieces": 1,
+   "closed": true,
+   "volume": 49704.48423138364,
+   "open_edges": 0,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 0
+  }
+ },
+ "host": "Windows AMD64, 4 threads, 13 GB"
+}

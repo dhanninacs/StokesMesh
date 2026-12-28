@@ -1,0 +1,146 @@
+{
+ "case": "motorBike",
+ "what": "motorbike and rider: open, overlapping parts",
+ "from": "incompressibleFluid/motorBike/motorBike",
+ "ways": {
+  "hexcore": {
+   "exit": 0,
+   "seconds": 22.4,
+   "memory_GB": 0.89,
+   "cells": 580771,
+   "check": "OK",
+   "non_orthogonality": "81.8379",
+   "average": "22.816",
+   "skewness": "3.38233",
+   "volume": "1279.68",
+   "layers": [
+    {
+     "wall": "motorBike",
+     "faces": 52891,
+     "covered": 0.9359,
+     "layers": 3,
+     "fewest": 1,
+     "most": 3,
+     "first": 0.002001002,
+     "total": 0.007281938,
+     "bare_at": [
+      1.320023,
+      -0.1538428,
+      0.4116978
+     ]
+    }
+   ]
+  },
+  "poly-hexcore": {
+   "exit": 0,
+   "seconds": 326.8,
+   "memory_GB": 0.91,
+   "cells": 274314,
+   "check": [
+    "High aspect ratio cells found, Max aspect ratio: 4047.67, number of cells 4",
+    "Number of non-orthogonality errors: 12.",
+    "Error in face pyramids: 46 faces are incorrectly oriented.",
+    "Max skewness = 19.5731, 16 highly skew faces detected which may impair the quality of the results"
+   ],
+   "non_orthogonality": "148.792",
+   "average": "20.2206",
+   "skewness": "19.5731",
+   "volume": "1279.68",
+   "layers": [
+    {
+     "wall": "motorBike",
+     "faces": 45272,
+     "covered": 0.9021,
+     "layers": 3,
+     "fewest": 1,
+     "most": 11,
+     "first": 0.002005352,
+     "total": 0.007433034,
+     "bare_at": [
+      1.312068,
+      -0.1531727,
+      0.4258217
+     ]
+    }
+   ]
+  },
+  "cartesianMesh": {
+   "exit": 0,
+   "seconds": 452.4,
+   "memory_GB": 1.19,
+   "improved_in": 16.4,
+   "cells": 224391,
+   "check": [
+    "Number of non-orthogonality errors: 2.",
+    "Error in face pyramids: 2 faces are incorrectly oriented.",
+    "Max skewness = 4.53429, 2 highly skew faces detected which may impair the quality of the results"
+   ],
+   "non_orthogonality": "100.916",
+   "average": "17.2972",
+   "skewness": "4.53429",
+   "volume": "1279.67",
+   "layers": [
+    {
+     "wall": "motorBike",
+     "faces": 37496,
+     "covered": 0.9996,
+     "layers": 4,
+     "fewest": 1,
+     "most": 12,
+     "first": 0.001852263,
+     "total": 0.01239844,
+     "bare_at": [
+      1.001521,
+      0.2021267,
+      0.3743992
+     ]
+    }
+   ]
+  },
+  "tutorial": {
+   "exit": "timeout",
+   "seconds": 840.3,
+   "memory_GB": 5.79,
+   "said": ": 0 faces on cells with determinant < 0.001 : 0 Merging all points on surface that - are used by only two boundary faces and - make an angle with a cosine of more than 0.707107. Removing 6032 straight edge points ... Edge intersection testing: Number of edges : 10402812 Number of edges to retest : 46232 Number of intersected edges : 697035 Undo iteration 0 ---------------- Checking faces in error : non-orthogonality > 65 degrees : 0 faces with face-decomposition tet quality < 1e-30 : 0"
+  }
+ },
+ "surface": {
+  "raw": {
+   "triangles": 331665,
+   "pieces": 5,
+   "closed": false,
+   "volume": 1280.3191240460374,
+   "open_edges": 49,
+   "crowded_edges": 100089,
+   "turned_edges": 0,
+   "crossings": 66
+  },
+  "wrap": {
+   "exit": 0,
+   "seconds": 30.1,
+   "memory_GB": 0.36,
+   "triangles": 610410,
+   "pieces": 3,
+   "closed": true,
+   "volume": 1279.6806177484366,
+   "open_edges": 0,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 0
+  },
+  "even": {
+   "exit": 0,
+   "seconds": 40.2,
+   "memory_GB": 0.33,
+   "triangles": 61276,
+   "pieces": 3,
+   "closed": true,
+   "volume": 1279.6830536575062,
+   "open_edges": 0,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 0
+  }
+ },
+ "host": "Windows AMD64, 4 threads, 13 GB"
+}

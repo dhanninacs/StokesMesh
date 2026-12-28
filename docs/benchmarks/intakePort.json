@@ -1,0 +1,338 @@
+{
+ "case": "intakePort",
+ "what": "an engine's intake port with two valves",
+ "from": "cartesianMesh/intakePortOctree",
+ "ways": {
+  "hexcore": {
+   "exit": 0,
+   "seconds": 3.3,
+   "memory_GB": 0.13,
+   "cells": 209222,
+   "check": "OK",
+   "non_orthogonality": "64.9938",
+   "average": "18.4745",
+   "skewness": "3.03775",
+   "volume": "981293",
+   "layers": [
+    {
+     "wall": "patch000",
+     "faces": 14069,
+     "covered": 0.9977,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.3750019,
+     "total": 2.790591,
+     "bare_at": [
+      20.68838,
+      -34.11114,
+      11.9828
+     ]
+    },
+    {
+     "wall": "patch003",
+     "faces": 374,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.1502622,
+     "total": 1.115638,
+     "bare_at": null
+    },
+    {
+     "wall": "patch004",
+     "faces": 392,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.149953,
+     "total": 1.11382,
+     "bare_at": null
+    },
+    {
+     "wall": "patch005",
+     "faces": 1270,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.1500221,
+     "total": 1.116389,
+     "bare_at": null
+    },
+    {
+     "wall": "patch006",
+     "faces": 587,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.15,
+     "total": 1.116854,
+     "bare_at": null
+    },
+    {
+     "wall": "patch007",
+     "faces": 1257,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 5,
+     "first": 0.1500076,
+     "total": 1.116321,
+     "bare_at": null
+    },
+    {
+     "wall": "patch008",
+     "faces": 585,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.15,
+     "total": 1.116758,
+     "bare_at": null
+    }
+   ]
+  },
+  "poly-hexcore": {
+   "exit": 0,
+   "seconds": 7.9,
+   "memory_GB": 0.18,
+   "cells": 85857,
+   "check": "OK",
+   "non_orthogonality": "64.9999",
+   "average": "13.6454",
+   "skewness": "2.74017",
+   "volume": "981475",
+   "layers": [
+    {
+     "wall": "patch000",
+     "faces": 7307,
+     "covered": 0.9981,
+     "layers": 5,
+     "fewest": 2,
+     "most": 12,
+     "first": 0.3750464,
+     "total": 2.884978,
+     "bare_at": [
+      21.4974,
+      -109.0977,
+      33.89581
+     ]
+    },
+    {
+     "wall": "patch003",
+     "faces": 205,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 8,
+     "first": 0.1503577,
+     "total": 1.127898,
+     "bare_at": null
+    },
+    {
+     "wall": "patch004",
+     "faces": 215,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 12,
+     "first": 0.1500902,
+     "total": 1.12486,
+     "bare_at": null
+    },
+    {
+     "wall": "patch005",
+     "faces": 702,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 13,
+     "first": 0.1500609,
+     "total": 1.116997,
+     "bare_at": null
+    },
+    {
+     "wall": "patch006",
+     "faces": 340,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 7,
+     "first": 0.1500002,
+     "total": 1.242173,
+     "bare_at": null
+    },
+    {
+     "wall": "patch007",
+     "faces": 697,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 3,
+     "most": 7,
+     "first": 0.1500516,
+     "total": 1.117193,
+     "bare_at": null
+    },
+    {
+     "wall": "patch008",
+     "faces": 341,
+     "covered": 0.9995,
+     "layers": 5,
+     "fewest": 4,
+     "most": 8,
+     "first": 0.1500002,
+     "total": 1.240006,
+     "bare_at": [
+      -16.17478,
+      -26.4355,
+      21.4312
+     ]
+    }
+   ]
+  },
+  "cartesianMesh": {
+   "exit": 0,
+   "seconds": 10.5,
+   "memory_GB": 0.16,
+   "cells": 131637,
+   "check": "OK",
+   "non_orthogonality": "69.8125",
+   "average": "9.48264",
+   "skewness": "2.62676",
+   "volume": "980699",
+   "layers": [
+    {
+     "wall": "patch000",
+     "faces": 10654,
+     "covered": 0.9999,
+     "layers": 5,
+     "fewest": 3,
+     "most": 7,
+     "first": 0.2269572,
+     "total": 1.685467,
+     "bare_at": [
+      29.69483,
+      -4.719244,
+      17.36451
+     ]
+    },
+    {
+     "wall": "patch003",
+     "faces": 1092,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.06085954,
+     "total": 0.4470799,
+     "bare_at": null
+    },
+    {
+     "wall": "patch004",
+     "faces": 1092,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 4,
+     "most": 5,
+     "first": 0.05980185,
+     "total": 0.4431443,
+     "bare_at": null
+    },
+    {
+     "wall": "patch005",
+     "faces": 2118,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 6,
+     "first": 0.06305925,
+     "total": 0.474861,
+     "bare_at": null
+    },
+    {
+     "wall": "patch006",
+     "faces": 1031,
+     "covered": 0.9999,
+     "layers": 5,
+     "fewest": 3,
+     "most": 5,
+     "first": 0.06364049,
+     "total": 0.4736902,
+     "bare_at": [
+      26.10726,
+      -18.33991,
+      21.4312
+     ]
+    },
+    {
+     "wall": "patch007",
+     "faces": 2118,
+     "covered": 1.0,
+     "layers": 5,
+     "fewest": 5,
+     "most": 6,
+     "first": 0.06353903,
+     "total": 0.4768291,
+     "bare_at": null
+    },
+    {
+     "wall": "patch008",
+     "faces": 1033,
+     "covered": 0.9999,
+     "layers": 5,
+     "fewest": 3,
+     "most": 5,
+     "first": 0.06357681,
+     "total": 0.4731331,
+     "bare_at": [
+      -26.10696,
+      -18.34111,
+      21.4312
+     ]
+    }
+   ]
+  },
+  "tutorial": {
+   "exit": 0,
+   "seconds": 23.1,
+   "memory_GB": 0.27,
+   "cells": 194022,
+   "check": "OK",
+   "non_orthogonality": "61.0669",
+   "average": "6.71439",
+   "skewness": "1.83671",
+   "volume": "981969"
+  }
+ },
+ "surface": {
+  "raw": {
+   "triangles": 120322,
+   "pieces": 1,
+   "closed": true,
+   "volume": 982256.2653723101,
+   "open_edges": 0,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 0
+  },
+  "even": {
+   "exit": 0,
+   "seconds": 3.5,
+   "memory_GB": 0.06,
+   "triangles": 29832,
+   "pieces": 1,
+   "closed": true,
+   "volume": 981345.0992117599,
+   "open_edges": 0,
+   "crowded_edges": 0,
+   "turned_edges": 0,
+   "crossings": 0
+  }
+ },
+ "host": "Windows AMD64, 4 threads, 13 GB"
+}
