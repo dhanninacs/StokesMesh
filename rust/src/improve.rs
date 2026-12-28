@@ -647,6 +647,19 @@ fn improve_at(mesh: &Mesh, start: Limits, limits: Limits, passes: usize, held: i
         for p in &points {
             holds.entry(*p).or_insert_with(|| hold(*p));
         }
+        // A face the wrong way round is worse than a wall a little off its curve
+        if 2 * pass >= passes {
+            for f in bad.iter().filter(|f| w.folded(&[**f]) > 0) {
+                let sides = [Some(&mesh.owner[*f as usize]), mesh.neighbour.get(*f as usize)];
+                for (f, _) in sides.into_iter().flatten().flat_map(|c| &w.cells[*c as usize]) {
+                    for p in &mesh.faces[*f as usize] {
+                        if let Some(Hold::Slides(wall)) = holds.get_mut(p) {
+                            wall.most = f64::MAX;
+                        }
+                    }
+                }
+            }
+        }
         let turns = in_turns(&w, points.into_iter().filter(|p| !matches!(holds[p], Hold::Fixed)));
         let mut any = false;
         for turn in turns {

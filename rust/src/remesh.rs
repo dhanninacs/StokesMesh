@@ -371,15 +371,18 @@ fn tight(surface: &Surface, tree: &Tree, bend: &[f64], wish: &Wish) -> Vec<(Surf
             for side in [1.0, -1.0] {
                 let start = add(p, mul(n, side * 1e-6 * wish.length));
                 let Some((far, other)) = tree.first_between(start, add(p, mul(n, side * reach))) else { continue };
-                if dot(unit(surface.area(other as usize)), n) > -0.7 {
+                // Walls that lean towards each other meet in an edge, where no length keeps them apart
+                if dot(unit(surface.area(other as usize)), n) > -0.97 {
                     continue;
                 }
                 // Triangles cut off the outside of a bend. Its own does so towards the room when that is the inside; the
                 // other wall faces this one, so for it the same holds
                 let (mine, other) = (-side * mine, bends(other as usize));
                 let other = if side > 0.0 { -other } else { other };
-                if mine.max(other) > 0.0 {
-                    least = least.min(needs(mine.abs().max(other.abs()), far * reach));
+                let (most, room) = (mine.abs().max(other.abs()), far * reach);
+                // Across a rounded edge is the other side of the same bend, about a radius away, and no gap
+                if mine.max(other) > 0.0 && room * most < 0.5 {
+                    least = least.min(needs(most, room));
                 }
             }
             least.max(wish.shortest)

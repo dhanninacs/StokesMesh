@@ -70,7 +70,7 @@ those two can be slanted, so let the numbers differ by no more than you need.
 ## Walls close together
 
 A flat triangle cuts off a little of a curved wall. Where another wall is closer than that, as a shaft in its bearing, the
-two would pass through each other. `surface-remesh` makes the triangles of both shorter there by itself, until they cut off no
+two would pass through each other. `surface-remesh` makes the triangles of both shorter there by itself, where they run side by side, until they cut off no
 more than a quarter of the gap. `--clearance 0.1` keeps closer to the curve, `--clearance 0` leaves the length alone, and `--shortest`
 still holds.
 
@@ -135,8 +135,8 @@ Both of these pass `checkMesh` as a periodic pair, on four cores of an Intel N95
 
 | Rotor 37 | Cells | Time | Largest angle | Largest skewness |
 |---|---|---|---|---|
-| `--with hexcore` | 1.82 million | 12 s | 65.0 | 3.50 |
-| `--with poly-hexcore` | 0.77 million | 27 s | 79.5 | 3.50 |
+| `--with hexcore` | 1.82 million | 12 s | 65.6 | 3.50 |
+| `--with poly-hexcore` | 0.77 million | 27 s | 81.9 | 3.50 |
 
 Make the triangles smaller than the blade is thick at its edges. With 1.5 mm on the blades, polyhedra kept one or two bad faces
 at the trailing edge.
