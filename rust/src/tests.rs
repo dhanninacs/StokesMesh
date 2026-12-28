@@ -479,8 +479,9 @@ fn a_surface_is_searched_and_checked() {
 
 #[test]
 fn a_wrap_of_a_box_is_the_box() {
+    let plain = wrap::Finer::default();
     let s = skin(2);
-    let w = wrap::wrap(&s, 0.08, 0.0, None, None).unwrap();
+    let w = wrap::wrap(&s, 0.08, &plain, 0.0, None, None).unwrap();
     closed(&w);
     assert!((w.volume() - 1.0).abs() < 1e-3, "volume {}", w.volume());
     // The corners are there, and every solid kept its name and its area
@@ -490,15 +491,16 @@ fn a_wrap_of_a_box_is_the_box() {
         let area: f64 = (0..w.triangles.len()).filter(|t| w.solid[*t] == solid).map(|t| norm(w.area(t))).sum();
         assert!((area - want).abs() < 0.12, "{} has area {area}", w.names[solid as usize]);
     }
-    let inner = wrap::wrap(&s, 0.08, 0.0, Some([0.5; 3]), None).unwrap();
+    let inner = wrap::wrap(&s, 0.08, &plain, 0.0, Some([0.5; 3]), None).unwrap();
     closed(&inner);
     assert!((inner.volume() - 1.0).abs() < 1e-3);
 }
 
 #[test]
 fn a_wrap_joins_boxes_that_cross() {
+    let plain = wrap::Finer::default();
     let s = skin(2);
-    let w = wrap::wrap(&together(&s, &shifted(&s, [0.5, 0.0, 0.3])), 0.05, 0.0, None, None).unwrap();
+    let w = wrap::wrap(&together(&s, &shifted(&s, [0.5, 0.0, 0.3])), 0.05, &plain, 0.0, None, None).unwrap();
     closed(&w);
     assert_eq!(surface::check(&w).pieces, 1);
     let want = 2.0 - 0.5 * 0.7;
@@ -506,7 +508,30 @@ fn a_wrap_joins_boxes_that_cross() {
 }
 
 #[test]
+fn a_wrap_is_finer_round_one_solid() {
+    // Two small boxes that cross, in a room fifty times as large. One size for all of it would take 10^9 grid points.
+    let room = Surface { points: skin(1).points.iter().map(|p| mul(*p, 50.0)).collect(), ..skin(1) };
+    let part = together(&skin(2), &shifted(&skin(2), [0.5, 0.0, 0.3]));
+    let mut part = shifted(&part, [20.0, 20.0, 10.0]);
+    part.solid.fill(0);
+    part.names = vec!["part".into()];
+    part.triangles.iter_mut().for_each(|t| t.swap(1, 2));
+    let s = together(&room, &part);
+    let solid = s.names.iter().rposition(|n| n == "part").unwrap() as u32;
+    let finer = wrap::Finer { on: vec![(solid, 0.05)], growth: 0.3 };
+    let inside = Some([5.0, 5.0, 5.0]);
+    let e = wrap::wrap(&s, 0.05, &Default::default(), 0.0, inside, None).err().unwrap();
+    assert!(e.to_string().contains("--on"), "{e}");
+    let w = wrap::wrap(&s, 4.0, &finer, 0.0, inside, None).unwrap();
+    closed(&w);
+    assert_eq!(surface::check(&w).pieces, 2);
+    let want = 125_000.0 - (2.0 - 0.5 * 0.7);
+    assert!((w.volume() - want).abs() < 0.02, "volume {} instead of {want}", w.volume());
+}
+
+#[test]
 fn a_wrap_covers_small_holes_only() {
+    let plain = wrap::Finer::default();
     // Leave one of the 5 x 5 squares out of the top
     let mut s = skin(5);
     let hole: Vec<usize> = (0..s.triangles.len())
@@ -526,14 +551,14 @@ fn a_wrap_covers_small_holes_only() {
     let l = wrap::leak(&grid, inside).unwrap().unwrap();
     assert!((l.width - 0.2).abs() < 0.05, "the hole is 0.2 wide, not {}", l.width);
     assert!(dist(l.narrowest, [0.5, 0.5, 1.0]) < 0.12);
-    assert!(wrap::wrap(&s, 0.04, 0.1, Some(inside), None).is_err());
-    let w = wrap::wrap(&s, 0.04, 0.25, Some(inside), None).unwrap();
+    assert!(wrap::wrap(&s, 0.04, &plain, 0.1, Some(inside), None).is_err());
+    let w = wrap::wrap(&s, 0.04, &plain, 0.25, Some(inside), None).unwrap();
     closed(&w);
     assert!((w.volume() - 1.0).abs() < 0.01, "volume {}", w.volume());
     assert!(w.solid.contains(&3), "the cover is not marked");
     // Only gaps in the box given are covered
-    assert!(wrap::wrap(&s, 0.04, 0.25, Some(inside), Some(([0.0; 3], [1.0, 1.0, 0.5]))).is_err());
-    assert!(wrap::wrap(&s, 0.04, 0.25, Some(inside), Some(([0.2, 0.2, 0.7], [0.8, 0.8, 1.3]))).is_ok());
+    assert!(wrap::wrap(&s, 0.04, &plain, 0.25, Some(inside), Some(([0.0; 3], [1.0, 1.0, 0.5]))).is_err());
+    assert!(wrap::wrap(&s, 0.04, &plain, 0.25, Some(inside), Some(([0.2, 0.2, 0.7], [0.8, 0.8, 1.3]))).is_ok());
 }
 
 #[test]
@@ -1291,6 +1316,29 @@ fn slivers_are_not_cut_into_thousands_of_points() {
     let even = remesh::remesh(&s, &wish(0.2)).unwrap();
     assert!((even.volume() / s.volume() - 1.0).abs() < 0.01, "{}", even.volume());
     assert!(even.edges().values().all(|e| e.len() == 2));
+}
+
+#[test]
+fn splitting_ends_beside_edges_that_have_to_stay() {
+    // Layers that grow outwards from a thin rod: the edges of their rim get longer than those wanted beside it
+    let (n, across) = (12u32, 8.0);
+    let ring = |r: f64| (0..n).map(move |i| (i as f64 / n as f64 * std::f64::consts::TAU).sin_cos()).map(move |(y, x)| [r * x, r * y, 0.0]);
+    let mut s = Surface { names: vec!["opening".into()], ..Default::default() };
+    s.points.extend(ring(1.0).chain(ring(across)));
+    for i in 0..n {
+        let j = (i + 1) % n;
+        s.triangles.extend([[i, i + n, j + n], [i, j + n, j]]);
+    }
+    s.solid = vec![0; s.triangles.len()];
+    let tree = Tree::new(&s);
+    let mut w = remesh::Work::new(&s, 30.0);
+    let lines = w.lines();
+    let still = (0..n).map(|i| (i.min((i + 1) % n), i.max((i + 1) % n))).collect();
+    let guide = remesh::Guide::new(&tree, lines, 0.2, |_| 0.2);
+    for _ in 0..3 {
+        guide.pass(&mut w, &still);
+    }
+    assert!(w.points.len() < 60_000, "{} points", w.points.len());
 }
 
 #[test]

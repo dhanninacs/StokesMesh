@@ -293,6 +293,8 @@ pub struct Guide<'a> {
     tree: &'a Tree<'a>,
     to_line: Box<dyn Fn(V3, V3) -> V3 + Sync + 'a>,
     length_at: Box<dyn Fn(V3) -> f64 + Sync + 'a>,
+    /// Places with shorter edges yet, where triangles as long as they were pass through each other.
+    crossed: Vec<(V3, f64)>,
 }
 
 /// The nearest place on a set of lines, from places not much further away than `reach`.
@@ -359,8 +361,10 @@ fn tight(surface: &Surface, tree: &Tree, bend: &[f64], wish: &Wish) -> Vec<(Surf
     };
     let found = par::map(surface.triangles.len(), |t| {
         let most = surface.triangles[t].iter().map(|p| bend[*p as usize]).fold(0.0, f64::max);
-        // Further away than this, triangles of the length asked for do no harm
-        let reach = most * wish.length * wish.length / (8.0 * wish.gap);
+        // Further away than this, triangles of the length asked for on this solid do no harm
+        let length = wish.on.iter().rev().find(|x| x.0 == surface.solid[t]).map_or(wish.length, |x| x.1.min(wish.length));
+        let shortest = if wish.shortest < length { wish.shortest } else { 0.1 * length };
+        let reach = most * length * length / (8.0 * wish.gap);
         if reach <= 0.0 {
             return vec![];
         }
@@ -369,7 +373,7 @@ fn tight(surface: &Surface, tree: &Tree, bend: &[f64], wish: &Wish) -> Vec<(Surf
         let look = |p: V3| {
             let mut least = f64::MAX;
             for side in [1.0, -1.0] {
-                let start = add(p, mul(n, side * 1e-6 * wish.length));
+                let start = add(p, mul(n, side * 1e-6 * length));
                 let Some((far, other)) = tree.first_between(start, add(p, mul(n, side * reach))) else { continue };
                 // Walls that lean towards each other meet in an edge, where no length keeps them apart
                 if dot(unit(surface.area(other as usize)), n) > -0.97 {
@@ -385,7 +389,7 @@ fn tight(surface: &Surface, tree: &Tree, bend: &[f64], wish: &Wish) -> Vec<(Surf
                     least = least.min(needs(most, room));
                 }
             }
-            least.max(wish.shortest)
+            least.max(shortest)
         };
         // Places all over the triangle, near enough to each other for the length found
         let long = dist(a, b).max(dist(b, c)).max(dist(c, a));
@@ -399,12 +403,12 @@ fn tight(surface: &Surface, tree: &Tree, bend: &[f64], wish: &Wish) -> Vec<(Surf
                     let (u, v) = (0.01 + 0.97 * u, 0.01 + 0.97 * v);
                     let p = add(a, add(mul(sub(b, a), u), mul(sub(c, a), v)));
                     let l = look(p);
-                    if l < wish.length {
+                    if l < length {
                         out.push((p, l));
                     }
                 }
             }
-            let least = out.iter().map(|x| x.1).fold(wish.length, f64::min);
+            let least = out.iter().map(|x| x.1).fold(length, f64::min);
             if long <= 2.0 * least * parts as f64 || parts >= 256 {
                 return out;
             }
@@ -521,24 +525,43 @@ pub fn remesh(surface: &Surface, wish: &Wish) -> Result<Surface> {
         l
     };
     let longest = wish.on.iter().map(|x| x.1).fold(wish.length, f64::max);
-    let guide = Guide { tree: &tree, to_line: along(lines, longest), length_at: Box::new(length_at) };
+    let mut guide = Guide { tree: &tree, to_line: along(lines, longest), length_at: Box::new(length_at), crossed: vec![] };
     for _ in 0..wish.passes {
         guide.pass(&mut w, &BTreeSet::new());
     }
-    Ok(w.surface(surface))
+    let mut out = w.surface(surface);
+    // Flat triangles that cut through another wall close by, which the surface they were made from does not
+    for round in 0..6 {
+        let through = crossing(&out);
+        if through.is_empty() || (round == 0 && !crossing(surface).is_empty()) {
+            break;
+        }
+        let places: Vec<V3> = through.iter().flat_map(|(s, t)| [*s, *t]).flat_map(|t| out.corners(t as usize)).collect();
+        let shorter: Vec<(V3, f64)> = par::map(places.len(), |i| (places[i], 0.6 * guide.wanted(places[i])));
+        guide.crossed.extend(shorter);
+        for _ in 0..2 {
+            guide.pass(&mut w, &BTreeSet::new());
+        }
+        out = w.surface(surface);
+    }
+    Ok(out)
 }
 
 impl<'a> Guide<'a> {
     pub fn new(tree: &'a Tree<'a>, lines: Vec<Line>, reach: f64, length_at: impl Fn(V3) -> f64 + Sync + 'a) -> Guide<'a> {
-        Guide { tree, to_line: along(lines, reach), length_at: Box::new(length_at) }
+        Guide { tree, to_line: along(lines, reach), length_at: Box::new(length_at), crossed: vec![] }
+    }
+
+    fn wanted(&self, p: V3) -> f64 {
+        self.crossed.iter().fold((self.length_at)(p), |l, (q, on)| l.min(on + 0.3 * dist(p, *q)))
     }
 
     /// The length wanted for an edge. One of two sides that are to stay alike has the shorter of what both want.
     fn length_of(&self, w: &Work, (a, b): (u32, u32)) -> f64 {
         let at = mul(add(w.points[a as usize], w.points[b as usize]), 0.5);
-        let own = (self.length_at)(at);
+        let own = self.wanted(at);
         match &w.twins {
-            Some(x) if w.side(a, b) == On::Leader => own.min((self.length_at)(x.place.there(at))),
+            Some(x) if w.side(a, b) == On::Leader => own.min(self.wanted(x.place.there(at))),
             _ => own,
         }
     }
@@ -599,7 +622,7 @@ impl<'a> Guide<'a> {
         }
         // No longer than wanted, or than what is there now and still to be split. Moving a point sideways makes
         // the long ones a little longer
-        let length = (self.length_at)(to);
+        let length = self.wanted(to);
         let there = [stay, go].into_iter().flat_map(|x| &w.around[x as usize]).map(|t| w.longest(w.triangles[*t as usize]));
         let there = there.fold(1.5 * length, f64::max);
         let most = if there > 2.0 * length { there + 0.5 * length } else { there };
@@ -625,6 +648,15 @@ impl<'a> Guide<'a> {
         let (tree, to_line) = (self.tree, &self.to_line);
         // Split long edges, the longest first
         let (mut least, mut stuck) = (f64::MAX, 0);
+        // Beside a longer edge that has to stay, two others would be split in turn without end, flatter every time
+        let beside_longer = |w: &Work, (a, b): (u32, u32)| {
+            let long = |a: u32, b: u32| dist(w.points[a as usize], w.points[b as usize]);
+            let own = long(a, b);
+            w.on_edge(a, b).iter().any(|t| {
+                let q = w.triangles[*t as usize];
+                (0..3).map(|k| pair(q[k], q[(k + 1) % 3])).any(|e| still.contains(&e) && long(e.0, e.1) > own)
+            })
+        };
         loop {
             let edges: Vec<(u32, u32)> = w.edges().into_iter().filter(|e| !still.contains(e)).collect();
             let now = &*w;
@@ -632,7 +664,7 @@ impl<'a> Guide<'a> {
                 let (a, b) = edges[i];
                 let (p, q) = (now.points[a as usize], now.points[b as usize]);
                 let r = dist(p, q) / self.length_of(now, (a, b));
-                (r > 4.0 / 3.0 && now.side(a, b) != On::Follower).then_some((r, (a, b)))
+                (r > 4.0 / 3.0 && now.side(a, b) != On::Follower && !beside_longer(now, (a, b))).then_some((r, (a, b)))
             })
             .into_iter()
             .flatten()

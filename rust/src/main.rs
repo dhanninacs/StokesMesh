@@ -172,7 +172,7 @@ Surfaces (STL files instead of a case)
                                                 not match stitched, openings up to w wide closed,
                                                 pieces up to d across gone, and what lies inside others
   surface-orient  a.stl -o b.stl                  all triangles facing the right way
-  surface-wrap    a.stl -o b.stl --size h [--gap g [--box low high]] [--inside point]
+  surface-wrap    a.stl -o b.stl --size h [--on solid h ...] [--growth 0.3] [--gap g [--box low high]] [--inside point]
                                                 a closed surface, with gaps up to g covered
   surface-leak    a.stl --size h --inside point [--json file]   the widest way out, and how wide
   surface-remesh  a.stl -o b.stl --length l [--angle 30] [--bend degrees [--shortest s]] [--passes 6]
@@ -1227,7 +1227,13 @@ fn on_surface(command: &str, args: &Args) -> Result<()> {
                 Some((_, v)) => Some((vector("--box", &v[0])?, vector("--box", &v[1])?)),
                 None => None,
             };
-            return write(&wrap::wrap(&s, size("--size")?, args.number("--gap", 0.0)?, args.point("--inside")?, only)?);
+            let (h, gap) = (size("--size")?, args.number("--gap", 0.0)?);
+            let on = args.pairs("--on").into_iter().map(|(name, l)| {
+                let which = s.names.iter().position(|n| n == name).ok_or(format!("There is no solid {name}"))?;
+                Ok((which as u32, number("--on", l)?))
+            });
+            let finer = wrap::Finer { on: on.collect::<Result<_>>()?, growth: args.number("--growth", 0.3)? };
+            return write(&wrap::wrap(&s, h, &finer, gap, args.point("--inside")?, only)?);
         }
         "surface-pinch" => {
             let (new, said) = pinch::pinch(&s, size("--size")?, args.number("--angle", 30.0)?);
@@ -1257,6 +1263,12 @@ fn on_surface(command: &str, args: &Args) -> Result<()> {
             if length <= 0.0 {
                 return Err("--length has to be above zero".into());
             }
+            // Which way a triangle faces tells the two sides of a thin part from each other
+            let mut s = s;
+            if s.sides().chunk_by(surface::same_edge).any(|l| l.len() == 2 && l[0].3 == l[1].3) {
+                println!("{} triangles turned round, to face the same way as their neighbours", surface::orient(&mut s));
+            }
+            let s = s;
             let wish = remesh::Wish {
                 length,
                 angle: args.number("--angle", 30.0)?,

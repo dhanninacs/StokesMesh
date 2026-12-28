@@ -66,6 +66,8 @@ const TOOLS: &[Tool] = &[
         does: "a closed surface round a leaky or overlapping one",
         knobs: &[
             knob("--size", "length", "needed", "triangles of the new surface; smaller follows the part closer"),
+            knob("--on", "solid length", "none", "a smaller size round one solid, as a vehicle in a wind tunnel; repeat for more"),
+            knob("--growth", "number", "0.3", "how fast the size grows away from those solids"),
             knob("--gap", "length", "0", "openings up to this wide are covered"),
             knob("--inside", "x,y,z", "outside", "wrap from this place inside"),
         ],

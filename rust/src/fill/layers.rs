@@ -105,6 +105,9 @@ pub fn heights(count: usize, first: f64, total: f64) -> Vec<f64> {
     if total <= sum(1.0) * (1.0 + 1e-9) {
         return vec![total / count as f64; count];
     }
+    if count == 1 {
+        return vec![total];
+    }
     let (mut low, mut high) = (1.0, 2.0);
     while sum(high) < total {
         high *= 2.0;
@@ -590,6 +593,11 @@ pub fn grow(surface: &Surface, wish: &Wish, same: Option<(u32, u32)>) -> Result<
         around.dedup();
         let lower: Vec<usize> = around.into_iter().filter(|o| counts[*o] < n).collect();
         let own = hows[c].iter().min_by_key(|h| h.count).unwrap();
+        if lower.is_empty() {
+            // Fewer than the wall's own, but not for a neighbour: as high in all
+            (first[c], total[c]) = (own.first, own.total);
+            continue;
+        }
         // One of as many steps as are left up to the wall's own number
         let part = 1.0 / (own.count + 1 - n) as f64;
         let mean = |of: &[f64]| lower.iter().map(|o| of[*o]).sum::<f64>() / lower.len() as f64;
