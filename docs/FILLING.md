@@ -53,6 +53,20 @@ It is not a replacement for `cartesianMesh`, which cuts its hexahedra from a gri
 Take it where cells should stand square on curved walls and the part's shape has to be kept. Not for several bodies: the
 body behind a wall cannot have the same squares.
 
+## Other layers on each wall
+
+`--layers`, `--first` and `--ratio` are for all the `--walls`. `--layers-on walls count first ratio`, as often as you like,
+gives some walls their own; those named there need not be among the `--walls`:
+
+```bash
+stokesmesh fill . --surface surface.stl --with polyhedra --layers-on wing,tail 20 1e-5 1.2 --layers-on ground 4 2e-3 1.2
+```
+
+Where two such walls meet, both have the fewest of the two there. From point to point the number grows by one, and the heights
+go over from one wall's to the other's, until each wall has its own. A wall with 16 layers more than its neighbour has all of
+them from the seventeenth point on. A layer that ends is a wedge beside a whole cell: with very thin layers the faces between
+those two can be slanted, so let the numbers differ by no more than you need.
+
 ## Smaller cells where you want them
 
 `--finer place size`, as often as you like, for the wake behind a body or a gap to look into:

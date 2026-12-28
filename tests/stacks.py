@@ -65,8 +65,9 @@ def patch_width(case, patch, smallest=False):
     return float(np.percentile(widths, 2 if smallest else 50))
 
 
-def stacks(case, patch, depth=80):
-    """For every face of the patch, the heights of the cells above it, as long as they are prisms."""
+def stacks(case, patch, depth=80, square=False):
+    """For every face of the patch, the heights of the cells above it, as long as they are prisms: from middle to middle,
+    or `square` to the wall."""
     points, faces, owner, neighbour, patches = read(case)
     cells = [[] for _ in range(max(owner.max(), neighbour.max()) + 1)]
     for i, c in enumerate(owner):
@@ -86,7 +87,9 @@ def stacks(case, patch, depth=80):
                 if len(across) != 1 or len(faces[across[0]]) != len(mine) or sides != len(mine):
                     break
                 gap = points[faces[across[0]]].mean(0) - points[faces[face]].mean(0)
-                heights.append(float(np.linalg.norm(gap)))
+                p = points[faces[face]]
+                up = np.cross(p - p.mean(0), np.roll(p, -1, 0) - p.mean(0)).sum(0)
+                heights.append(float(abs(gap @ up) / np.linalg.norm(up) if square else np.linalg.norm(gap)))
                 face = across[0]
                 if face >= len(neighbour):
                     break

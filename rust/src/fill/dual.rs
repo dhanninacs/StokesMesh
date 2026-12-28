@@ -342,22 +342,25 @@ pub fn sharp_edges(triangles: &[[u32; 3]], at: &[V3], angle: f64) -> usize {
     (0..triangles.len()).flat_map(|t| [0, 1, 2].map(|k| (t, k))).filter(|(t, k)| cut[*t][*k] && fans.near[*t][*k] != u32::MAX).count() / 2
 }
 
-/// The middles at the top of the layers, which are those of the front. Where a corner has no layers the middles beside it
-/// stay on the wall in all levels: the layers taper off towards it, and end without a step.
+/// The middles at the top of the layers, which are those of the front. Where a corner has fewer layers, or none, the
+/// middles beside it go no higher than it does: the others taper off towards it, and end without a step. `high` is how
+/// many layers each column has.
 fn run_out(
     front: &Front,
     fans: &Fans,
     wall: &Fans,
     levels: &mut [Middles],
     middles: &mut Middles,
-    bare: &dyn Fn(u32) -> bool,
+    high: &[usize],
 ) -> Middles {
     let mut top = Middles { centre: levels[0].centre.clone(), edge: levels[0].edge.clone() };
     let layered = front.from.iter().enumerate().filter_map(|(t, f)| if let From::Layer(j) = f { Some((t, *j as usize)) } else { None });
     for (t, j) in layered {
         let q = wall.triangles[j];
-        if q.iter().any(|c| bare(*c)) {
-            for level in &mut *levels {
+        let least = q.iter().map(|c| high[*c as usize]).min().unwrap();
+        if least < levels.len() {
+            top.centre[j] = levels[least].centre[j];
+            for level in &mut levels[least..] {
                 level.centre[j] = top.centre[j];
             }
             middles.centre[t] = top.centre[j];
@@ -365,11 +368,13 @@ fn run_out(
             top.centre[j] = middles.centre[t];
         }
         for e in 0..3 {
-            if !(bare(q[e]) || bare(q[(e + 1) % 3])) {
+            let least = high[q[e] as usize].min(high[q[(e + 1) % 3] as usize]);
+            if least == levels.len() {
                 top.edge[j][e] = middles.edge[t][e];
                 continue;
             }
-            for level in &mut *levels {
+            top.edge[j][e] = levels[least].edge[j][e];
+            for level in &mut levels[least..] {
                 level.edge[j][e] = top.edge[j][e];
             }
             // Towards plain wall the layers end, but the front goes on
@@ -446,6 +451,7 @@ pub fn polyhedra(
     let mut middles = Middles::new(&fans, &cut, &rounds, |p| at[p as usize], both, points);
     // Cells: round the points, then those of the layers, one for each sector so that none is bent round an edge
     let wall_rounds = wall.as_ref().zip(wall_cut.as_ref()).map(|(w, cut)| Rounds::new(w, cut, &OnWall { angle: &|j, k| wide(feet(j), k), place: &|j| mean(feet(j)) }));
+    let high = front.layers.as_ref().map_or(vec![], |l| l.high());
     let mut before = vec![0usize; columns + 1];
     if let Some(r) = &wall_rounds {
         for c in 0..columns {
@@ -466,7 +472,7 @@ pub fn polyhedra(
             let mut levels: Vec<Middles> = (0..count)
                 .map(|k| Middles::new(w, cut, r, |c| at[l.columns[c as usize][k] as usize], |t| shared[l.patch[t] as usize], points))
                 .collect();
-            let top = run_out(front, &fans, w, &mut levels, &mut middles, &|c| own_point(c).is_some());
+            let top = run_out(front, &fans, w, &mut levels, &mut middles, &high);
             levels.push(top);
             levels
         }
@@ -627,7 +633,7 @@ pub fn polyhedra(
                     let t = l.triangles[j as usize];
                     let k = (0..3).find(|k| *l.columns[t[*k] as usize].last().unwrap() == p).unwrap();
                     let shared = matches!(s.ends, Some([End::Middle(_), _])) as usize;
-                    under(t[k], wall_rounds.as_ref().unwrap().of[j as usize][k][shared] as usize, count - 1)
+                    under(t[k], wall_rounds.as_ref().unwrap().of[j as usize][k][shared] as usize, high[t[k] as usize] - 1)
                 }
             };
             parts.face(&middles.polygon(s, p), p, into);
@@ -640,7 +646,7 @@ pub fn polyhedra(
 
     for c in (0..columns as u32).filter(|c| own_point(*c).is_none()) {
         let sectors = &r.sectors[c as usize];
-        for (k, level) in levels.iter().enumerate().take(count) {
+        for (k, level) in levels.iter().enumerate().take(high[c as usize]) {
             for (i, s) in sectors.iter().enumerate() {
                 let into = if k == 0 { PATCH | l.patch[s.triangles[0] as usize] } else { under(c, i, k - 1) };
                 parts.face(&level.polygon(s, l.columns[c as usize][k]), under(c, i, k), into);
@@ -652,7 +658,7 @@ pub fn polyhedra(
             // Between the two halves of a wide sector
             if let End::Middle(t) = ends[1] {
                 let own = &l.columns[c as usize];
-                for k in 0..count {
+                for k in 0..high[c as usize] {
                     let m = |k: usize| levels[k].centre[t as usize];
                     parts.face(&[m(k + 1), own[k + 1], own[k], m(k)], under(c, i, k), under(c, i + 1, k));
                 }
@@ -665,7 +671,7 @@ pub fn polyhedra(
             });
             let own = &l.columns[c as usize];
             let (first, last) = (rim(t0, k0), rim(t1, k1));
-            for k in 0..count {
+            for k in 0..high[c as usize] {
                 let m0 = |k: usize| levels[k].edge[t0 as usize][k0];
                 let m1 = |k: usize| levels[k].edge[t1 as usize][k1];
                 match (first, last) {
@@ -732,6 +738,20 @@ pub fn polyhedra(
             let top = *l.columns[c as usize].last().unwrap();
             joined.extend(own.map(|i| (i as u32, top)));
             feet.insert(top, l.columns[c as usize][0]);
+        }
+    }
+    // A column with one layer more than all those round it ends in a cell with a floor and a roof but no sides
+    let mut faces = vec![0u8; all - old];
+    for c in parts.sides.iter().flat_map(|s| [s.0, s.1]).map(|c| c as usize).filter(|c| (old..all).contains(c)) {
+        faces[c - old] = faces[c - old].saturating_add(1);
+    }
+    for c in (0..columns as u32).filter(|c| high[*c as usize] > 0) {
+        let column = &l.columns[c as usize];
+        let (top, k) = (*column.last().unwrap(), high[c as usize] - 1);
+        for i in (0..r.sectors[c as usize].len()).map(|s| cell_of(c, s) + k).filter(|i| faces[*i] < 4) {
+            if joined.insert((old + i) as u32, top).is_none() {
+                feet.insert(top, column[k]);
+            }
         }
     }
     let parts = join(parts, &joined);

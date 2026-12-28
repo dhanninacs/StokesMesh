@@ -969,6 +969,45 @@ def filled_over_layers(b):
 
 
 @feature
+def filled_with_other_layers_on_each_wall(b):
+    """Every wall has the number and the heights asked for on it, and they step down one at a time where walls meet."""
+    asked = {"low_x": (8, 0.002, 1.3), "low_y": (3, 0.01, 1.2), "high_y": (5, 0.004, 1.25), "low_z": (5, 0.004, 1.25)}
+    low, high = np.zeros(3), np.array([1.5, 1.0, 1.0])
+    solid = box(low, high)[0]
+    write(b.parts / "four_walls.stl", solid)
+    words = ["--walls", "low_x,low_y,high_y,low_z", "--layers", 5, "--first", 0.004, "--ratio", 1.25]
+    words += [w for name in ("low_x", "low_y") for w in ("--layers-on", name, *asked[name])]
+    for way in ("tetrahedra", "hexcore", "polyhedra", "poly-hexcore"):
+        r = filled(b, f"layers_on_{way}", "four_walls", 0.06, "--with", way, *words)
+        close(r["volume"], 1.5, 1e-6)
+        for name, (n, first, ratio) in asked.items():
+            found = stacks(r["case"], name, square=True)
+            # Well inside the wall; near the others there are fewer
+            own = [h for h in found if len(h) >= n]
+            assert r["non_ortho"] < 70 and len(own) > 0.25 * len(found), (way, name, np.bincount([len(h) for h in found]))
+            close(np.median([h[:n] for h in own], axis=0), first * ratio ** np.arange(n), 0.02)
+
+    # Two bodies with their own on either side of the wall between them
+    case = b.work / "layers_on_bodies"
+    shutil.rmtree(case, ignore_errors=True)
+    run_parts.prepare(case)
+    (case / "constant/geometry").mkdir(parents=True, exist_ok=True)
+    for name, part in (("core", "core"), ("hole", "drilled")):
+        shutil.copy(b.parts / f"{part}.stl", case / f"constant/geometry/body_{name}.stl")
+    on = ("--layers-on", "core_to_hole", 6, 0.004, 1.2, "--layers-on", "hole/hole_to_core", 3, 0.02, 1.1)
+    said = run_tool("fill-bodies", case, "--regions", "core,hole", "--length", 0.1, "--with", "tetrahedra", *on)
+    assert " match\n" in said and "do not match" not in said and run_parts.check(case)["ok"], said
+    for name, n, first in (("core", 6, 0.004), ("hole", 3, 0.02)):
+        wall = "core_to_hole" if name == "core" else "hole_to_core"
+        alone = b.work / f"layers_on_{name}"
+        shutil.rmtree(alone, ignore_errors=True)
+        shutil.copytree(case / "constant" / name / "polyMesh", alone / "constant/polyMesh")
+        found = [h for h in stacks(alone, wall, square=True) if len(h) >= n]
+        assert len(found) > 100, (name, len(found))
+        close(np.median([h[0] for h in found]), first, 0.02)
+
+
+@feature
 def filled_with_sharp_edges(b):
     """Layers on all walls of parts with inner and outer corners, whose shape has to stay exactly as it is."""
     for part, length in (("ell", 0.12), ("drilled", 0.25), ("wedge", 0.07)):

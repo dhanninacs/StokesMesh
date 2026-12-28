@@ -1304,7 +1304,7 @@ fn layers_have_the_heights_asked_for() {
     assert_eq!(layers::heights(4, 0.01, 0.02), vec![0.005; 4]);
 
     let front = remesh::remesh(&skin(1), &wish(0.15));
-    let made = layers::grow(&front, &layers::Wish { walls: vec![true; front.names.len()], held: vec![false; front.names.len()], count: 3, first: 0.01, total: 0.04 }).unwrap();
+    let made = layers::grow(&front, &layers::Wish { walls: vec![Some(layers::How { count: 3, first: 0.01, total: 0.04 }); front.names.len()], held: vec![false; front.names.len()] }).unwrap();
     let l = made.layers.as_ref().unwrap();
     assert!(l.share.iter().all(|s| *s == 1.0));
     // A box stays a box, smaller by the thickness on every side
@@ -1336,8 +1336,9 @@ fn blade() -> (Surface, usize) {
 #[test]
 fn layers_go_round_sharp_edges() {
     let (s, own) = blade();
-    let walls: Vec<bool> = (0..s.names.len()).map(|i| i < own).collect();
-    let made = layers::grow(&s, &layers::Wish { held: vec![false; walls.len()], walls, count: 5, first: 0.004, total: 0.03 }).unwrap();
+    let how = layers::How { count: 5, first: 0.004, total: 0.03 };
+    let walls: Vec<_> = (0..s.names.len()).map(|i| (i < own).then_some(how)).collect();
+    let made = layers::grow(&s, &layers::Wish { held: vec![false; walls.len()], walls }).unwrap();
     let share = &made.layers.as_ref().unwrap().share;
     let cut = share.iter().filter(|s| **s < 1.0).count();
     assert_eq!(cut, 0, "of {}", share.len());
@@ -1361,9 +1362,10 @@ fn layers_that_end_on_a_sharp_edge_are_not_skewed() {
             *p = turn([p[0].signum(), 0.0, z], [0.0, 0.0, 1.0], z / 1.5);
         }
     }
-    let walls = (0..=end).map(|i| i < own).collect();
+    let how = layers::How { count: 12, first: 0.004, total: 0.2 };
+    let walls = (0..=end).map(|i| (i < own).then_some(how)).collect();
     let ends = (0..=end).map(|i| i == end).collect();
-    let made = layers::grow(&s, &layers::Wish { walls, held: ends, count: 12, first: 0.004, total: 0.2 }).unwrap();
+    let made = layers::grow(&s, &layers::Wish { walls, held: ends }).unwrap();
     let l = made.layers.as_ref().unwrap();
     let count = l.columns[0].len() - 1;
     let tets = fill::tets::Tets { corners: vec![], near: vec![] };

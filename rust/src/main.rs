@@ -86,6 +86,7 @@ From a surface mesh that stays as it is (Gmsh fills the space; it has to be on t
               [--walls a,b] [--symmetry c,d] [--only-surface]   the second writes the surface mesh alone, to look at
               [--bare e,f] [--cover name]   walls without layers; the name for openings that surface-wrap covered
               [--layers n --first h1 [--ratio 1.2 | --thickness t]]   layers on the walls; they run out where they do not fit
+              [--layers-on a,b n h1 ratio ...]   other layers on these walls; where two walls meet the fewest go on
               [--largest h] [--growth 0.3] [--rows 2]   cubes: the largest, how fast they grow, cells between them and the walls
               [--finer place size ...]      cells no larger than size there, growing with the distance; also for surface-remesh.
                                                 A place is box:x0,y0,z0,x1,y1,z1 | ball:x,y,z,r | cylinder:x0,y0,z0,x1,y1,z1,r
@@ -188,6 +189,7 @@ struct Args {
 fn words_after(option: &str) -> Option<usize> {
     Some(match option {
         "--box" | "--turn" | "--body" | "--improve" | "--on" | "--finer" => 2,
+        "--layers-on" => 4,
         "--hold-boundary" | "--join" | "--times" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" | "--quads" | "--only-surface" | "--regions-apart" | "--outer-only" | "--region" | "--check" | "--dry" | "--ascii" => 0,
         "-o" | "--worst" | "--json" | "--walls" | "--square" | "--mesh" | "--outer" | "--room" | "--rows" | "--layers" | "--cell-zone" | "--patch" | "--scale"
         | "--about" | "--by" | "--mirror" | "--count" | "--tolerance" | "--thickness" | "--ratio" | "--along"
@@ -237,7 +239,7 @@ impl Args {
         self.get(name).map_or(Ok(otherwise), |t| number(name, t))
     }
     fn count(&self, name: &str, otherwise: usize) -> Result<usize> {
-        self.get(name).map_or(Ok(otherwise), |t| t.parse().map_err(|_| format!("{name}: {t} is not a whole number")))
+        self.get(name).map_or(Ok(otherwise), |t| whole(name, t))
     }
     fn point(&self, name: &str) -> Result<Option<V3>> {
         self.get(name).map(|t| vector(name, t)).transpose()
@@ -256,6 +258,10 @@ impl Args {
 
 fn number(name: &str, text: &str) -> Result<f64> {
     text.parse().ok().filter(|x: &f64| x.is_finite()).ok_or(format!("{name}: {text} is not a number"))
+}
+
+fn whole(name: &str, text: &str) -> Result<usize> {
+    text.parse().map_err(|_| format!("{name}: {text} is not a whole number"))
 }
 
 fn vector(name: &str, text: &str) -> Result<V3> {
@@ -333,6 +339,8 @@ fn tolerance(args: &Args, mesh: &Mesh) -> Result<f64> {
 /// wall. In a case with several bodies, which `body` is then one of, a name need not be on every one of them.
 fn how_to_fill(body: &str, surface: &surface::Surface, shared: &[bool], args: &Args) -> Result<fill::Wish> {
     let mut walls = vec![false; surface.names.len()];
+    // Walls with layers of their own
+    let mut own_layers: Vec<Option<fill::layers::How>> = vec![None; surface.names.len()];
     let mut kinds: Vec<String> = shared.iter().map(|s| if *s { "wall" } else { "patch" }.to_string()).collect();
     for (option, kind, grows) in [("--walls", "wall", true), ("--symmetry", "symmetry", false), ("--bare", "wall", false)] {
         for name in args.get(option).into_iter().flat_map(|w| w.split(',')) {
@@ -346,10 +354,22 @@ fn how_to_fill(body: &str, surface: &surface::Surface, shared: &[bool], args: &A
             kinds[i] = kind.into();
         }
     }
+    for (_, v) in args.named.iter().filter(|x| x.0 == "--layers-on") {
+        let how = layers_of(whole("--layers-on", &v[1])?, number("--layers-on", &v[2])?, number("--layers-on", &v[3])?, None)?;
+        let mut found = false;
+        for name in v[0].split(',') {
+            for i in (0..walls.len()).filter(|i| fill::bodies::named(body, &surface.names[*i], name)) {
+                (walls[i], kinds[i], own_layers[i], found) = (true, "wall".into(), Some(how), true);
+            }
+        }
+        if !found && body.is_empty() {
+            return Err(format!("There is no solid {}", v[0]));
+        }
+    }
     let mut square = vec![];
     for name in args.get("--square").into_iter().flat_map(|w| w.split(',')) {
         match surface.names.iter().position(|n| fill::bodies::named(body, n, name)) {
-            Some(i) if walls[i] && args.count("--layers", 0)? > 0 => {
+            Some(i) if walls[i] && (args.count("--layers", 0)? > 0 || own_layers[i].is_some()) => {
                 return Err(format!("{name} cannot have layers and be a side of the --square box"));
             }
             Some(i) => square.push(i as u32),
@@ -363,22 +383,22 @@ fn how_to_fill(body: &str, surface: &surface::Surface, shared: &[bool], args: &A
     let quads = args.get("--with") == Some("hexahedra");
     // Hexahedra as high as they are wide, when nothing is said of layers. Half a square's area is a triangle's
     let count = args.count("--layers", if quads { 3 } else { 0 })?;
-    let mut layers = None;
+    let mut every = None;
     if count > 0 {
         let first = if quads && args.get("--first").is_none() { 0.93 * mean } else { number("--first", args.need("--first")?)? };
         let ratio = args.number("--ratio", if quads && args.get("--layers").is_none() { 1.0 } else { 1.2 })?;
-        let even = (0..count).map(|k| first * ratio.powi(k as i32)).sum();
-        let total = args.number("--thickness", even)?;
-        if !(first > 0.0 && ratio >= 1.0 && total >= first) || count > 200 {
-            return Err("Layers need --first above zero, --ratio of at least 1 and --thickness not below --first".into());
-        }
-        if walls.contains(&true) {
-            let held = shared.iter().zip(&walls).map(|(s, w)| *s && !w).collect();
-            layers = Some(fill::layers::Wish { walls, held, count, first, total });
-        } else if body.is_empty() {
+        let total = args.get("--thickness").map(|t| number("--thickness", t)).transpose()?;
+        every = Some(layers_of(count, first, ratio, total)?);
+        if !walls.contains(&true) && body.is_empty() {
             return Err("--layers needs --walls: the solids they grow from".into());
         }
     }
+    let grows: Vec<Option<fill::layers::How>> =
+        own_layers.iter().zip(&walls).map(|(own, wall)| own.or(every.filter(|_| *wall))).collect();
+    let layers = grows.iter().any(Option::is_some).then(|| {
+        let held = shared.iter().zip(&grows).map(|(s, w)| *s && w.is_none()).collect();
+        fill::layers::Wish { walls: grows, held }
+    });
     let with = match args.get("--with").unwrap_or("tetrahedra") {
         "tetrahedra" => fill::With::Tetrahedra,
         "hexcore" | "hexahedra" => fill::With::Hexcore,
@@ -395,6 +415,14 @@ fn how_to_fill(body: &str, surface: &surface::Surface, shared: &[bool], args: &A
     let repair = if args.has("--as-made") { None } else { Some(limits(args)?) };
     let gmsh = args.get("--gmsh").unwrap_or("gmsh").into();
     Ok(fill::Wish { with, layers, quads, gmsh, kinds, shared: shared.to_vec(), core, finer, square, repair })
+}
+
+fn layers_of(count: usize, first: f64, ratio: f64, total: Option<f64>) -> Result<fill::layers::How> {
+    let total = total.unwrap_or((0..count).map(|k| first * ratio.powi(k as i32)).sum());
+    if !(first > 0.0 && ratio >= 1.0 && total >= first) || count == 0 || count > 200 {
+        return Err("Layers need --first above zero, --ratio of at least 1 and --thickness not below --first".into());
+    }
+    Ok(fill::layers::How { count, first, total })
 }
 
 /// The places of `--finer`.

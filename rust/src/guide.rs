@@ -105,6 +105,7 @@ const TOOLS: &[Tool] = &[
             knob("--first", "length", "needed with --layers", "height of the first layer"),
             knob("--ratio", "number", "1.2", "each layer over the one before; above 1.3 costs accuracy"),
             knob("--thickness", "length", "from --ratio", "height of all layers together"),
+            knob("--layers-on", "a,b n h1 ratio", "none", "other layers on these walls, repeated: how many, height of the first, ratio"),
             knob("--bare", "a,b", "none", "walls without layers"),
             knob("--largest", "length", "4 triangles", "the largest cube inside"),
             knob("--growth", "number", "0.3", "how fast cubes grow away from the walls; smaller makes more cells"),
@@ -437,7 +438,7 @@ mod tests {
                 let words = crate::words_after(k.name).unwrap_or_else(|| panic!("there is no {}", k.name));
                 let bare = k.takes.is_empty();
                 // `advise --json` prints, so it takes nothing there
-                let right = if ["--on", "--box", "--turn", "--finer"].contains(&k.name) { words == 2 } else { words == !bare as usize || k.name == "--json" && ["advise", "layers-seen"].contains(&t.name) };
+                let right = if ["--on", "--box", "--turn", "--finer"].contains(&k.name) { words == 2 } else if k.name == "--layers-on" { words == 4 } else { words == !bare as usize || k.name == "--json" && ["advise", "layers-seen"].contains(&t.name) };
                 assert!(right, "{} {}", t.name, k.name);
             }
         }
