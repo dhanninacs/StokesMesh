@@ -44,6 +44,7 @@ what was asked for.
 | The same part, slightly different | `morph` moves, turns or scales one patch; the cells follow |
 | Slanted faces in corners | fewer `--layers`, or a smaller `--thickness` |
 | A jump from the layers to the cells above | `--ratio`, or a larger `--first` |
+| Cells should end along a line on a smooth wall | `surfaceFeatureEdges part.stl part.fms -angle 30 -lines file` |
 | One wall needs thinner layers than another | `--layers-on wall count first ratio`, repeated |
 | Wrong y+ | `--first` in proportion: half the height, half the y+ |
 

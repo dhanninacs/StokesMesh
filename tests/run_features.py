@@ -15,7 +15,7 @@ from pathlib import Path
 
 import numpy as np
 import run_parts
-from make_parts import ball, box, inside_out, rotate, write
+from make_parts import ball, box, inside_out, pipe, rotate, write
 from stacks import cells, patch_width, read, stacks
 
 TESTS = {}
@@ -796,6 +796,57 @@ def lost_edges_are_told(b):
     assert ", 0 missed" in run_tool("fit-check", good, "--surface", part, "--stop")
     done = subprocess.run(["stokesmesh", "fit-check", lost, "--surface", part, "--stop"], capture_output=True, text=True)
     assert done.returncode != 0 and "sharp edges" in done.stderr, done.stdout
+
+
+def far_from(points, line):
+    """How far each point is from a line with corners, and how far along it the nearest place is."""
+    best, along, before = np.full(len(points), np.inf), np.zeros(len(points)), 0.0
+    for a, c in zip(line, line[1:]):
+        d = c - a
+        t = np.clip((points - a) @ d / (d @ d), 0, 1)
+        off = np.linalg.norm(points - a - t[:, None] * d, axis=1)
+        nearer = off < best
+        best[nearer], along[nearer] = off[nearer], before + t[nearer] * np.linalg.norm(d)
+        before += np.linalg.norm(d)
+    return best, along, before
+
+
+@feature
+def drawn_lines_are_followed(b):
+    """A bent line across the flat top of a block, and one drawn askew round a pipe: cells end all along both."""
+    write(b.parts / "plank.stl", box((0, 0, 0), (2, 1, 0.5))[0])
+    write(b.parts / "round.stl", pipe(0.5, 3.0))
+    b.facts |= {"plank": {"volume": 1.0, "corners": []}, "round": b.facts["pipe"]}
+    turn = np.linspace(0, 2 * np.pi, 49)
+    lines = {
+        "plank": np.array([(0, 0.3, 0.5), (0.9, 0.62, 0.5), (2, 0.4, 0.5)]),
+        "round": np.array([0.5 * np.cos(turn), 0.5 * np.sin(turn), 1.5 + 0.3 * np.cos(turn)]).T,
+    }
+    for name, wall in (("plank", "high_z"), ("round", "wall")):
+        line, file = lines[name], (b.work / f"{name}.txt").resolve()
+        file.write_text("# x y z\n" + "\n".join(" ".join(f"{x:.9g}" for x in p) for p in line) + "\n")
+        for program in ("cartesianMesh", "tetMesh"):
+            mesh = [b.mesh(f"drawn_{name}_{i}", program, name, "maxCellSize 0.1;", marked=m) for i, m in enumerate((True, ["-lines", str(file)]))]
+            found = []
+            for r in mesh:
+                assert r["ok"], r["faults"]
+                points, faces, _, _, patches = read(r["case"])
+                assert set(patches) == set(read(mesh[0]["case"])[4]), patches.keys()
+                own = np.unique(np.concatenate([faces[i] for i in patches[wall]]))
+                off, along, length = far_from(np.asarray(points)[own], line)
+                there = np.sort(along[off < 0.003])
+                found.append(np.diff(np.concatenate([[0], there, [length]])).max() / 0.1)
+            print(f"    {program} {name}: longest way along the line without a point, in cells: {found[0]:.1f} -> {found[1]:.1f}")
+            assert found[1] < 1.6 and found[0] > 3, found
+    # One that divides nothing is told, and one that is not on the part is refused
+    said = {}
+    for name, rows in {"short": "0.5 0.5 0.5\n1 0.5 0.5\n", "off": "0.5,0.5,0.9\n1,0.5,0.9\n", "word": "0.5 0.5\n"}.items():
+        (b.work / f"{name}.txt").write_text(rows)
+        words = [str(b.parts / "plank.stl"), str(b.work / "no.fms"), "-lines", str(b.work / f"{name}.txt")]
+        said[name] = subprocess.run(["surfaceFeatureEdges", *words], capture_output=True, text=True)
+    assert said["short"].returncode == 0 and said["short"].stdout.count("A line ends at") == 2, said["short"].stdout
+    assert said["off"].returncode != 0 and "away from the surface" in said["off"].stderr, said["off"].stderr
+    assert said["word"].returncode != 0 and "row 1: not three numbers" in said["word"].stderr, said["word"].stderr
 
 
 @feature

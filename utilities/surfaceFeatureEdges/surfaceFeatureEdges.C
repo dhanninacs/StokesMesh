@@ -42,6 +42,7 @@ Description
 #include "boolList.H"
 #include "HashSet.H"
 #include "DynList.H"
+#include "drawnLines.H"
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 // Main program:
@@ -171,6 +172,7 @@ int main(int argc, char *argv[])
     argList::validOptions.insert("angle", "scalar");
     argList::validOptions.insert("smooth", "patches with commas between");
     argList::validOptions.insert("shortest", "length");
+    argList::validOptions.insert("lines", "file");
     argList args(argc, argv);
 
     fileName inFileName(args.args()[1]);
@@ -195,7 +197,22 @@ int main(int argc, char *argv[])
         Info << "Using 45 deg as default angle!" << endl;
     }
 
-    triSurf originalSurface(inFileName);
+    autoPtr<triSurf> surfacePtr(new triSurf(inFileName));
+    autoPtr<drawnLines> linesPtr;
+    if( args.options().found("lines") )
+    {
+        const DynList<DynList<point> > lines =
+            drawnLines::read(fileName(args.options()["lines"]));
+        const label before = surfacePtr().size();
+        linesPtr.reset(new drawnLines(surfacePtr()));
+        forAll(lines, i)
+            linesPtr().draw(lines[i]);
+        surfacePtr = linesPtr().surface();
+        Info << "Drew " << lines.size() << " lines, "
+             << linesPtr().marked().size() << " edges long: " << before
+             << " triangles became " << surfacePtr().size() << endl;
+    }
+    triSurf& originalSurface = surfacePtr();
 
     triSurfaceDetectFeatureEdges edgeDetector(originalSurface, tol);
     edgeDetector.detectFeatureEdges();
@@ -213,6 +230,8 @@ int main(int argc, char *argv[])
         shortest = readScalar(IStringStream(args.options()["shortest"])());
     if( smooth.size() || shortest > 0.0 )
         dropFalseEdges(originalSurface, smooth, shortest);
+    if( linesPtr.valid() )
+        linesPtr().mark(originalSurface);
 
     if( outFileName.ext() == "fms" || outFileName.ext() == "FMS" )
     {

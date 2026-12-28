@@ -180,6 +180,20 @@ A scanned or cast surface has places as sharp as a corner that are none, and cel
 a flat face took the worst non-orthogonality of a tetrahedral mesh from 42 to 86 degrees. Edges between two patches always
 stay.
 
+## Lines of your own
+
+```bash
+surfaceFeatureEdges part.stl part.fms -angle 30 -lines weld.txt
+```
+
+Cells end on sharp edges and on borders between patches. For a weld, a trip wire or the edge of a coating on a smooth surface,
+draw the line: a point `x y z` in every row, an empty row between two lines, notes after a `#`. The triangles are cut along it
+and the new edges are marked, so `cartesianMesh`, `tetMesh` and `pMesh` put points all along it. The patch stays one patch.
+
+- A line has to divide the patch: from edge to edge, or closed, with its first point again at the end. The output names every
+  end that stops in the middle, where cells do not follow.
+- Points may lie a little off the surface, up to a hundredth of the part's size. Round a pipe, draw eight points or more.
+
 ## Tiny details
 
 ```bash
