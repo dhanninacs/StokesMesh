@@ -1553,9 +1553,11 @@ def steered_by_what_it_says(b):
     known = {c["name"]: {o["name"] for o in c.get("options", [])} for c in json.loads(run_tool("commands", "--json"))["commands"]}
     assert {"--layers", "--growth", "--rows"} <= known["fill"] and "morph" in known
     failed = 0
-    for part, length in (("elbow", 0.055), ("orifice", 0.1), ("drilled", 0.25), ("flange", 0.12)):
-        walls = ",".join(n for n in run_parts.solids(b.parts / f"{part}.stl") if n not in ("inlet", "outlet"))
-        words = ("--with", "poly-hexcore", "--walls", walls, "--as-made")
+    # The last is hard: a twisted blade with a narrow gap over it, in layers
+    layers = ("--layers", 4, "--first", 0.1 / 12)
+    for part, length, more in (("elbow", 0.055, ()), ("orifice", 0.1, ()), ("drilled", 0.25, ()), ("flange", 0.12, ()), ("passage", 0.1, layers)):
+        walls = ",".join(n for n in run_parts.solids(b.parts / f"{part}.stl") if n not in ("inlet", "outlet", "side_a", "side_b"))
+        words = ("--with", "poly-hexcore", "--walls", walls, "--as-made", *more)
         case = filled(b, f"steer_{part}", part, length, *words, ok=False)["case"]
         said = json.loads(run_tool("advise", case, "--json"))
         failed += not said["sound"]
