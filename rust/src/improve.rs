@@ -81,7 +81,8 @@ fn fault<I: Iterator<Item = V3>>(
         }
         over(far / reach, limits.skewness);
     }
-    sum + poor
+    // What checkMesh looks at comes first: where a body leaves no room for both, the angle is not given up for these
+    sum + 0.02 * poor
 }
 
 /// How far a cell is on its way to being flat: its outside to its volume, a cube being one. checkMesh stops at 1000.

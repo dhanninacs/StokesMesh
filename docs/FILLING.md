@@ -37,10 +37,10 @@ A mesh can pass `checkMesh` and still have cells that slow a solver down. So the
 in general, a little inside each limit, and the log ends with how the mesh stands against it:
 
 ```
-  non-orthogonality            highest 73.052, 3 of the faces over 70
-  skewness                     highest 3.500, none of the faces over 4
-  orthogonal quality           lowest 0.101, none of the cells under 0.1
-  volume ratio                 highest 50.202, none of the faces over 100
+  non-orthogonality            highest 72.676, 1 of the faces over 70
+  skewness                     highest 3.499, none of the faces over 4
+  orthogonal quality           lowest 0.093, 1 of the cells under 0.1
+  volume ratio                 highest 50.000, none of the faces over 100
 ```
 
 | Target | What it is | Asked for | Repaired from | To change it |
@@ -50,7 +50,8 @@ in general, a little inside each limit, and the log ends with how the mesh stand
 | orthogonal quality | the smallest cosine between a face's normal and the lines to it and through it from the cell; one is the best | 0.1 | 0.15 | `--orthogonal-quality` |
 | volume ratio | the larger of two neighbours over the smaller | 100 | 50 | `--volume-ratio` |
 
-`checkMesh` does not fail a mesh for the last two. `improve` aims at the same, for a mesh from any mesher, and `quality --json` has
+The first two come first: at the tip of a wedge or in a crease there may be no room for all four, and a few cells stay under the
+last two. `checkMesh` does not fail a mesh for the last two. `improve` aims at the same, for a mesh from any mesher, and `quality --json` has
 the counts under `targets`.
 
 ## Hexahedra from the walls
