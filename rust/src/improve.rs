@@ -1364,12 +1364,13 @@ fn mend_last(mesh: &Mesh, limits: Limits, failing: Option<Limits>, least: f64, p
     let count = |m: &Mesh| {
         let g = m.geometry();
         let [angles, folds, low] = [angles, folds, low].map(|l| Work::new(m, &g, l).bad().len());
-        let poor = [REFUSED, least].map(|l| refusable(m, failing, l).len());
+        let poor = [REFUSED, least].map(|l| refusable(m, None, l).len());
         let mut faces = vec![0usize; m.n_cells()];
         m.owner.iter().chain(&m.neighbour).for_each(|c| faces[*c as usize] += 1);
         // A cell that takes in neighbour after neighbour gets so jagged that nothing can mend it any more
+        let failing = failing.map_or(0, |limits| stuck(m, limits).len());
         let jagged = faces.iter().filter(|n| **n > MOST).count();
-        [folds, poor[1], angles + low + 3 * jagged, 8 * poor[0] + 2 * poor[1] + angles + low + 3 * jagged]
+        [folds, poor[1], angles + low + 3 * jagged, 8 * poor[0] + 2 * poor[1] + angles + low + 3 * jagged + failing]
     };
     // What is poor all together, and where that is more than one cell also the first alone: what one place needs may do harm
     // at another. After those the neighbours that fit less well
