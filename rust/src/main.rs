@@ -57,7 +57,7 @@ Looking
   check       [--cores n] [--non-orthogonality 70] [--skewness 4] [--regions-apart] [--times]
                                                 what checkMesh checks without options, in its words, on all cores. With --regions-apart a
                                                 face between two of constant/cellToRegion is a wall, as it is to the solver
-  quality     [--worst n] [--json file]        17 measures, and where each is worst
+  quality     [--worst n] [--json file]        17 measures, where each is worst, and how many miss what flow solvers ask for
   advise      [--json]                         what is wrong, where, and what to try
   layers-seen [--json]                         how many layers each wall has, how high, and on how much of it
   commands    [name] [--json | --markdown]
@@ -66,7 +66,8 @@ Looking
                                                 whether the mesh follows the part's sharp edges, to a share of a cell
 
 Making it better
-  improve     [--non-orthogonality 65] [--skewness 3.5] [--pyramid 0.01] [--passes 20] [--hold-boundary] [--join]
+  improve     [--non-orthogonality 65] [--skewness 3.5] [--orthogonal-quality 0.15] [--volume-ratio 50] [--pyramid 0.01]
+              [--passes 20] [--hold-boundary] [--join]
                                                 points moved until no face is over the limits. With --join, cells that stay turned
                                                 over or skewed go into a neighbour or are divided
               --whole [--weights 1,1,1,1] [--rounds 5]   all of the mesh, not only its faults: angle, skewness, bent faces and
@@ -207,7 +208,7 @@ fn words_after(option: &str) -> Option<usize> {
         "-o" | "--worst" | "--json" | "--walls" | "--square" | "--mesh" | "--outer" | "--room" | "--rows" | "--layers" | "--cell-zone" | "--patch" | "--scale"
         | "--about" | "--by" | "--mirror" | "--count" | "--tolerance" | "--thickness" | "--ratio" | "--along"
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
-        | "--fluent" | "--cgns" | "--non-orthogonality" | "--skewness" | "--pyramid" | "--passes" | "--around"
+        | "--fluent" | "--cgns" | "--non-orthogonality" | "--skewness" | "--pyramid" | "--orthogonal-quality" | "--volume-ratio" | "--passes" | "--around"
         | "--hold" | "--within" | "--wall" | "--regions" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--clearance" | "--radius" | "--to" | "--first" | "--zones" | "--most" | "--symmetry" | "--cores" | "--mark" | "--flat" | "--weights" | "--rounds" | "--small" | "--same-sides"
         | "--with" | "--bare" | "--cover" | "--gmsh" | "--growth" | "--largest" | "--near" | "--merge" | "--holes" | "--pieces" | "--levels" | "--labels" => 1,
         _ => return None,
@@ -287,6 +288,8 @@ fn limits(args: &Args) -> Result<improve::Limits> {
         non_orthogonality: args.number("--non-orthogonality", 65.0)?,
         skewness: args.number("--skewness", 3.5)?,
         pyramid: args.number("--pyramid", 0.01)?,
+        quality: args.number("--orthogonal-quality", 0.15)?,
+        growth: args.number("--volume-ratio", 50.0)?,
     })
 }
 
@@ -507,7 +510,7 @@ fn fill_volume(case: &Path, args: &Args) -> Result<()> {
         return Ok(());
     }
     let (mesh, said) = fill::fill(case, &surface, &wish)?;
-    print!("{said}");
+    print!("{said}{}", quality::against(&quality::targets(&quality::measure(&mesh))));
     mesh.write(&to)?;
     println!("{} cells, {} faces, {} points written to {}", mesh.n_cells(), mesh.faces.len(), mesh.points.len(), to.display());
     Ok(())

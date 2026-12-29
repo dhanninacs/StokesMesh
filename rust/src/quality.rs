@@ -181,6 +181,41 @@ pub fn measure_with(mesh: &Mesh, g: &Geometry, cells: &Cells) -> Vec<Measure> {
     out
 }
 
+/// What flow solvers ask of a mesh: a measure, its limit, how many faces or cells miss it, and the worst.
+pub struct Target {
+    pub name: &'static str,
+    pub limit: f64,
+    pub least: bool,
+    pub on_faces: bool,
+    pub missed: usize,
+    pub worst: f64,
+}
+
+/// The limits in use for finite volumes on any kind of cell. `checkMesh` looks at the first two alone.
+const ASKED: [(&str, f64); 4] = [("non-orthogonality", 70.0), ("skewness", 4.0), ("orthogonal quality", 0.1), ("volume ratio", 100.0)];
+
+pub fn targets(measures: &[Measure]) -> Vec<Target> {
+    let of = |(name, limit): &(&'static str, f64)| {
+        let m = measures.iter().find(|m| m.name == *name)?;
+        let over = |x: &&f64| if m.low_is_bad { **x < *limit } else { **x > *limit };
+        let worst = m.worst(1).first()?.1;
+        Some(Target { name, limit: *limit, least: m.low_is_bad, on_faces: m.on_faces, missed: m.values.iter().filter(over).count(), worst })
+    };
+    ASKED.iter().filter_map(of).collect()
+}
+
+/// The same in words, a line for each.
+pub fn against(targets: &[Target]) -> String {
+    let mut s = String::new();
+    for t in targets {
+        let (end, side) = if t.least { ("lowest", "under") } else { ("highest", "over") };
+        let what = if t.on_faces { "faces" } else { "cells" };
+        let many = if t.missed == 0 { "none".into() } else { t.missed.to_string() };
+        let _ = writeln!(s, "  {:<28} {end} {:.3}, {many} of the {what} {side} {}", t.name, t.worst, t.limit);
+    }
+    s
+}
+
 fn number(x: f64) -> String {
     if x.is_finite() {
         format!("{x:.6e}")
@@ -203,7 +238,8 @@ pub fn report(mesh: &Mesh, worst: usize) -> String {
         let _ = write!(s, "{}\"{name}\": {n}", if i > 0 { ", " } else { "" });
     }
     s.push_str("},\n \"measures\": [");
-    for (i, m) in measure(mesh).iter().enumerate() {
+    let measures = measure_with(mesh, &g, &mesh.cells());
+    for (i, m) in measures.iter().enumerate() {
         let mut sorted = m.values.clone();
         sorted.sort_by(f64::total_cmp);
         let at = |q: f64| number(sorted[((sorted.len() - 1) as f64 * q) as usize]);
@@ -234,6 +270,20 @@ pub fn report(mesh: &Mesh, worst: usize) -> String {
             );
         }
         s.push_str("]}");
+    }
+    s.push_str("\n ],\n \"targets\": [");
+    for (i, t) in targets(&measures).iter().enumerate() {
+        let _ = write!(
+            s,
+            "{}\n  {{\"name\": \"{}\", \"of\": \"{}\", \"{}\": {}, \"missed\": {}, \"worst\": {}}}",
+            if i > 0 { "," } else { "" },
+            t.name,
+            if t.on_faces { "faces" } else { "cells" },
+            if t.least { "least" } else { "most" },
+            t.limit,
+            t.missed,
+            number(t.worst)
+        );
     }
     s.push_str("\n ]\n}\n");
     s

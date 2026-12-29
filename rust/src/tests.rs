@@ -230,7 +230,7 @@ fn average(m: &Mesh, name: &str) -> f64 {
 fn the_whole_gets_better_and_the_outside_stays() {
     let m = shaken(6, 0.1);
     let weights = improve::whole::Weights { angle: 1.0, skewness: 1.0, bent: 1.0, ratio: 1.0 };
-    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 3.5, pyramid: 0.01 };
+    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 3.5, pyramid: 0.01, ..improve::Limits::NONE };
     let (new, moved) = improve::whole::settle(&m, &improve::whole::Wish { weights, limits, rounds: 5, walls_too: false });
     assert!(moved > 100);
     for name in ["non-orthogonality", "skewness", "face warpage"] {
@@ -249,7 +249,7 @@ fn a_tiny_cell_goes() {
         *p = add([0.5; 3], mul(sub(*p, [0.5; 3]), 0.1));
     }
     assert!(least(&m) < 1e-5);
-    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 3.5, pyramid: 0.01 };
+    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 3.5, pyramid: 0.01, ..improve::Limits::NONE };
     let (new, taken) = improve::small::take_out(&m, 0.3, limits, false).unwrap();
     assert!(taken.cells + taken.edges > 0 && least(&new) > 1e-3, "{} {} {}", taken.cells, taken.edges, least(&new));
     assert!((new.geometry().cell_volume.iter().sum::<f64>() - 1.0).abs() < 1e-12);
@@ -259,7 +259,7 @@ fn a_tiny_cell_goes() {
     assert_eq!((taken.cells, taken.edges, same.n_cells()), (0, 0, 64));
 }
 
-const LIMITS: improve::Limits = improve::Limits { non_orthogonality: 40.0, skewness: 1.0, pyramid: 0.05 };
+const LIMITS: improve::Limits = improve::Limits { non_orthogonality: 40.0, skewness: 1.0, pyramid: 0.05, ..improve::Limits::NONE };
 
 #[test]
 fn a_displaced_point_is_put_right() {
@@ -943,7 +943,7 @@ fn a_pair_stays_one_when_the_mesh_is_changed() {
     }
     check_pair(&b.finish().unwrap(), there);
     // Points on paired sides do not move, however bad the cells are
-    let limits = improve::Limits { non_orthogonality: 10.0, skewness: 0.1, pyramid: 0.01 };
+    let limits = improve::Limits { non_orthogonality: 10.0, skewness: 0.1, pyramid: 0.01, ..improve::Limits::NONE };
     let done = improve::improve(&m, limits, 5, |_| false);
     assert!(done.moved > 0);
     check_pair(&done.mesh, there);
@@ -1017,7 +1017,7 @@ fn bodies_share_the_faces_between_them() {
     block(10).write(&case).unwrap();
     let (low, high) = ([0.0, 0.313, 0.274], [1.0, 0.728, 0.661]);
     tube(low, high, "ends", "water_to_metal").write(&case.join("constant/geometry/body_water.stl")).unwrap();
-    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 3.5, pyramid: 0.01 };
+    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 3.5, pyramid: 0.01, ..improve::Limits::NONE };
     let said = share::share(&case, &["water", "metal"], 30.0, limits).unwrap();
     assert!(said.contains(" 0 left whole") && said.contains("The faces of water_to_metal match"), "{said}");
     let read = |r: &str| Mesh::read_from(&case.join("constant").join(r).join("polyMesh")).unwrap();
@@ -1375,7 +1375,7 @@ fn a_warped_wall_face_is_cut_along_the_surface() {
 
 #[test]
 fn a_cell_that_cannot_see_its_faces_is_divided() {
-    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 20.0, pyramid: 1e-5 };
+    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 20.0, pyramid: 1e-5, ..improve::Limits::NONE };
     let mended = |points: Vec<V3>, faces: Vec<Vec<u32>>| {
         let mut b = crate::build::Builder::default();
         b.points = points;
@@ -1807,7 +1807,7 @@ fn repairs_keep_every_point_in_the_body() {
             *p = [p[0] * 0.55, p[1] + 0.16 * push(1), p[2] + 0.16 * push(2)];
         }
     }
-    let limits = improve::Limits { non_orthogonality: 30.0, skewness: 0.6, pyramid: 0.02 };
+    let limits = improve::Limits { non_orthogonality: 30.0, skewness: 0.6, pyramid: 0.02, ..improve::Limits::NONE };
     let done = improve::improve(&m, limits, 20, |_| false);
     assert!(done.bad_before > 50 && done.bad_after < done.bad_before / 2, "{} {}", done.bad_before, done.bad_after);
     let g = done.mesh.geometry();
@@ -2064,4 +2064,21 @@ fn a_step_is_closed_without_touching_what_is_near_it() {
     let (new, said) = crate::pinch::pinch(&s, 0.05, 30.0);
     assert_eq!((whole(&new), said.crossings.len(), said.short, said.thin), (0, 0, 0, 0), "{said:?}");
     assert!((new.volume() - s.volume()).abs() < 4.0 * h);
+}
+
+/// A cell squeezed flat between good ones passes checkMesh; the targets see it and the repairs mend it.
+#[test]
+fn a_squeezed_cell_misses_the_targets() {
+    let mut m = block(5);
+    // The points at 0.4 nearly up to those at 0.6, inside
+    for p in m.points.iter_mut().filter(|p| (p[2] - 0.4).abs() < 1e-9 && p[0] > 0.1 && p[0] < 0.9 && p[1] > 0.1 && p[1] < 0.9) {
+        p[2] = 0.5995;
+    }
+    let missed = |m: &Mesh, name: &str| quality::targets(&quality::measure(m)).into_iter().find(|t| t.name == name).unwrap().missed;
+    assert!(missed(&m, "volume ratio") > 0, "{}", quality::against(&quality::targets(&quality::measure(&m))));
+    let old = improve::Limits { non_orthogonality: 65.0, skewness: 3.5, pyramid: 1e-5, ..improve::Limits::NONE };
+    let new = improve::repair(&m, improve::Limits { quality: 0.15, growth: 50.0, ..old }, 20, |_| true);
+    let left = quality::targets(&quality::measure(&new.mesh));
+    assert!(left.iter().all(|t| t.missed == 0), "{}", quality::against(&left));
+    assert!((new.mesh.geometry().cell_volume.iter().sum::<f64>() - 1.0).abs() < 1e-12);
 }

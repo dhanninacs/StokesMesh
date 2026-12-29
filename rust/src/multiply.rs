@@ -442,7 +442,7 @@ fn split_and_mend(mesh: &Mesh, as_made: bool) -> Result<(Mesh, usize)> {
     // The cells round what is left, and round those that are no cubes, are looked at the way a mesh check does, and points move until their faces are right.
     // Those on a side that has a partner stay: the partner's do not move with them
     let (part, from) = part_near(&new, &left);
-    let limits = improve::Limits { non_orthogonality: 75.0, skewness: 4.0, pyramid: 0.01 };
+    let limits = improve::Limits { non_orthogonality: 75.0, skewness: 4.0, pyramid: 0.01, ..improve::Limits::NONE };
     let fixed = |p: &Patch| p.name == CUT || p.kind.starts_with("processor") || p.kind.starts_with("cyclic");
     let done = improve::improve(&part, limits, 40, fixed);
     from.iter().zip(&done.mesh.points).for_each(|(p, at)| new.points[*p as usize] = *at);
