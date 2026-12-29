@@ -28,7 +28,30 @@ in `--symmetry` of type `symmetry`. `--only-surface` writes the surface mesh as 
   lie between them and the walls.
 - **The surface.** Tetrahedra and `hexcore` have your triangles on the outside, one for one. Polygons have their corners on
   the curve through them.
-- **Repairs.** Points are moved where cells are over the limits of `checkMesh`. `--as-made` leaves that out.
+- **Repairs.** Points are moved, and tiny cells joined with a neighbour, where a cell misses the targets below. `--as-made`
+  leaves that out.
+
+## Quality targets
+
+A mesh can pass `checkMesh` and still have cells that slow a solver down. So the repairs aim at what finite-volume solvers ask for
+in general, a little inside each limit, and the log ends with how the mesh stands against it:
+
+```
+  non-orthogonality            highest 73.052, 3 of the faces over 70
+  skewness                     highest 3.500, none of the faces over 4
+  orthogonal quality           lowest 0.101, none of the cells under 0.1
+  volume ratio                 highest 50.202, none of the faces over 100
+```
+
+| Target | What it is | Asked for | Repaired from | To change it |
+|---|---|--:|--:|---|
+| non-orthogonality | the angle between a face's normal and the line between its two cells, in degrees | 70 | 65 | `--non-orthogonality` |
+| skewness | how far that line misses the middle of the face, as `checkMesh` has it | 4 | 3.5 | `--skewness` |
+| orthogonal quality | the smallest cosine between a face's normal and the lines to it and through it from the cell; one is the best | 0.1 | 0.15 | `--orthogonal-quality` |
+| volume ratio | the larger of two neighbours over the smaller | 100 | 50 | `--volume-ratio` |
+
+`checkMesh` does not fail a mesh for the last two. `improve` aims at the same, for a mesh from any mesher, and `quality --json` has
+the counts under `targets`.
 
 ## Hexahedra from the walls
 

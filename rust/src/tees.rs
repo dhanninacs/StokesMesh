@@ -726,9 +726,9 @@ fn mesh(s: &Surface, want: &Want, f: &Frame, walls: [bool; 2], mut branches: Vec
         }
     }
     // Where a narrow branch leans the cells beside it may need a hand
-    let near = Limits { non_orthogonality: 72.0, skewness: 3.7, pyramid: 0.02 };
+    let near = Limits { non_orthogonality: 72.0, skewness: 3.7, pyramid: 0.02, ..Limits::NONE };
     let mesh = improve(&h.mesh(s), near, 12, |_| true).mesh;
-    let most = Limits { non_orthogonality: 80.0, skewness: 4.0, pyramid: 1e-3 };
+    let most = Limits { non_orthogonality: 80.0, skewness: 4.0, pyramid: 1e-3, ..Limits::NONE };
     if improve(&mesh, most, 0, |_| true).bad_before > 0 {
         return Err("The cells between these pipes would be too bent, most often as a narrow branch leans far: try another \
                     --size, or use another type of mesh"

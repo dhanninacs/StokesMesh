@@ -18,6 +18,16 @@ pub struct Limits {
     pub skewness: f64,
     /// Smallest pyramid from a cell's centre to a face, as a part of the cell's volume.
     pub pyramid: f64,
+    /// Smallest cosine between a face's normal and the line to it from a cell's centre, as flow solvers rate cells: one is
+    /// the best, below zero the face looks into the cell.
+    pub quality: f64,
+    /// Largest volume of a cell over that of its neighbour.
+    pub growth: f64,
+}
+
+impl Limits {
+    /// Nothing is over these.
+    pub const NONE: Limits = Limits { non_orthogonality: 180.0, skewness: f64::MAX, pyramid: 1e-300, quality: -1.0, growth: f64::MAX };
 }
 
 /// How far a face with this centre and area is over the limits, between two cells' centres and volumes.
@@ -39,8 +49,19 @@ fn fault<I: Iterator<Item = V3>>(
         over(2.0 - part / limits.pyramid, 1.0);
     };
     pyramid(own.1, 1.0, from);
+    let quality = |sign: f64, to: V3| {
+        let q = sign * dot(n, to) / norm(to).max(1e-300);
+        if q < limits.quality { ((limits.quality - q) / limits.quality.abs().max(0.01)).min(2.0).powi(2) } else { 0.0 }
+    };
+    let mut poor = quality(1.0, from);
     let d = if let Some(nb) = other {
         pyramid(nb.1, -1.0, sub(c, nb.0));
+        poor += quality(-1.0, sub(c, nb.0));
+        let (v, w) = (own.1.abs(), nb.1.abs());
+        let growth = v.max(w) / v.min(w).max(1e-300);
+        if growth > limits.growth {
+            poor += (growth / limits.growth).ln().min(5.0).powi(2);
+        }
         let d = sub(nb.0, own.0);
         let angle = (dot(d, n) / norm(d).max(1e-300)).clamp(-1.0, 1.0).acos().to_degrees();
         // One where the angle reaches 90 degrees: a face close to it is worse than several just over the limit
@@ -60,7 +81,7 @@ fn fault<I: Iterator<Item = V3>>(
         }
         over(far / reach, limits.skewness);
     }
-    sum
+    sum + poor
 }
 
 /// How far a cell is on its way to being flat: its outside to its volume, a cube being one. checkMesh stops at 1000.
@@ -796,12 +817,12 @@ fn partners(w: &mut Work, bad: impl Iterator<Item = u32>) -> Vec<Option<u32>> {
 /// into a neighbour, or are divided if that does not help. Faces on the boundary stay as they are. For meshes without
 /// named sets of cells or faces.
 pub fn repair(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch) -> bool) -> Outcome {
-    let unfit = Limits { non_orthogonality: 85.0, pyramid: 1e-300, ..limits };
+    let unfit = Limits { non_orthogonality: 85.0, pyramid: 1e-300, quality: 0.67 * limits.quality, growth: 2.0 * limits.growth, ..limits };
     let mut done = improve(mesh, limits, passes, &held);
     if done.bad_after == 0 {
         return done;
     }
-    let failed = Limits { non_orthogonality: 88.0, pyramid: 1e-300, skewness: limits.skewness.max(3.95) };
+    let failed = Limits { non_orthogonality: 88.0, skewness: limits.skewness.max(3.95), ..Limits::NONE };
     let stuck = |m: &Mesh| -> Vec<u32> {
         let sides = |f: u32| [m.owner.get(f as usize), m.neighbour.get(f as usize)].into_iter().flatten().copied();
         Work::new(m, &m.geometry(), failed).bad().into_iter().flat_map(sides).collect()
@@ -970,7 +991,7 @@ fn inside_of(g: &Geometry, faces: &[Outer], start: V3) -> (f64, V3) {
 /// Cells that moving points will hardly mend: with a face that is turned over, or at a face far over the limits.
 /// Cubes are not among `cells`: those are always good.
 pub fn unfit(parts: &Parts, points: &[V3], cells: usize, limits: Limits) -> Vec<u32> {
-    let limits = Limits { non_orthogonality: 85.0, pyramid: 1e-300, skewness: 1.2 * limits.skewness };
+    let limits = Limits { non_orthogonality: 85.0, skewness: 1.2 * limits.skewness, ..Limits::NONE };
     let shape: Vec<(V3, V3)> = par::map(parts.sides.len(), |f| face_geometry(points, parts.corners(f)));
     let mut of: Vec<Vec<(u32, bool)>> = vec![vec![]; cells];
     for (f, (a, b)) in parts.sides.iter().enumerate() {

@@ -31,6 +31,8 @@ const FINER: Knob = knob(
 );
 const WORST_SKEW: Knob = knob("--skewness", "number", "3.5", "faces over it are repaired; checkMesh fails at 4");
 
+const LOW_QUALITY: Knob = knob("--orthogonal-quality", "number", "0.15", "cells under it are repaired; flow solvers ask for 0.1");
+const JUMP: Knob = knob("--volume-ratio", "number", "50", "neighbours whose volumes differ more are repaired; flow solvers ask for 100 at most");
 const PYRAMID: Knob = knob("--pyramid", "number", "0.01", "the smallest pyramid from a cell's middle to a face, as a share of the cell");
 const AS_MADE: Knob = knob("--as-made", "", "off", "leave the repairs out");
 const GMSH: Knob = knob("--gmsh", "program", "gmsh", "where Gmsh is, if not on the PATH or in a folder gmsh beside this program");
@@ -140,6 +142,8 @@ pub const TOOLS: &[Tool] = &[
             knob("--symmetry", "a,b", "none", "solids that become symmetry planes"),
             knob("--only-surface", "", "off", "write the surface mesh alone, to look at in ParaView"),
             knob("--cover", "name", "cover", "the name for openings that surface-wrap covered; they become a wall"),
+            LOW_QUALITY,
+            JUMP,
             PYRAMID,
             GMSH,
         ],
@@ -160,6 +164,8 @@ pub const TOOLS: &[Tool] = &[
             AS_MADE,
             WORST_ANGLE,
             WORST_SKEW,
+            LOW_QUALITY,
+            JUMP,
             PYRAMID,
             GMSH,
         ],
@@ -214,7 +220,7 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "quality",
-        does: "17 measures, their spread, and where each is worst",
+        does: "17 measures, their spread, where each is worst, and how many miss what flow solvers ask for",
         example: "stokesmesh quality . --worst 10 --json quality.json",
         knobs: &[knob("--worst", "whole number", "5", "places for each"), knob("--json", "file", "printed", "where it goes")],
     },
@@ -233,6 +239,8 @@ pub const TOOLS: &[Tool] = &[
             knob("--rounds", "whole number", "5", "with --whole, how often every point has its turn"),
             knob("--small", "share", "off", "first take out edges and cells smaller than this share of those next to them, 0.2 say"),
             knob("--walls-too", "", "off", "with --whole and --small, layers may change too, and with --whole points slide along the walls"),
+            LOW_QUALITY,
+            JUMP,
             PYRAMID,
             CORES,
         ],
@@ -474,6 +482,8 @@ pub const TOOLS: &[Tool] = &[
             ANGLE,
             WORST_ANGLE,
             WORST_SKEW,
+            LOW_QUALITY,
+            JUMP,
             PYRAMID,
         ],
     },
@@ -493,6 +503,8 @@ pub const TOOLS: &[Tool] = &[
             knob("--name", "name", "needed", "the body"),
             WORST_ANGLE,
             WORST_SKEW,
+            LOW_QUALITY,
+            JUMP,
             PYRAMID,
         ],
     },
