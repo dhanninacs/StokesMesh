@@ -278,12 +278,12 @@ fn fill_from(case: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>, 
         }
     };
     if matches!(wish.with, With::Polyhedra | With::PolyHexcore) {
-        let may = may_be_plain(&front, points.len(), wish);
+        let (may, above) = may_be_plain(&front, points.len(), wish);
         let (old, mut plain) = (points.len(), vec![false; points.len()]);
-        let mut again = true;
+        let mut before: Option<Outcome> = None;
         let mesh = loop {
             points.truncate(old);
-            let (parts, of) = sound_polyhedra(&tets, &front, core.as_ref(), &mut points, cut, wish, &may, &mut plain);
+            let (parts, of) = sound_polyhedra(&tets, &front, core.as_ref(), &mut points, cut, wish, (&may, &above), &mut plain);
             let many = plain.iter().filter(|p| **p).count();
             if many > 0 {
                 said += &format!("  {many} points without a polyhedron: tetrahedra and prisms round them\n");
@@ -295,13 +295,19 @@ fn fill_from(case: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>, 
             let done = repair(&mesh, Limits { pyramid: 1e-3 * limits.pyramid, ..limits }, 12, held);
             time(&mut said, "repairs");
             tell(&mut said, &done);
-            // Where that was not enough once more without polyhedra
+            // Where that was not enough once more without polyhedra; over layers only where a cell is still turned over,
+            // for the tetrahedra there cost more than they mend
             let stuck: HashSet<u32> = done.stuck.iter().copied().collect();
             let fresh = number.iter().zip(&of).filter(|x| stuck.contains(x.0)).flat_map(|x| x.1.points(&tets, &front));
-            let fresh: Vec<u32> = fresh.filter(|p| may[*p as usize] && !plain[*p as usize]).collect();
-            if fresh.is_empty() || !std::mem::replace(&mut again, false) {
+            let may = |p: &u32| may[*p as usize] && !plain[*p as usize] && (done.folded > 0 || !above[*p as usize]);
+            let fresh: Vec<u32> = fresh.filter(may).collect();
+            if let Some(first) = before {
+                break if (first.folded, first.stuck.len()) < (done.folded, done.stuck.len()) { first.mesh } else { done.mesh };
+            }
+            if fresh.is_empty() {
                 break done.mesh;
             }
+            before = Some(done);
             fresh.into_iter().for_each(|p| plain[p as usize] = true);
         };
         said += &format!("  {:<28} {:.2} s\n", "in all", start.elapsed().as_secs_f64());
@@ -343,20 +349,32 @@ fn fill_from(case: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>, 
 }
 
 /// Which points can do without a polyhedron: not those on the cubes, nor on walls that have to come out the same twice.
-fn may_be_plain(front: &Front, points: usize, wish: &Wish) -> Vec<bool> {
-    let mut may = vec![true; points];
+/// Over whole layers on such a wall they can, for the cells of the layers stay as they are: those are the second list.
+fn may_be_plain(front: &Front, points: usize, wish: &Wish) -> (Vec<bool>, Vec<bool>) {
+    let (mut may, mut above) = (vec![true; points], vec![false; points]);
+    let high = front.layers.as_ref().map_or(vec![], |l| l.high());
+    let twice = |s: u32| wish.shared[s as usize] || wish.same.is_some_and(|(a, b)| s == a || s == b);
+    let mut others = vec![false; points];
     for (t, from) in front.triangles.iter().zip(&front.from) {
-        let solid = match from {
-            From::Patch(p) => Some(*p),
-            From::Layer(j) => front.layers.as_ref().map(|l| l.patch[*j as usize]),
-            From::Core(_) => None,
+        let fine = match from {
+            From::Patch(p) => !twice(*p),
+            From::Core(_) => false,
+            From::Layer(j) => {
+                let l = front.layers.as_ref().unwrap();
+                let count = l.columns[0].len() - 1;
+                let whole = |c: &u32| high[*c as usize] == count && l.share[*c as usize] >= 0.2;
+                let shared = twice(l.patch[*j as usize]);
+                t.iter().for_each(|p| if shared { above[*p as usize] = true } else { others[*p as usize] = true });
+                !shared || l.triangles[*j as usize].iter().all(whole)
+            }
         };
-        let twice = |s: u32| wish.shared[s as usize] || wish.same.is_some_and(|(a, b)| s == a || s == b);
-        if solid.is_none_or(twice) {
+        if !fine {
             t.iter().for_each(|p| may[*p as usize] = false);
         }
     }
-    may
+    // Where such a wall meets one that is not
+    (0..points).filter(|p| above[*p] && others[*p]).for_each(|p| may[p] = false);
+    (may, above)
 }
 
 /// Polyhedra, but where they come out turned over or badly bent the points get none, and are marked in `plain`: the
@@ -369,18 +387,18 @@ fn sound_polyhedra(
     points: &mut Vec<V3>,
     cut: &HashSet<Edge>,
     wish: &Wish,
-    may: &[bool],
+    (may, above): (&[bool], &[bool]),
     plain: &mut [bool],
 ) -> (Parts, Vec<dual::Of>) {
     let old = points.len();
     for round in 0.. {
         points.truncate(old);
-        let (parts, of) = dual::polyhedra(tets, front, core, points, 30.0, &wish.shared, cut, plain);
+        let (parts, of) = dual::polyhedra(tets, front, core, points, 30.0, &wish.shared, cut, (&*plain, above));
         let mut fresh = 0;
         if let (Some(limits), true) = (wish.repair, round < 4) {
             for c in unfit(&parts, points, of.len(), limits) {
                 for p in of[c as usize].points(tets, front) {
-                    if may[p as usize] && !std::mem::replace(&mut plain[p as usize], true) {
+                    if may[p as usize] && !above[p as usize] && !std::mem::replace(&mut plain[p as usize], true) {
                         fresh += 1;
                     }
                 }

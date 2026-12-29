@@ -456,7 +456,8 @@ fn part(corner: [u32; 3], plain: [bool; 3], middle: [u32; 3], centre: u32) -> Ve
         } else if plain[(k + 2) % 3] {
             out.push(centre);
         }
-        if plain[k] != plain[(k + 1) % 3] {
+        // An edge from one plain point to another has a middle only over layers that keep their cells
+        if plain[k] != plain[(k + 1) % 3] || (plain[k] && middle[k] != u32::MAX) {
             out.push(middle[k]);
         }
     }
@@ -464,6 +465,7 @@ fn part(corner: [u32; 3], plain: [bool; 3], middle: [u32; 3], centre: u32) -> Ve
 }
 
 /// The faces of all cells, the new points added to `points`, and what each cell is made of. Those in `plain` are to have no cell of their own: none of them may be on the cubes.
+/// Where they are in `above` as well the layers under them keep their cells.
 pub fn polyhedra(
     tets: &Tets,
     front: &Front,
@@ -472,7 +474,7 @@ pub fn polyhedra(
     angle: f64,
     shared: &[bool],
     more: &HashSet<Edge>,
-    plain: &[bool],
+    (plain, above): (&[bool], &[bool]),
 ) -> (Parts, Vec<Of>) {
     let old = points.len();
     let is_plain = |p: u32| plain[p as usize];
@@ -561,7 +563,7 @@ pub fn polyhedra(
         *r = (all + left.len()) as u32;
         left.push(Of::Tetrahedron(i as u32));
     }
-    let column_plain: Vec<bool> = front.layers.iter().flat_map(|l| &l.columns).map(|c| is_plain(*c.last().unwrap())).collect();
+    let column_plain: Vec<bool> = front.layers.iter().flat_map(|l| &l.columns).map(|c| *c.last().unwrap()).map(|p| is_plain(p) && !above[p as usize]).collect();
     // For each triangle the first of its cells, and how many
     let mut prisms: Vec<(usize, usize)> = vec![];
     for (j, t) in front.layers.iter().flat_map(|l| &l.triangles).enumerate() {
@@ -637,7 +639,9 @@ pub fn polyhedra(
             centres.insert(sorted(*q), middles.centre[t]);
             for k in 0..3 {
                 let (a, b) = (q[k], q[(k + 1) % 3]);
-                halfway.insert((a.min(b), a.max(b)), middles.edge[t][k]);
+                if !(is_plain(a) && is_plain(b)) || above[a as usize] || above[b as usize] {
+                    halfway.insert((a.min(b), a.max(b)), middles.edge[t][k]);
+                }
             }
         }
         for v in tets.corners.iter().zip(&rest).filter(|x| *x.1 != u32::MAX).map(|x| x.0) {
@@ -666,6 +670,33 @@ pub fn polyhedra(
         let k = (0..3).find(|k| (tri[*k] == a && tri[(k + 1) % 3] == b) || (tri[*k] == b && tri[(k + 1) % 3] == a)).unwrap();
         let m = middles.edge[t as usize][k];
         (middles.centre[t as usize], (m != u32::MAX).then_some(m))
+    };
+    // What is left of a tetrahedron, over the cells of whole layers and any prisms beside them
+    let over = |parts: &mut Parts, f: [u32; 3], j: u32, cell: u32| {
+        let l = front.layers.as_ref().unwrap();
+        let t = l.triangles[j as usize];
+        let centre = centres[&sorted(f)];
+        let own = f.map(|p| is_plain(p) && !above[p as usize]);
+        let middle = [0, 1, 2].map(|k| half_of(f[k], f[(k + 1) % 3]));
+        if own.contains(&true) {
+            parts.face(&part(f, own, middle, centre), cell, prism(j, prisms[j as usize].1 - 1));
+        }
+        for i in (0..3).filter(|i| is_plain(f[*i]) && !own[*i]) {
+            let k = (0..3).find(|k| *l.columns[t[*k] as usize].last().unwrap() == f[i]).unwrap();
+            let of = wall_rounds.as_ref().unwrap().of[j as usize][k];
+            // Where a wide sector is divided in the middle of this triangle each half has a part of its own
+            let halves = if of[0] == of[1] {
+                vec![(vec![f[i], middle[i], centre, middle[(i + 2) % 3]], of[0])]
+            } else {
+                // `f` goes round as the wall's triangle does, or the other way
+                let same = l.columns[t[(k + 1) % 3] as usize].last() == Some(&f[(i + 1) % 3]);
+                let (first, last) = if same { (of[0], of[1]) } else { (of[1], of[0]) };
+                vec![(vec![f[i], middle[i], centre], first), (vec![f[i], centre, middle[(i + 2) % 3]], last)]
+            };
+            for (face, s) in halves {
+                parts.face(&face, cell, under(t[k], s as usize, high[t[k] as usize] - 1));
+            }
+        }
     };
     for part in par::ranges(n, 1024, |r| {
         let mut parts = Parts::default();
@@ -782,6 +813,10 @@ pub fn polyhedra(
                 let into = match (o & PATCH != 0).then(|| front.from[(o & !PATCH) as usize]) {
                     None => rest[o as usize],
                     Some(From::Patch(p)) => PATCH | p,
+                    Some(From::Layer(j)) if f.iter().any(|p| is_plain(*p) && above[*p as usize]) => {
+                        over(&mut parts, f, j, rest[i]);
+                        continue;
+                    }
                     Some(From::Layer(j)) if prisms[j as usize].1 > 0 => prism(j, prisms[j as usize].1 - 1),
                     Some(From::Layer(j)) => PATCH | front.layers.as_ref().unwrap().patch[j as usize],
                     Some(From::Core(_)) => unreachable!("a plain point on the cubes"),
@@ -903,7 +938,9 @@ pub fn polyhedra(
     for (j, t) in w.triangles.iter().enumerate() {
         for k in 0..prisms[j].1 {
             let into = if k == 0 { PATCH | l.patch[j] } else { prism(j as u32, k - 1) };
-            let floor = part(t.map(|c| l.columns[c as usize][k]), t.map(|c| column_plain[c as usize]), levels[k].edge[j], levels[k].centre[j]);
+            let bare = t.map(|c| column_plain[c as usize]);
+            let middle = [0, 1, 2].map(|e| if bare[e] && bare[(e + 1) % 3] { u32::MAX } else { levels[k].edge[j][e] });
+            let floor = part(t.map(|c| l.columns[c as usize][k]), bare, middle, levels[k].centre[j]);
             parts.face(&floor, prism(j as u32, k), into);
         }
         for e in 0..3 {
@@ -956,7 +993,9 @@ pub fn polyhedra(
                 }
                 let f = [low, high].map(|l| l.centre[o as usize]);
                 if !wall_cut[j][e] {
-                    parts.face(&[f[1], c[1], c[0], f[0]], under(a, own[0], k), under(b, own[1], k));
+                    // By the middle of an edge to a point above that has no cell
+                    let between = if m[1] == u32::MAX { c[1] } else { m[1] };
+                    parts.face(&[f[1], between, c[1], c[0], f[0]], under(a, own[0], k), under(b, own[1], k));
                     continue;
                 }
                 let i = w.corner(o, b);
