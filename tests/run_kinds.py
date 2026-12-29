@@ -366,8 +366,8 @@ def compare_some(jobs, asked, rows):
             print(f"FAIL {name:18} could not be made: {stopped}")
             good = False
             continue
-        one = min((run(asked.stokesmesh, "check", case.checks[1], "--cores", "1") for _ in range(3)), key=lambda x: x[2])
-        every = min((run(asked.stokesmesh, "check", case.checks[1]) for _ in range(3)), key=lambda x: x[2])
+        one = min((run(asked.stokesmesh, "check", case.checks[1], "--checkmesh-only", "--cores", "1") for _ in range(3)), key=lambda x: x[2])
+        every = min((run(asked.stokesmesh, "check", case.checks[1], "--checkmesh-only") for _ in range(3)), key=lambda x: x[2])
         wrong = compare_reports(said[1], every[1])
         if one[1] != every[1]:
             wrong.append(("(one core and all cores differ)", ""))

@@ -2055,7 +2055,7 @@ fn pieces_split_one_at_a_time_fit() {
     for me in 0..2 {
         half(&m, me).write(&dir.join(format!("processor{me}"))).unwrap();
     }
-    let limits = crate::check::Limits { non_orthogonality: 70.0, skewness: 4.0, regions: vec![] };
+    let limits = crate::check::Limits { non_orthogonality: 70.0, skewness: 4.0, regions: vec![], checkmesh_only: true };
     let wish = multiply::Wish { times: 2, check: Some(&limits), dry: false, as_made: false, format: Format::Binary };
     let mut said = vec![];
     assert_eq!(multiply::multiply(&dir, &dir.join("new"), &wish, &mut |l| said.push(l)).unwrap(), 0, "{said:?}");
@@ -2132,7 +2132,7 @@ fn the_summary_agrees_with_the_measures() {
 #[test]
 fn rounds_end_with_a_better_mesh() {
     let long = std::time::Duration::from_secs(100);
-    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 3.5, pyramid: 1e-5, quality: 0.15, growth: 50.0, weight: improve::Limits::LITTLE };
+    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 3.5, pyramid: 1e-5, quality: 0.15, growth: 50.0, flatness: 0.0, weight: improve::Limits::LITTLE };
     let m = shaken(6, 0.45);
     let missed = |m: &Mesh| rounds::missed(&quality::asked(m));
     assert!(missed(&m) > 0);
@@ -2171,7 +2171,7 @@ fn flat_tetrahedra_on_held_walls_are_made_anew() {
         b.boundary(&f, 0);
     }
     let m = b.finish().unwrap();
-    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 3.5, pyramid: 0.01, quality: 0.15, growth: 50.0, weight: improve::Limits::LITTLE };
+    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 3.5, pyramid: 0.01, quality: 0.15, growth: 50.0, flatness: 0.0, weight: improve::Limits::LITTLE };
     assert!(improve::improve(&m, limits, 20, |_| true).bad_after > 0);
     let (new, many) = improve::renew_flat(&m, limits).unwrap();
     assert_eq!((many, new.n_cells()), (1, 8));

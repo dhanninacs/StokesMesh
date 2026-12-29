@@ -2,6 +2,7 @@
 
 use crate::build::outward;
 use crate::fill::par;
+use crate::improve::flatness;
 use crate::mesh::*;
 use crate::vec3::*;
 use std::fmt::Write as _;
@@ -88,7 +89,8 @@ pub fn measure_with(mesh: &Mesh, g: &Geometry, cells: &Cells) -> Vec<Measure> {
             let length = norm(x);
             (long, short) = (long.max(length), short.min(length));
         }
-        [angle, skew, weight, growth, warp, low, high, long / short.max(1e-300)]
+        let flat = flatness(norm(a), || f.iter().map(|p| at(*p)));
+        [angle, skew, weight, growth, warp, low, high, long / short.max(1e-300), flat]
     });
 
     let n = mesh.n_cells();
@@ -169,6 +171,7 @@ pub fn measure_with(mesh: &Mesh, g: &Geometry, cells: &Cells) -> Vec<Measure> {
     push("smallest face corner", true, true, face(5));
     push("largest face corner", false, true, face(6));
     push("face edge ratio", false, true, face(7));
+    push("face flatness", true, true, face(8));
     push("orthogonal quality", true, false, cell(0));
     push("aspect ratio", false, false, cell(1));
     push("determinant", true, false, cell(2));
@@ -193,9 +196,10 @@ pub struct Target {
 }
 
 /// The limits in use for finite volumes on any kind of cell. `checkMesh` looks at the first two alone.
-const ASKED: [(&str, f64); 4] = [("non-orthogonality", 70.0), ("skewness", 4.0), ("orthogonal quality", 0.1), ("volume ratio", 100.0)];
+const ASKED: [(&str, f64); 5] =
+    [("non-orthogonality", 70.0), ("skewness", 4.0), ("orthogonal quality", 0.1), ("volume ratio", 100.0), ("face flatness", crate::solver::BENT)];
 
-/// The same as `targets` of all measures, without the other thirteen: a small part of the time.
+/// The same as `targets` of all measures, without the others: a small part of the time.
 pub fn asked(mesh: &Mesh) -> Vec<Target> {
     let g = mesh.geometry();
     let inner = mesh.n_internal();
@@ -225,7 +229,8 @@ pub fn asked(mesh: &Mesh) -> Vec<Target> {
         for p in &mesh.faces[i] {
             reach = reach.max(dot(to, sub(mesh.points[*p as usize], c)).abs());
         }
-        [angle, norm(off) / reach, growth, own, other]
+        let flat = flatness(norm(a), || mesh.faces[i].iter().map(|p| mesh.points[*p as usize]));
+        [angle, norm(off) / reach, growth, own, other, flat]
     });
     let mut cells = vec![1.0f64; mesh.n_cells()];
     for (i, x) in of_faces.iter().enumerate() {
@@ -242,6 +247,7 @@ pub fn asked(mesh: &Mesh) -> Vec<Target> {
         of("non-orthogonality", false, true, face(0)),
         of("skewness", false, true, face(1)),
         of("volume ratio", false, true, face(2)),
+        of("face flatness", true, true, face(5)),
         of("orthogonal quality", true, false, cells),
     ])
 }

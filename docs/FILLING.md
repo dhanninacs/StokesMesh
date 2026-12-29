@@ -43,6 +43,7 @@ in general, a little inside each limit, and the log ends with how the mesh stand
   skewness                     highest 3.499, none of the faces over 4
   orthogonal quality           lowest 0.093, 1 of the cells under 0.1
   volume ratio                 highest 50.000, none of the faces over 100
+  face flatness                lowest 0.612, none of the faces under 0.5
 ```
 
 | Target | What it is | Asked for | Repaired from | To change it |
@@ -51,9 +52,10 @@ in general, a little inside each limit, and the log ends with how the mesh stand
 | skewness | how far that line misses the middle of the face, as `checkMesh` has it | 4 | 3.5 | `--skewness` |
 | orthogonal quality | the smallest cosine between a face's normal and the lines to it and through it from the cell; one is the best | 0.1 | 0.15 | `--orthogonal-quality` |
 | volume ratio | the larger of two neighbours over the smaller | 100 | 50 | `--volume-ratio` |
+| face flatness | the net area of a face over that of its surface: one is flat, a face that winds up and down has less | 0.5 | 0.8 | `--flatness` |
 
-The first two come first: at the tip of a wedge or in a crease there may be no room for all four, and a few cells stay under the
-last two. `checkMesh` does not fail a mesh for the last two.
+The first two come first: at the tip of a wedge or in a crease there may be no room for all five, and a few cells stay under the
+last three. `checkMesh` does not fail a mesh for the last three.
 
 **`cartesianMesh`, `cartesian2DMesh`, `tetMesh` and `pMesh` end with the same lines.** They take a tenth of a second for half a million
 cells. When something misses a target and you ran the mesher yourself, it asks:
@@ -62,7 +64,7 @@ cells. When something misses a target and you ran the mesher yourself, it asks:
 Keep this mesh? [Enter] keep it, [i] improve it, [w] where the worst places are:
 ```
 
-After `i` the four lines come again, and so does the question, now with `b` for the mesh before. A round is kept only if it made the
+After `i` the five lines come again, and so does the question, now with `b` for the mesh before. A round is kept only if it made the
 mesh better, and takes two minutes at most (`--minutes`). The mesh is on the disk before the first question, and without an answer
 within a minute it stays as it is. There is no question in a script, a log, a pipe or an MPI run, nor for a two-dimensional
 mesh; `--yes` for `fill`, and `STOKESMESH_ASK=no` for all of them, turn it off at a terminal too. `--tries 3` does the same rounds
@@ -254,6 +256,42 @@ stokesmesh fill-bodies . --regions water,pipe --length 0.01 --with polyhedra --w
 - **Output.** `constant/<name>/polyMesh` for each, with `mappedWall` between them, and the whole mesh in
   `constant/polyMesh` to look at. `stokesmesh check . --regions-apart` checks that one with the shared walls as walls:
   the angle between a thin layer and the large solid cell behind it means nothing to a solver that couples the two.
+- **For Fluent** `stokesmesh export . --fluent mesh.msh` writes the whole mesh as one, with the same points and faces on both sides
+  of a shared wall. Every body is a cell zone of its own name, fluid or solid (`--solids a,b` says which, otherwise those called
+  solid or metal are). A shared wall keeps its name, and Fluent makes it a coupled wall when it reads the file. A patch on several
+  bodies becomes `patch-body` for each. Fluent takes lengths as metres: scale the mesh there if yours are in something else.
+
+## The mesh check
+
+`stokesmesh check` first says what `checkMesh` says, and then goes on:
+
+```
+Checking what flow solvers ask for...
+    Volumes from the solver's centres OK.
+    Face handedness OK.
+    Face flatness 0.612 at the least OK.
+    No face twice OK.
+    Wall distance 1.2031e-04 at the least OK.
+    Minimum orthogonal quality = 1.03214e-01, cell 48211 in water at (0.012000 0.003100 0.000400)
+    Maximum cell squish index = 8.96786e-01
+    Maximum aspect ratio = 6.12044e+01, cell 1377 in water at (0.000100 0.004000 0.002000)
+    Smallest volume over that of a neighbour = 2.11310e-02, cell 902 in water at (0.007000 0.001200 0.003300)
+```
+
+| Line | What fails it, or what it is |
+|---|---|
+| Volumes | a cell without a volume, or a negative one, by the centres a solver uses |
+| Face handedness | a face that a cell on one of its sides sees from behind |
+| Face flatness | nothing: faces under 0.5 are counted |
+| No face twice | two faces inside the mesh with the same corners |
+| Wall distance | a cell whose middle is not in front of its wall |
+| Orthogonal quality, squish | the smallest cosine as in the table above, and one minus that. Tetrahedra, pyramids and prisms are rated by their corners too, but not among polyhedra |
+| Aspect ratio | of a cell, the farthest over the nearest of its corners and of its faces' planes, from its middle |
+
+A solver takes the middle of a face by the areas of its triangles whichever way they look, `checkMesh` by the part of them that
+looks the way the face does. On a flat face the two are the same. On one that winds up and down they are not, so a mesh can pass
+`checkMesh` and be refused by a solver. The figures follow the definitions in Fluent's guide.
+On bent faces they can differ from what Fluent says, and nobody else has checked them yet. `--checkmesh-only` leaves this part out.
 
 ## Which one
 

@@ -32,8 +32,9 @@
   cut along a plane, thin plates, periodic sides, wrap, remesh, export.
 - **Steered by programs.** `stokesmesh commands --json` says what there is to change, `stokesmesh advise --json` what is
   wrong, where, and what to try. See [For agents and scripts](docs/FOR-AGENTS.md).
-- **A quick mesh check.** `stokesmesh check` makes the checks `checkMesh` makes without options, in the same words, on all
-  cores: seconds for a mesh of twenty million cells.
+- **A mesh check for solvers.** `stokesmesh check` makes the checks `checkMesh` makes without options, in the same words, on
+  all cores: seconds for a mesh of twenty million cells. Then it goes on with what a flow solver's own check looks at, as
+  Fluent's does, and says where the worst places are. See [The mesh check](docs/FILLING.md#the-mesh-check).
 - **Bodies that share their faces.** `stokesmesh share` meshes a flow and its solids as one and cuts them apart, so both
   sides of a wall have the same faces. Each body is a region and a cell zone of its own name, and layers grow in the flow.
 - **Bodies meshed one at a time.** `stokesmesh couple` joins a flow and its solids, whether or not their faces match.
@@ -58,7 +59,7 @@ Then, in a case with a closed surface and a `system/meshDict` like those in [tut
 ```bash
 surfaceFeatureEdges part.stl part.fms -angle 30   # keeps sharp edges; use part.fms as surfaceFile
 cartesianMesh
-stokesmesh check .                                # checkMesh's checks, on all cores
+stokesmesh check .                                # checkMesh's checks and a solver's, on all cores
 stokesmesh improve .                              # moves points where the mesh is bad, nowhere else
 checkMesh
 ```
