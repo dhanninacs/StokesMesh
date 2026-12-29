@@ -2105,3 +2105,44 @@ fn rounds_end_with_a_better_mesh() {
     assert!(missed(&new) < missed(&m));
     assert!(rounds::go_on(&block(4), limits, |_| false, rounds::Until::Tries(3), None, long).is_none());
 }
+
+/// A flat tetrahedron between four others, all corners on the boundary: nothing can move, so its place is filled anew.
+#[test]
+fn flat_tetrahedra_on_held_walls_are_made_anew() {
+    let h = 1e-4;
+    let points = vec![[1.0, 0.0, h], [-1.0, 0.0, h], [0.0, 1.0, -h], [0.0, -1.0, -h], [0.0, 0.0, 1.0], [0.0, 0.0, -1.0]];
+    let cells = [[0, 1, 2, 3], [0, 1, 2, 4], [0, 1, 3, 4], [2, 3, 0, 5], [2, 3, 1, 5]];
+    let mut b = Builder { points: points.clone(), patches: vec![Patch { name: "wall".into(), kind: "wall".into(), extra: vec![], start: 0, size: 0 }], ..Default::default() };
+    let mut seen: std::collections::BTreeMap<Vec<u32>, (Vec<u32>, usize)> = Default::default();
+    for t in cells {
+        let faces: Vec<Vec<u32>> = (0..4)
+            .map(|k| {
+                let mut f: Vec<u32> = (0..4).filter(|i| *i != k).map(|i| t[i]).collect();
+                let [p, q, r, s] = [f[0], f[1], f[2], t[k]].map(|i| points[i as usize]);
+                if dot(cross(sub(q, p), sub(r, p)), sub(s, p)) > 0.0 {
+                    f.swap(1, 2);
+                }
+                f
+            })
+            .collect();
+        for f in &faces {
+            let mut key = f.clone();
+            key.sort_unstable();
+            seen.entry(key).or_insert((f.clone(), 0)).1 += 1;
+        }
+        b.cells.push(faces);
+    }
+    for (f, _) in seen.into_values().filter(|x| x.1 == 1) {
+        b.boundary(&f, 0);
+    }
+    let m = b.finish().unwrap();
+    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 3.5, pyramid: 0.01, quality: 0.15, growth: 50.0 };
+    assert!(improve::improve(&m, limits, 20, |_| true).bad_after > 0);
+    let (new, many) = improve::renew_flat(&m, limits).unwrap();
+    assert_eq!((many, new.n_cells()), (1, 8));
+    assert_eq!(new.faces.len() - new.n_internal(), m.faces.len() - m.n_internal());
+    let (old, now) = (m.geometry().cell_volume, new.geometry().cell_volume);
+    assert!((old.iter().sum::<f64>() - now.iter().sum::<f64>()).abs() < 1e-12);
+    assert!(now.iter().all(|v| *v > 0.1));
+    assert!(improve::renew_flat(&new, limits).is_none());
+}

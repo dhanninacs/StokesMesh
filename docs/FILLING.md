@@ -30,6 +30,8 @@ in `--symmetry` of type `symmetry`. `--only-surface` writes the surface mesh as 
   the curve through them.
 - **Repairs.** Points are moved, and tiny cells joined with a neighbour, where a cell misses the targets below. `--as-made`
   leaves that out.
+  Flat tetrahedra with all corners on walls, where no point can move, are taken out with a few round them and the hole is
+  filled from a new point inside it.
 
 ## Quality targets
 
