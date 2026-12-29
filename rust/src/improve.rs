@@ -487,6 +487,9 @@ impl<'a> Near<'a> {
 /// less sure to settle the last few.
 const MANY: usize = 1000;
 
+/// Fewer than this get all the passes there are, also after cells were joined.
+const FEW: usize = 200;
+
 /// Where a point on the boundary may go.
 enum Hold {
     Free,
@@ -898,7 +901,9 @@ pub fn repair(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch) 
     while idle < 4 && !late() {
         let Some((mesh, many)) = join_unfit(&now, unfit, limits).or_else(|| divide_folded(&now, unfit, &held)) else { break };
         changed += many;
-        let next = improve_at(&mesh, unfit, limits, passes.min(2), None, &held);
+        // The last few are the hardest, and take no time
+        let few = Work::new(&mesh, &mesh.geometry(), unfit).bad().len() < FEW;
+        let next = improve_at(&mesh, unfit, limits, if few { passes } else { passes.min(2) }, None, &held);
         now = next.mesh;
         idle += 1;
         if (next.folded, next.bad_after) < best {
