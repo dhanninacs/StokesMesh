@@ -625,10 +625,14 @@ pub fn polyhedra(
         }
     }
     let inside = points.len() as u32;
-    // Beside a point without a cell the corner is the top of pyramids too, which need the height the middle gives them
+    // Beside a point without a cell the corner is the top of pyramids too, which need the height the middle gives them. And
+    // along an edge, where the cells of the points are divided, flat faces between whole cells are no help
+    let divided = |p: u32| rounds.sectors[p as usize].len() > 1;
     points.extend(par::map(n, |i| {
-        let q = tets.corners[i].map(|p| at[p as usize]);
-        if tets.corners[i].iter().any(|p| is_plain(*p)) { mean(q) } else { towards_circumcentre(q, 0.1) }
+        let own = tets.corners[i];
+        let q = own.map(|p| at[p as usize]);
+        let along = own.iter().filter(|p| divided(**p)).count() > 1;
+        if along || own.iter().any(|p| is_plain(*p)) { mean(q) } else { towards_circumcentre(q, 0.1) }
     }));
 
     // The middles of what lies between two rests, and of the edges from a plain point to another

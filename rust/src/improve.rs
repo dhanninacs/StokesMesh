@@ -988,6 +988,9 @@ pub fn repair(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch) 
             break;
         }
     }
+    if let Some(mesh) = straighten(&done.mesh, limits, passes, &held) {
+        (done.mesh, done.changed) = (mesh, done.changed + 1);
+    }
     // Of many poor cells only the worst, those that a solver might refuse
     let levels = if limits.flatness <= 0.0 || limits.quality <= 0.0 { vec![] } else { vec![0.67 * limits.quality, 0.4 * limits.quality, REFUSED, 0.0] };
     let last = levels.iter().map(|l| (*l, crate::solver::poor(&done.mesh, *l))).find(|x| x.1.len() <= FEW);
@@ -1336,6 +1339,27 @@ fn lift(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch) -> boo
     (after[0] + after[1] < before[0] + before[1] && after[2] <= before[2] && after[3] <= before[3]).then_some(next)
 }
 
+/// The faces still over the angles that a mesh is asked for, now that the other targets are met: those need no more than
+/// that they stay met. None if it does not help.
+fn straighten(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch) -> bool) -> Option<Mesh> {
+    let angles = Limits { non_orthogonality: limits.non_orthogonality + 5.0, skewness: limits.skewness + 0.5, ..Limits::NONE };
+    let met = Limits { quality: 0.67 * limits.quality, flatness: 0.75 * limits.flatness, growth: 2.0 * limits.growth, ..Limits::NONE };
+    let folds = Limits { pyramid: 1e-300, ..Limits::NONE };
+    let count = |m: &Mesh| {
+        let g = m.geometry();
+        [folds, met, angles].map(|l| Work::new(m, &g, l).bad().len())
+    };
+    let before = count(mesh);
+    if before[2] == 0 || before[2] > 20 * FEW || late() {
+        return None;
+    }
+    // A little inside of what is asked for
+    let to = Limits { non_orthogonality: limits.non_orthogonality + 4.0, skewness: limits.skewness + 0.4, quality: 0.8 * limits.quality, weight: 1.0, pyramid: limits.pyramid, ..met };
+    let next = improve_at(mesh, angles, to, passes, None, held).mesh;
+    let after = count(&next);
+    (after[0] <= before[0] && after[1] <= before[1] && after[2] < before[2]).then_some(next)
+}
+
 /// The last few cells that a solver would call poor, by its own centres, one at a time and each in a small piece of its
 /// own: it goes into a neighbour, gets flatter faces, or is divided, whichever leaves the least wrong there.
 fn mend_last(mesh: &Mesh, limits: Limits, least: f64, passes: usize, held: &(impl Fn(&Patch) -> bool + Sync)) -> Option<Mesh> {
@@ -1344,7 +1368,7 @@ fn mend_last(mesh: &Mesh, limits: Limits, least: f64, passes: usize, held: &(imp
     let low = Limits { quality: 0.67 * limits.quality, ..Limits::NONE };
     let flat = Limits { flatness: 0.8, weight: 1.0, ..limits };
     // What is joined or divided is hardly ever good before its points have moved
-    let start = Limits { quality: 0.67 * limits.quality, flatness: 0.6, ..limits };
+    let start = Limits { quality: 0.67 * limits.quality, flatness: 0.6, growth: 2.0 * limits.growth, ..angles };
     let held = |p: &Patch| part::is_cut(p) || held(p);
     let settle = |m: Mesh| improve_at(&m, start, flat, passes, None, held).mesh;
     let count = |m: &Mesh| {
