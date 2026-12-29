@@ -1076,6 +1076,12 @@ fn join(parts: Parts, into: &HashMap<u32, u32>) -> Parts {
 
 /// How far a cell's middle, as OpenFOAM finds it, is in front of the nearest of its faces, to the cell's size.
 pub fn depth(faces: &[(V3, V3)]) -> f64 {
+    let (volume, deep) = room(faces);
+    if volume <= 0.0 { f64::MIN } else { deep / volume.cbrt() }
+}
+
+/// A cell's volume, and how far its middle, as OpenFOAM finds it, is in front of the nearest of its faces.
+fn room(faces: &[(V3, V3)]) -> (f64, f64) {
     let rough = mean(faces.iter().map(|s| s.0));
     let (mut volume, mut middle) = (0.0, [0.0; 3]);
     for (c, a) in faces {
@@ -1084,10 +1090,11 @@ pub fn depth(faces: &[(V3, V3)]) -> f64 {
         middle = add(middle, mul(add(mul(*c, 0.75), mul(rough, 0.25)), v));
     }
     if volume <= 0.0 {
-        return f64::MIN;
+        return (volume, f64::MIN);
     }
     let middle = mul(middle, 1.0 / volume);
-    faces.iter().map(|(c, a)| dot(unit(*a), sub(*c, middle))).fold(f64::MAX, f64::min) / volume.cbrt()
+    let deep = faces.iter().map(|(c, a)| dot(unit(*a), sub(*c, middle))).fold(f64::MAX, f64::min);
+    (volume, deep)
 }
 
 /// A face of a cell that is being divided, its corners as seen from outside the cell.
@@ -1118,6 +1125,7 @@ struct Bent<'a> {
     points: &'a [V3],
     apex: u32,
     sides: &'a [Side],
+    volume: f64,
     /// Both ends, as the first of the two faces has them.
     edges: Vec<(u32, u32, usize, usize)>,
 }
@@ -1140,7 +1148,8 @@ impl<'a> Bent<'a> {
                 }
             }
         }
-        Bent { points, apex, sides, edges }
+        let (volume, _) = room(&sides.iter().map(|s| s.shape).collect::<Vec<_>>());
+        Bent { points, apex, sides, volume, edges }
     }
 
     /// The cut between these faces and the others. None unless its edges make one line, from an edge of the part to
@@ -1171,7 +1180,9 @@ impl<'a> Bent<'a> {
             let mut shape: Vec<(V3, V3)> = self.sides.iter().zip(&second).filter(|x| *x.1 == side).map(|x| x.0.shape).collect();
             shape.push((c, if side { mul(a, -1.0) } else { a }));
             // Three bent faces can close a volume, but OpenFOAM wants four
-            if shape.len() < 4 { f64::MIN } else { depth(&shape) }
+            let (volume, deep) = room(&shape);
+            // Nor is a sliver of the cell a piece
+            if shape.len() < 4 || volume < 0.03 * self.volume { f64::MIN } else { deep / volume.cbrt() }
         });
         Some(Cut { second, wall, depth })
     }
