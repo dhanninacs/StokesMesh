@@ -238,13 +238,18 @@ impl Zone<'_> {
             let way: Vec<(V3, f64, f64)> = par::map(wide.len(), |i| {
                 let c = wide[i] as usize;
                 let list = self.normals(c, &normals);
-                let mut d = away(&list);
+                // Along openings the best way is one within them: a slanted wall counts there by what is left of its normal
+                let sides: Vec<V3> = self.slides[c]
+                    .iter()
+                    .filter_map(|o| self.openings[*o].nearest(at[c], f64::MAX).map(|x| unit(self.openings[*o].surface.area(x.0 as usize))))
+                    .collect();
+                let along = |v: V3| (0..2).flat_map(|_| &sides).fold(v, |v, m| sub(v, mul(*m, dot(v, *m))));
+                let within: Vec<V3> = list.iter().map(|n| along(*n)).collect();
+                let sum = within.iter().fold([0.0; 3], |s, n| add(s, *n));
+                let mut d = if sides.is_empty() || norm(sum) < 1e-6 { away(&list) } else { away(&within) };
                 for _ in 0..2 {
-                    for o in &self.slides[c] {
-                        if let Some((t, ..)) = self.openings[*o].nearest(at[c], f64::MAX) {
-                            let m = unit(self.openings[*o].surface.area(t as usize));
-                            d = unit(sub(d, mul(m, dot(d, m))));
-                        }
+                    for m in &sides {
+                        d = unit(sub(d, mul(*m, dot(d, *m))));
                     }
                 }
                 let least = list.iter().map(|n| dot(*n, d)).fold(1.0, f64::min);

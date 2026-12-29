@@ -11,7 +11,7 @@ use super::layers::{edge, Edge, From, Front};
 use super::par;
 use super::tets::{Tets, FACE};
 use crate::vec3::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// Triangles round the points of a surface.
 struct Fans<'a> {
@@ -456,7 +456,8 @@ fn part(corner: [u32; 3], plain: [bool; 3], middle: [u32; 3], centre: u32) -> Ve
         } else if plain[(k + 2) % 3] {
             out.push(centre);
         }
-        if plain[k] != plain[(k + 1) % 3] {
+        // An edge from one plain point to another has a middle only over layers that keep their cells
+        if plain[k] != plain[(k + 1) % 3] || (plain[k] && middle[k] != u32::MAX) {
             out.push(middle[k]);
         }
     }
@@ -464,6 +465,7 @@ fn part(corner: [u32; 3], plain: [bool; 3], middle: [u32; 3], centre: u32) -> Ve
 }
 
 /// The faces of all cells, the new points added to `points`, and what each cell is made of. Those in `plain` are to have no cell of their own: none of them may be on the cubes.
+/// Where they are in `above` as well the layers under them keep their cells.
 pub fn polyhedra(
     tets: &Tets,
     front: &Front,
@@ -472,7 +474,7 @@ pub fn polyhedra(
     angle: f64,
     shared: &[bool],
     more: &HashSet<Edge>,
-    plain: &[bool],
+    (plain, above): (&[bool], &[bool]),
 ) -> (Parts, Vec<Of>) {
     let old = points.len();
     let is_plain = |p: u32| plain[p as usize];
@@ -561,7 +563,7 @@ pub fn polyhedra(
         *r = (all + left.len()) as u32;
         left.push(Of::Tetrahedron(i as u32));
     }
-    let column_plain: Vec<bool> = front.layers.iter().flat_map(|l| &l.columns).map(|c| is_plain(*c.last().unwrap())).collect();
+    let column_plain: Vec<bool> = front.layers.iter().flat_map(|l| &l.columns).map(|c| *c.last().unwrap()).map(|p| is_plain(p) && !above[p as usize]).collect();
     // For each triangle the first of its cells, and how many
     let mut prisms: Vec<(usize, usize)> = vec![];
     for (j, t) in front.layers.iter().flat_map(|l| &l.triangles).enumerate() {
@@ -637,7 +639,9 @@ pub fn polyhedra(
             centres.insert(sorted(*q), middles.centre[t]);
             for k in 0..3 {
                 let (a, b) = (q[k], q[(k + 1) % 3]);
-                halfway.insert((a.min(b), a.max(b)), middles.edge[t][k]);
+                if !(is_plain(a) && is_plain(b)) || above[a as usize] || above[b as usize] {
+                    halfway.insert((a.min(b), a.max(b)), middles.edge[t][k]);
+                }
             }
         }
         for v in tets.corners.iter().zip(&rest).filter(|x| *x.1 != u32::MAX).map(|x| x.0) {
@@ -666,6 +670,33 @@ pub fn polyhedra(
         let k = (0..3).find(|k| (tri[*k] == a && tri[(k + 1) % 3] == b) || (tri[*k] == b && tri[(k + 1) % 3] == a)).unwrap();
         let m = middles.edge[t as usize][k];
         (middles.centre[t as usize], (m != u32::MAX).then_some(m))
+    };
+    // What is left of a tetrahedron, over the cells of whole layers and any prisms beside them
+    let over = |parts: &mut Parts, f: [u32; 3], j: u32, cell: u32| {
+        let l = front.layers.as_ref().unwrap();
+        let t = l.triangles[j as usize];
+        let centre = centres[&sorted(f)];
+        let own = f.map(|p| is_plain(p) && !above[p as usize]);
+        let middle = [0, 1, 2].map(|k| half_of(f[k], f[(k + 1) % 3]));
+        if own.contains(&true) {
+            parts.face(&part(f, own, middle, centre), cell, prism(j, prisms[j as usize].1 - 1));
+        }
+        for i in (0..3).filter(|i| is_plain(f[*i]) && !own[*i]) {
+            let k = (0..3).find(|k| *l.columns[t[*k] as usize].last().unwrap() == f[i]).unwrap();
+            let of = wall_rounds.as_ref().unwrap().of[j as usize][k];
+            // Where a wide sector is divided in the middle of this triangle each half has a part of its own
+            let halves = if of[0] == of[1] {
+                vec![(vec![f[i], middle[i], centre, middle[(i + 2) % 3]], of[0])]
+            } else {
+                // `f` goes round as the wall's triangle does, or the other way
+                let same = l.columns[t[(k + 1) % 3] as usize].last() == Some(&f[(i + 1) % 3]);
+                let (first, last) = if same { (of[0], of[1]) } else { (of[1], of[0]) };
+                vec![(vec![f[i], middle[i], centre], first), (vec![f[i], centre, middle[(i + 2) % 3]], last)]
+            };
+            for (face, s) in halves {
+                parts.face(&face, cell, under(t[k], s as usize, high[t[k] as usize] - 1));
+            }
+        }
     };
     for part in par::ranges(n, 1024, |r| {
         let mut parts = Parts::default();
@@ -782,6 +813,10 @@ pub fn polyhedra(
                 let into = match (o & PATCH != 0).then(|| front.from[(o & !PATCH) as usize]) {
                     None => rest[o as usize],
                     Some(From::Patch(p)) => PATCH | p,
+                    Some(From::Layer(j)) if f.iter().any(|p| is_plain(*p) && above[*p as usize]) => {
+                        over(&mut parts, f, j, rest[i]);
+                        continue;
+                    }
                     Some(From::Layer(j)) if prisms[j as usize].1 > 0 => prism(j, prisms[j as usize].1 - 1),
                     Some(From::Layer(j)) => PATCH | front.layers.as_ref().unwrap().patch[j as usize],
                     Some(From::Core(_)) => unreachable!("a plain point on the cubes"),
@@ -903,7 +938,9 @@ pub fn polyhedra(
     for (j, t) in w.triangles.iter().enumerate() {
         for k in 0..prisms[j].1 {
             let into = if k == 0 { PATCH | l.patch[j] } else { prism(j as u32, k - 1) };
-            let floor = part(t.map(|c| l.columns[c as usize][k]), t.map(|c| column_plain[c as usize]), levels[k].edge[j], levels[k].centre[j]);
+            let bare = t.map(|c| column_plain[c as usize]);
+            let middle = [0, 1, 2].map(|e| if bare[e] && bare[(e + 1) % 3] { u32::MAX } else { levels[k].edge[j][e] });
+            let floor = part(t.map(|c| l.columns[c as usize][k]), bare, middle, levels[k].centre[j]);
             parts.face(&floor, prism(j as u32, k), into);
         }
         for e in 0..3 {
@@ -956,7 +993,9 @@ pub fn polyhedra(
                 }
                 let f = [low, high].map(|l| l.centre[o as usize]);
                 if !wall_cut[j][e] {
-                    parts.face(&[f[1], c[1], c[0], f[0]], under(a, own[0], k), under(b, own[1], k));
+                    // By the middle of an edge to a point above that has no cell
+                    let between = if m[1] == u32::MAX { c[1] } else { m[1] };
+                    parts.face(&[f[1], between, c[1], c[0], f[0]], under(a, own[0], k), under(b, own[1], k));
                     continue;
                 }
                 let i = w.corner(o, b);
@@ -1076,6 +1115,12 @@ fn join(parts: Parts, into: &HashMap<u32, u32>) -> Parts {
 
 /// How far a cell's middle, as OpenFOAM finds it, is in front of the nearest of its faces, to the cell's size.
 pub fn depth(faces: &[(V3, V3)]) -> f64 {
+    let (volume, deep) = room(faces);
+    if volume <= 0.0 { f64::MIN } else { deep / volume.cbrt() }
+}
+
+/// A cell's volume, and how far its middle, as OpenFOAM finds it, is in front of the nearest of its faces.
+fn room(faces: &[(V3, V3)]) -> (f64, f64) {
     let rough = mean(faces.iter().map(|s| s.0));
     let (mut volume, mut middle) = (0.0, [0.0; 3]);
     for (c, a) in faces {
@@ -1084,24 +1129,200 @@ pub fn depth(faces: &[(V3, V3)]) -> f64 {
         middle = add(middle, mul(add(mul(*c, 0.75), mul(rough, 0.25)), v));
     }
     if volume <= 0.0 {
-        return f64::MIN;
+        return (volume, f64::MIN);
     }
     let middle = mul(middle, 1.0 / volume);
-    faces.iter().map(|(c, a)| dot(unit(*a), sub(*c, middle))).fold(f64::MAX, f64::min) / volume.cbrt()
+    let deep = faces.iter().map(|(c, a)| dot(unit(*a), sub(*c, middle))).fold(f64::MAX, f64::min);
+    (volume, deep)
 }
 
-/// Cells that wrap round an outer corner of the part, divided into one for each side of it: every face goes to the side
-/// it is nearest to by direction, and triangles from the corner's point close the gaps. Only where that is better. `at` is
-/// the point on the part that a cell belongs to. With the faces comes the old cell that each new one is from.
-fn split(mut parts: Parts, cells: usize, points: &[V3], rounds: &Rounds, at: impl Fn(u32) -> u32) -> (Parts, Vec<u32>) {
-    let mut slot: HashMap<u32, usize> = HashMap::new();
-    for (p, s) in rounds.sectors.iter().enumerate() {
-        if s.len() > 1 {
-            let i = slot.len();
-            slot.insert(p as u32, i);
+/// A face of a cell that is being divided, its corners as seen from outside the cell.
+#[derive(Clone)]
+struct Side {
+    corners: Vec<u32>,
+    shape: (V3, V3),
+    /// The face it is, or the wall between two pieces, and whether that points out of here.
+    from: (Origin, bool),
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Origin {
+    Face(u32),
+    Wall(u32),
+}
+
+/// A cut through a cell: which faces are on its second side, the corners of the wall as seen from the first, and how
+/// deep the middles of the two pieces are in them.
+struct Cut {
+    second: Vec<bool>,
+    wall: Vec<u32>,
+    depth: [f64; 2],
+}
+
+/// A cell as faces with a common point, and which of them meet at each edge that does not end there.
+struct Bent<'a> {
+    points: &'a [V3],
+    apex: u32,
+    sides: &'a [Side],
+    volume: f64,
+    /// Both ends, as the first of the two faces has them.
+    edges: Vec<(u32, u32, usize, usize)>,
+}
+
+impl<'a> Bent<'a> {
+    fn new(points: &'a [V3], apex: u32, sides: &'a [Side]) -> Bent<'a> {
+        let mut open: HashMap<(u32, u32), usize> = HashMap::new();
+        let mut edges = vec![];
+        for (k, s) in sides.iter().enumerate() {
+            for j in 0..s.corners.len() {
+                let (a, b) = (s.corners[j], s.corners[(j + 1) % s.corners.len()]);
+                if a == apex || b == apex {
+                    continue;
+                }
+                match open.remove(&(b, a)) {
+                    Some(o) => edges.push((b, a, o, k)),
+                    None => {
+                        open.insert((a, b), k);
+                    }
+                }
+            }
+        }
+        let (volume, _) = room(&sides.iter().map(|s| s.shape).collect::<Vec<_>>());
+        Bent { points, apex, sides, volume, edges }
+    }
+
+    /// The cut between these faces and the others. None unless its edges make one line, from an edge of the part to
+    /// another, that a single face can close.
+    fn cut(&self, second: Vec<bool>) -> Option<Cut> {
+        // On from each corner of the line, the first side to the left
+        let mut line: Vec<(u32, u32)> = vec![];
+        for (a, b, s, t) in &self.edges {
+            match (second[*s], second[*t]) {
+                (false, true) => line.push((*b, *a)),
+                (true, false) => line.push((*a, *b)),
+                _ => {}
+            }
+        }
+        let first = line.iter().position(|e| line.iter().all(|o| o.1 != e.0))?;
+        let mut wall = vec![self.apex, line[first].0];
+        while let Some(e) = line.iter().find(|e| e.0 == *wall.last().unwrap()) {
+            if wall.len() > line.len() + 1 {
+                return None;
+            }
+            wall.push(e.1);
+        }
+        if wall.len() != line.len() + 2 {
+            return None;
+        }
+        let (c, a) = crate::mesh::face_geometry(self.points, &wall);
+        let depth = [false, true].map(|side| {
+            let mut shape: Vec<(V3, V3)> = self.sides.iter().zip(&second).filter(|x| *x.1 == side).map(|x| x.0.shape).collect();
+            shape.push((c, if side { mul(a, -1.0) } else { a }));
+            // Three bent faces can close a volume, but OpenFOAM wants four
+            let (volume, deep) = room(&shape);
+            // Nor is a sliver of the cell a piece, or one without ends, for which one face folds back on itself
+            let seen = shape.iter().fold([0.0; 3], |s, x| add(s, x.1.map(f64::abs)));
+            let ends = seen.iter().all(|s| *s > 1e-3 * seen.iter().sum::<f64>());
+            if shape.len() < 4 || !ends || volume < 0.03 * self.volume { f64::MIN } else { deep / volume.cbrt() }
+        });
+        Some(Cut { second, wall, depth })
+    }
+
+    /// Cuts along planes through the point, between each two of the faces that lie on the part, and the best of those
+    /// with single faces put on their other side for as long as that helps.
+    fn cuts(&self, worth: impl Fn(&Cut) -> f64) -> Option<Cut> {
+        let home = self.points[self.apex as usize];
+        let heads: Vec<usize> = (0..self.sides.len()).filter(|k| self.sides[*k].corners.contains(&self.apex)).take(6).collect();
+        let mut best: Option<(Cut, [usize; 2])> = None;
+        for (i, a) in heads.iter().enumerate() {
+            for b in &heads[i + 1..] {
+                let [u, v] = [a, b].map(|k| unit(mul(self.sides[*k].shape.1, -1.0)));
+                let [between, across] = [unit(add(u, v)), unit(sub(u, v))];
+                for turn in -4..=4 {
+                    let turn = 0.17 * turn as f64;
+                    let n = add(mul(across, turn.cos()), mul(between, turn.sin()));
+                    let second = (0..self.sides.len())
+                        .map(|k| k == *b || (k != *a && dot(sub(self.sides[k].shape.0, home), n) < 0.0))
+                        .collect();
+                    let Some(cut) = self.cut(second) else { continue };
+                    if best.as_ref().is_none_or(|x| worth(&cut) > worth(&x.0)) {
+                        best = Some((cut, [*a, *b]));
+                    }
+                }
+            }
+        }
+        let (mut best, held) = best?;
+        for _ in 0..self.sides.len() {
+            let beside: BTreeSet<usize> =
+                self.edges.iter().filter(|e| best.second[e.2] != best.second[e.3]).flat_map(|e| [e.2, e.3]).collect();
+            let other = beside.into_iter().filter(|k| !held.contains(k)).filter_map(|k| {
+                let mut second = best.second.clone();
+                second[k] = !second[k];
+                self.cut(second)
+            });
+            match other.max_by(|a, b| worth(a).total_cmp(&worth(b))) {
+                Some(c) if worth(&c) > worth(&best) + 1e-3 => best = c,
+                _ => break,
+            }
+        }
+        Some(best)
+    }
+}
+
+/// The pieces of a cell and the walls between them, each with the pieces it points out of and into. None if it is best
+/// left whole.
+type Pieces = (Vec<Vec<Side>>, Vec<Vec<u32>>);
+
+fn pieces(points: &[V3], apex: u32, sides: Vec<Side>, whole: f64) -> Option<Pieces> {
+    // What is only a little better is left to the repairs: they do better with fewer cells
+    let least = whole.max(0.03);
+    let apart = |sides: &[Side], cut: &Cut, wall: u32| {
+        let shape = crate::mesh::face_geometry(points, &cut.wall);
+        [false, true].map(|second| {
+            let mut own: Vec<Side> = sides.iter().zip(&cut.second).filter(|x| *x.1 == second).map(|x| x.0.clone()).collect();
+            let (mut corners, mut shape) = (cut.wall.clone(), shape);
+            if second {
+                corners[1..].reverse();
+                shape.1 = mul(shape.1, -1.0);
+            }
+            own.push(Side { corners, shape, from: (Origin::Wall(wall), !second) });
+            own
+        })
+    };
+    let bent = Bent::new(points, apex, &sides);
+    let once = bent.cuts(|c| c.depth[0].min(c.depth[1]));
+    let one = once.as_ref().map_or(f64::MIN, |c| c.depth[0].min(c.depth[1]));
+    if one > least.max(0.1) {
+        let c = once.unwrap();
+        return Some((apart(&sides, &c, 0).into(), vec![c.wall]));
+    }
+    // Where three sides or more meet one sound piece may leave another that has to be cut once more
+    if let Some(c) = bent.cuts(|c| c.depth[0].max(c.depth[1]).min(0.15) + 0.01 * c.depth[0].min(c.depth[1]).max(-1.0)) {
+        let [a, b] = apart(&sides, &c, 0);
+        let (sound, rest) = if c.depth[0] > c.depth[1] { (a, b) } else { (b, a) };
+        if let Some(d) = Bent::new(points, apex, &rest).cuts(|c| c.depth[0].min(c.depth[1])) {
+            let both = d.depth[0].min(d.depth[1]).min(c.depth[0].max(c.depth[1]));
+            if both > least.max(one) {
+                let [x, y] = apart(&rest, &d, 1);
+                return Some((vec![sound, x, y], vec![c.wall, d.wall]));
+            }
         }
     }
-    let mut lists: Vec<Vec<(u32, bool)>> = vec![vec![]; slot.len()];
+    let c = once.filter(|_| one > least)?;
+    Some((apart(&sides, &c, 0).into(), vec![c.wall]))
+}
+
+/// Cells that wrap round an outer corner of the part, divided along it by faces from the corner's point. Only where that
+/// is better. `at` is the point on the part that a cell belongs to. With the faces comes the old cell that each new one
+/// is from.
+fn split(mut parts: Parts, cells: usize, points: &[V3], rounds: &Rounds, at: impl Fn(u32) -> u32 + Sync) -> (Parts, Vec<u32>) {
+    let mut slot: HashMap<u32, usize> = HashMap::new();
+    let mut order: Vec<u32> = vec![];
+    for (p, _) in rounds.sectors.iter().enumerate().filter(|x| x.1.len() > 1) {
+        slot.insert(p as u32, order.len());
+        order.push(p as u32);
+    }
+    let mut lists: Vec<Vec<(u32, bool)>> = vec![vec![]; order.len()];
     for (f, (from, into)) in parts.sides.iter().enumerate() {
         for (c, out) in [(from, true), (into, false)] {
             if let Some(i) = slot.get(c) {
@@ -1109,94 +1330,44 @@ fn split(mut parts: Parts, cells: usize, points: &[V3], rounds: &Rounds, at: imp
             }
         }
     }
-    let mut new: Vec<u32> = vec![];
-    let mut order: Vec<(u32, usize)> = slot.into_iter().collect();
-    order.sort_unstable();
-    for (p, i) in order {
-        let list = &lists[i];
-        let shape: Vec<(V3, V3)> = list
+    let made = par::map(order.len(), |i| {
+        let sides: Vec<Side> = lists[i]
             .iter()
             .map(|(f, out)| {
-                let (c, a) = crate::mesh::face_geometry(points, parts.corners(*f as usize));
-                (c, if *out { a } else { mul(a, -1.0) })
+                let mut corners = parts.corners(*f as usize).to_vec();
+                let (c, a) = crate::mesh::face_geometry(points, &corners);
+                if !out {
+                    corners.reverse();
+                }
+                Side { corners, shape: (c, if *out { a } else { mul(a, -1.0) }), from: (Origin::Face(*f), *out) }
             })
             .collect();
-        let whole = depth(&shape);
-        if whole > 0.2 {
-            continue;
-        }
-        let apex = at(p);
-        let home = points[apex as usize];
-        let sides: Vec<usize> = (0..list.len()).filter(|k| parts.corners(list[*k].0 as usize).contains(&apex)).collect();
-        if sides.len() < 2 {
-            continue;
-        }
-        let looks: Vec<V3> = sides.iter().map(|k| unit(sub(shape[*k].0, home))).collect();
-        // Every choice of sides to divide the cell among; the others go to the nearest of those like any face
-        type Cut = (f64, Vec<usize>, Vec<([u32; 3], usize, usize)>, usize);
-        let mut best: Option<Cut> = None;
-        for choice in 1u32..1 << sides.len().min(6) {
-            let heads: Vec<usize> = (0..sides.len().min(6)).filter(|i| choice >> i & 1 == 1).collect();
-            if heads.len() < 2 {
-                continue;
+        let whole = depth(&sides.iter().map(|s| s.shape).collect::<Vec<_>>());
+        if whole > 0.2 { None } else { pieces(points, at(order[i]), sides, whole) }
+    });
+    let mut new: Vec<u32> = vec![];
+    for (p, (list, walls)) in order.into_iter().zip(made).filter_map(|(p, m)| m.map(|m| (p, m))) {
+        let mut ends = vec![[0; 2]; walls.len()];
+        for (i, piece) in list.iter().enumerate() {
+            let cell = if i == 0 { p } else { (cells + new.len()) as u32 };
+            if i > 0 {
+                new.push(p);
             }
-            let group: Vec<usize> = (0..list.len())
-                .map(|k| {
-                    heads.iter().position(|h| sides[*h] == k).unwrap_or_else(|| {
-                        let d = unit(sub(shape[k].0, home));
-                        (0..heads.len())
-                            .max_by(|a, b| dot(looks[heads[*a]], d).total_cmp(&dot(looks[heads[*b]], d)))
-                            .unwrap()
-                    })
-                })
-                .collect();
-            let mut edges: HashMap<(u32, u32), usize> = HashMap::new();
-            let mut walls: Vec<([u32; 3], usize, usize)> = vec![];
-            for (k, (f, out)) in list.iter().enumerate() {
-                let mut c = parts.corners(*f as usize).to_vec();
-                if !out {
-                    c.reverse();
-                }
-                for j in 0..c.len() {
-                    let (a, b) = (c[j], c[(j + 1) % c.len()]);
-                    match edges.remove(&(b, a)) {
-                        Some(g) if g != group[k] && a != apex && b != apex => walls.push(([apex, b, a], group[k], g)),
-                        Some(_) => {}
-                        None => {
-                            edges.insert((a, b), group[k]);
-                        }
+            for s in piece {
+                let (origin, out) = s.from;
+                let ends = match origin {
+                    Origin::Face(f) => {
+                        let s = &mut parts.sides[f as usize];
+                        if out { &mut s.0 } else { &mut s.1 }
                     }
-                }
-            }
-            let mut pieces: Vec<Vec<(V3, V3)>> = vec![vec![]; heads.len()];
-            for (s, g) in shape.iter().zip(&group) {
-                pieces[*g].push(*s);
-            }
-            for (f, g, h) in &walls {
-                let (c, a) = crate::mesh::face_geometry(points, f);
-                pieces[*g].push((c, a));
-                pieces[*h].push((c, mul(a, -1.0)));
-            }
-            // Three bent faces can close a volume, but OpenFOAM wants four
-            if pieces.iter().any(|s| s.len() < 4) {
-                continue;
-            }
-            let worth = pieces.iter().map(|s| depth(s)).fold(f64::MAX, f64::min);
-            // What is only a little better is left to the repairs: they do better with fewer cells
-            if worth > best.as_ref().map_or(whole.max(0.03), |b| b.0) {
-                best = Some((worth, group, walls, heads.len()));
+                    Origin::Wall(w) => &mut ends[w as usize][usize::from(!out)],
+                };
+                *ends = cell;
             }
         }
-        let Some((_, group, walls, many)) = best else { continue };
-        let cell = |g: usize| if g == 0 { p } else { (cells + new.len() + g - 1) as u32 };
-        for (k, (f, out)) in list.iter().enumerate() {
-            let s = &mut parts.sides[*f as usize];
-            *(if *out { &mut s.0 } else { &mut s.1 }) = cell(group[k]);
+        for (w, [a, b]) in walls.iter().zip(ends) {
+            parts.face(w, a, b);
         }
-        for (f, g, h) in walls {
-            parts.face(&f, cell(g), cell(h));
-        }
-        new.extend(std::iter::repeat_n(p, many - 1));
     }
     (parts, new)
 }

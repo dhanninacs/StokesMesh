@@ -26,11 +26,15 @@ pub struct Limits {
     pub quality: f64,
     /// Largest volume of a cell over that of its neighbour.
     pub growth: f64,
+    /// What the last two count for, next to those that checkMesh looks at.
+    pub weight: f64,
 }
 
 impl Limits {
+    /// Where a body leaves no room for both, the angle is not given up for the quality.
+    pub const LITTLE: f64 = 0.02;
     /// Nothing is over these.
-    pub const NONE: Limits = Limits { non_orthogonality: 180.0, skewness: f64::MAX, pyramid: 1e-300, quality: -1.0, growth: f64::MAX };
+    pub const NONE: Limits = Limits { non_orthogonality: 180.0, skewness: f64::MAX, pyramid: 1e-300, quality: -1.0, growth: f64::MAX, weight: Limits::LITTLE };
 }
 
 /// When the repairs are to stop wherever they are, in milliseconds since the first call; none at first. A point only ever
@@ -103,8 +107,7 @@ fn fault<I: Iterator<Item = V3>>(
         }
         over(far / reach, limits.skewness);
     }
-    // What checkMesh looks at comes first: where a body leaves no room for both, the angle is not given up for these
-    sum + 0.02 * poor
+    sum + limits.weight * poor
 }
 
 /// How far a cell is on its way to being flat: its outside to its volume, a cube being one. checkMesh stops at 1000.
@@ -440,15 +443,25 @@ impl<'a> Near<'a> {
         self.cost(start, (usize::MAX, f64::MAX));
         let upright = self.upright().min(0.3);
         let mut step = 0.3 * reach / (1.0 + pass as f64 * 0.3);
-        let last = if wide { 0.05 } else { 1e-3 } * reach;
+        // For the few worst every way and small steps
+        let all = self.work.limits.weight > Limits::LITTLE;
+        let last = if wide { 0.05 } else if all { 1e-3 } else { 0.01 } * reach;
         let mut here = start;
+        // The way that last led to a better place comes first, and is enough if it does so again. Then those along the
+        // axes, and the first few others only where none of these helps: all of them take long and find little more
+        let mut along: Option<V3> = None;
         // A step has to be worth it, or a point creeps along a flat stretch of the cost for ever
         for _ in 0..60 {
             if step <= last || (cost.0 == 0 && cost.1 <= 0.0) {
                 break;
             }
             let mut best = (cost, here);
-            for d in WAYS {
+            let mut next = along;
+            let first = usize::from(along.is_some());
+            for (i, d) in along.into_iter().chain(WAYS[..if all { WAYS.len() } else { 14 }].iter().copied()).enumerate() {
+                if !all && best.1 != here && (i == first || i >= first + 6) {
+                    break;
+                }
                 let mut q = add(here, mul(d, step));
                 if let Hold::Slides(wall) = hold {
                     q = wall.to(q);
@@ -460,11 +473,13 @@ impl<'a> Near<'a> {
                     let c = (c.0 + self.turned(q), c.1);
                     if less(c, best.0) {
                         best = (c, q);
+                        next = Some(d);
                     }
                 }
             }
             if best.1 != here {
                 (cost, here) = best;
+                along = next;
             } else {
                 step *= 0.5;
             }
@@ -476,6 +491,9 @@ impl<'a> Near<'a> {
 /// With more bad faces than this the points of the faces alone go first, in wide steps. It is much quicker, and a little
 /// less sure to settle the last few.
 const MANY: usize = 1000;
+
+/// Fewer than this get all the passes there are, also after cells were joined.
+const FEW: usize = 200;
 
 /// Where a point on the boundary may go.
 enum Hold {
@@ -871,7 +889,8 @@ fn partners(w: &mut Work, bad: impl Iterator<Item = u32>) -> Vec<Option<u32>> {
 /// named sets of cells or faces.
 pub fn repair(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch) -> bool) -> Outcome {
     let unfit = Limits { non_orthogonality: 85.0, pyramid: 1e-300, quality: 0.67 * limits.quality, growth: 2.0 * limits.growth, ..limits };
-    let mut done = improve(mesh, limits, passes, &held);
+    // Joining settles most of what the first passes leave, and later ones take long for little
+    let mut done = improve(mesh, limits, passes.min(4), &held);
     if done.bad_after == 0 {
         return done;
     }
@@ -887,7 +906,9 @@ pub fn repair(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch) 
     while idle < 4 && !late() {
         let Some((mesh, many)) = join_unfit(&now, unfit, limits).or_else(|| divide_folded(&now, unfit, &held)) else { break };
         changed += many;
-        let next = improve_at(&mesh, unfit, limits, passes, None, &held);
+        // The last few are the hardest, and take no time
+        let few = Work::new(&mesh, &mesh.geometry(), unfit).bad().len() < FEW;
+        let next = improve_at(&mesh, unfit, limits, if few { passes } else { passes.min(2) }, None, &held);
         now = next.mesh;
         idle += 1;
         if (next.folded, next.bad_after) < best {
@@ -895,7 +916,11 @@ pub fn repair(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch) 
             (done.mesh, done.changed, done.folded, idle) = (now.clone(), changed, next.folded, 0);
         }
     }
-    if done.changed > 0 {
+    let worst = lift(&done.mesh, limits, passes, &held);
+    if let Some(mesh) = &worst {
+        done.mesh = mesh.clone();
+    }
+    if done.changed > 0 || worst.is_some() {
         done.bad_after = Work::new(&done.mesh, &done.mesh.geometry(), limits).bad().len();
     }
     if !first.is_empty() && !stuck(&done.mesh).is_empty() {
@@ -1203,6 +1228,25 @@ fn take_in(mesh: &Mesh, with: &[Option<u32>]) -> Mesh {
         }
     }
     parts.finish(mesh.points.clone(), mesh.n_cells(), mesh.patches.clone())
+}
+
+/// The few cells left with a low orthogonal quality, for which that now counts as much as the angles. None if there are
+/// none or many, or if that does not leave less over what a mesh is asked for.
+fn lift(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch) -> bool) -> Option<Mesh> {
+    // The limits are a little inside what is asked for
+    let low = Limits { quality: 0.67 * limits.quality, ..Limits::NONE };
+    let angles = Limits { non_orthogonality: limits.non_orthogonality + 5.0, skewness: limits.skewness + 0.5, ..Limits::NONE };
+    let steep = Limits { non_orthogonality: 85.0, ..Limits::NONE };
+    let turned = Limits { pyramid: 1e-300, ..Limits::NONE };
+    let g = mesh.geometry();
+    let before = [low, angles, steep, turned].map(|l| Work::new(mesh, &g, l).bad().len());
+    if before[0] == 0 || before[0] > FEW || late() {
+        return None;
+    }
+    let next = improve_at(mesh, low, Limits { weight: 1.0, ..limits }, passes, None, held).mesh;
+    let g = next.geometry();
+    let after = [low, angles, steep, turned].map(|l| Work::new(&next, &g, l).bad().len());
+    (after[0] + after[1] < before[0] + before[1] && after[2] <= before[2] && after[3] <= before[3]).then_some(next)
 }
 
 /// Move points and join cells in turn, until every cell is within the limits or neither helps. Returns how many cells
