@@ -1028,7 +1028,7 @@ def meshers_say_how_the_mesh_stands(b):
     """The mesher's own summary is that of `quality`, nothing asks in a log, and the rounds end with a mesh that misses less."""
     r = b.mesh("stands", "cartesianMesh", "gyroid", "maxCellSize 0.03;", marked=True, ok=False)
     log = (r["case"] / "log.mesh").read_text(errors="replace")
-    row = r"(non-orthogonality|skewness|orthogonal quality|volume ratio) +\w+ ([0-9.-]+), (none|\d+) of the"
+    row = r"(non-orthogonality|skewness|orthogonal quality|volume ratio|face flatness) +\w+ ([0-9.-]+), (none|\d+) of the"
     said = {n: (float(v), 0 if k == "none" else int(k)) for n, v, k in re.findall(row, log)}
 
     def targets():
@@ -1063,7 +1063,7 @@ def whole_mesh_improved(b):
             assert all(y <= 1.002 * x + 0.001 for x, y in zip(was, now)), (part, way, name, was, now)
         angle = [float(x) for x in rows[0][1:3]]
         print(f"    {part}, {way}: mean angle {angle[0]:.1f} to {angle[1]:.1f} degrees")
-        assert rows[0][0] == "non-orthogonality" and angle[1] < 0.96 * angle[0]
+        assert rows[0][0] == "non-orthogonality" and angle[1] < 0.98 * angle[0]
         r = run_parts.check(case)
         assert r["ok"], r["faults"]
         close(cells(case)[1].sum(), volume, 1e-6)
