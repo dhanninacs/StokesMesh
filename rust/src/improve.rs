@@ -962,11 +962,7 @@ pub fn repair(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch) 
     if done.bad_after == 0 {
         return done;
     }
-    let failed = Limits { non_orthogonality: 88.0, skewness: limits.skewness.max(3.95), ..Limits::NONE };
-    let stuck = |m: &Mesh| -> Vec<u32> {
-        let sides = |f: u32| [m.owner.get(f as usize), m.neighbour.get(f as usize)].into_iter().flatten().copied();
-        Work::new(m, &m.geometry(), failed).bad().into_iter().flat_map(sides).collect()
-    };
+    let stuck = |m: &Mesh| stuck(m, limits);
     let first = stuck(&done.mesh);
     // Only round the cells that need it: what is far from them need not be read again and again. Large cells are made
     // only where nothing else helped
@@ -985,12 +981,14 @@ pub fn repair(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch) 
     }
     // Of many poor cells only the worst, those that a solver might refuse
     let levels = if limits.flatness <= 0.0 || limits.quality <= 0.0 { vec![] } else { vec![0.67 * limits.quality, 0.4 * limits.quality, REFUSED, 0.0] };
-    let last = levels.iter().map(|l| (*l, refusable(&done.mesh, *l))).find(|x| x.1.len() <= FEW);
+    // Many faces that fail a mesh check have a cause that is not theirs, and one at a time they take longer than all the rest
+    let failing = Some(limits).filter(|_| stuck(&done.mesh).len() <= 2 * SOME);
+    let last = levels.iter().map(|l| (*l, refusable(&done.mesh, failing, *l))).find(|x| x.1.len() <= FEW);
     if let Some((least, last)) = last.filter(|x| !x.1.is_empty()) {
         let last: HashSet<u32> = last.into_iter().collect();
         let better = match part::take(&done.mesh, &last, 6) {
-            Some(piece) => mend_last(&piece.mesh, limits, least, passes.min(6), &held).and_then(|m| piece.put_back(&done.mesh, &m)),
-            None => mend_last(&done.mesh, limits, least, passes.min(6), &held),
+            Some(piece) => mend_last(&piece.mesh, limits, failing, least, passes.min(6), &held).and_then(|m| piece.put_back(&done.mesh, &m)),
+            None => mend_last(&done.mesh, limits, failing, least, passes.min(6), &held),
         };
         if let Some(mesh) = better {
             (done.mesh, done.changed) = (mesh, done.changed + 1);
@@ -1331,18 +1329,30 @@ fn lift(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch) -> boo
     (after[0] + after[1] < before[0] + before[1] && after[2] <= before[2] && after[3] <= before[3]).then_some(next)
 }
 
-/// The cells that a solver would call poor, by its own centres, and those on both sides of a face inside the mesh that has next
-/// to no area for what its triangles have: the solver cannot say which way such a face looks.
-fn refusable(mesh: &Mesh, least: f64) -> Vec<u32> {
+/// So many faces that would fail a mesh check are seen to one at a time.
+const SOME: usize = 8;
+
+/// The cells at faces that would fail a mesh check.
+fn stuck(mesh: &Mesh, limits: Limits) -> Vec<u32> {
+    let failed = Limits { non_orthogonality: 88.0, skewness: limits.skewness.max(3.95), ..Limits::NONE };
+    let sides = |f: u32| [mesh.owner.get(f as usize), mesh.neighbour.get(f as usize)].into_iter().flatten().copied();
+    Work::new(mesh, &mesh.geometry(), failed).bad().into_iter().flat_map(sides).collect()
+}
+
+/// The cells that a solver would call poor, by its own centres, if asked those that would fail a mesh check, and those on both sides of a
+/// face inside the mesh that has next to no area for what its triangles have: nobody can say which way such a face looks.
+fn refusable(mesh: &Mesh, failing: Option<Limits>, least: f64) -> Vec<u32> {
     let g = mesh.geometry();
     let none = |f: &usize| norm(g.face_area[*f]) < 0.25 * surface(|| mesh.faces[*f].iter().map(|p| mesh.points[*p as usize]));
     let blind = (0..mesh.n_internal()).filter(none).flat_map(|f| [mesh.owner[f], mesh.neighbour[f]]);
-    crate::solver::poor(mesh, least).into_iter().chain(blind).collect::<BTreeSet<u32>>().into_iter().collect()
+    let failing = failing.map(|limits| stuck(mesh, limits)).unwrap_or_default();
+    let all: BTreeSet<u32> = crate::solver::poor(mesh, least).into_iter().chain(blind).chain(failing).collect();
+    all.into_iter().collect()
 }
 
 /// The last few cells that a solver would call poor, by its own centres, one at a time and each in a small piece of its
 /// own: it goes into a neighbour, gets flatter faces, or is divided, whichever leaves the least wrong there.
-fn mend_last(mesh: &Mesh, limits: Limits, least: f64, passes: usize, held: &(impl Fn(&Patch) -> bool + Sync)) -> Option<Mesh> {
+fn mend_last(mesh: &Mesh, limits: Limits, failing: Option<Limits>, least: f64, passes: usize, held: &(impl Fn(&Patch) -> bool + Sync)) -> Option<Mesh> {
     let angles = Limits { non_orthogonality: limits.non_orthogonality + 5.0, skewness: limits.skewness + 0.5, ..Limits::NONE };
     let folds = Limits { pyramid: 1e-300, ..Limits::NONE };
     let low = Limits { quality: 0.67 * limits.quality, ..Limits::NONE };
@@ -1354,7 +1364,7 @@ fn mend_last(mesh: &Mesh, limits: Limits, least: f64, passes: usize, held: &(imp
     let count = |m: &Mesh| {
         let g = m.geometry();
         let [angles, folds, low] = [angles, folds, low].map(|l| Work::new(m, &g, l).bad().len());
-        let poor = [REFUSED, least].map(|l| refusable(m, l).len());
+        let poor = [REFUSED, least].map(|l| refusable(m, failing, l).len());
         let mut faces = vec![0usize; m.n_cells()];
         m.owner.iter().chain(&m.neighbour).for_each(|c| faces[*c as usize] += 1);
         // A cell that takes in neighbour after neighbour gets so jagged that nothing can mend it any more
@@ -1378,7 +1388,7 @@ fn mend_last(mesh: &Mesh, limits: Limits, least: f64, passes: usize, held: &(imp
     // the threads, and what is chosen does not depend on how many there are
     const TRIED: usize = 12;
     let mended = |pieces: &[(&Mesh, u32)]| -> Vec<Option<Mesh>> {
-        let before = par::map_each(pieces.len(), |i| par::alone(|| (refusable(pieces[i].0, least), count(pieces[i].0))));
+        let before = par::map_each(pieces.len(), |i| par::alone(|| (refusable(pieces[i].0, failing, least), count(pieces[i].0))));
         let good: Vec<AtomicUsize> = pieces.iter().map(|_| AtomicUsize::new(TRIED)).collect();
         let mut made = par::map_each(TRIED * pieces.len(), |job| {
             let (way, i) = (job / pieces.len(), job % pieces.len());
@@ -1421,7 +1431,7 @@ fn mend_last(mesh: &Mesh, limits: Limits, least: f64, passes: usize, held: &(imp
         let now = best.as_ref().unwrap_or(mesh);
         // Later rounds are only for what a solver might refuse, which can need those beside it to get better first, and only
         // as long as that gets less
-        let left = refusable(now, least.min(REFUSED)).len();
+        let left = refusable(now, failing, least.min(REFUSED)).len();
         idle = if left < fewest { 0 } else { idle + 1 };
         fewest = fewest.min(left);
         if (round >= 3 && left == 0) || idle > 2 {
@@ -1431,7 +1441,7 @@ fn mend_last(mesh: &Mesh, limits: Limits, least: f64, passes: usize, held: &(imp
         let mut taken = vec![false; now.n_cells()];
         let mut pieces = vec![];
         let mut whole = None;
-        for c in refusable(now, least) {
+        for c in refusable(now, failing, least) {
             if taken[c as usize] {
                 continue;
             }
