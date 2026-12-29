@@ -5,7 +5,7 @@ use crate::mesh::*;
 use crate::vec3::*;
 use crate::surface::{self, Surface, Tree};
 use crate::fill::{self, layers};
-use crate::{blocks, convert, couple, cut, edit, export, fit, improve, multiply, place, quads, quality, periodic, remesh, share, skin as folded, sweep, tidy, wrap};
+use crate::{rounds, blocks, convert, couple, cut, edit, export, fit, improve, multiply, place, quads, quality, periodic, remesh, share, skin as folded, sweep, tidy, wrap};
 
 /// A unit box of n x n x n cells with patches x0, x1 and sides.
 pub fn block(n: usize) -> Mesh {
@@ -2081,4 +2081,27 @@ fn a_squeezed_cell_misses_the_targets() {
     let left = quality::targets(&quality::measure(&new.mesh));
     assert!(left.iter().all(|t| t.missed == 0), "{}", quality::against(&left));
     assert!((new.mesh.geometry().cell_volume.iter().sum::<f64>() - 1.0).abs() < 1e-12);
+}
+
+/// The summary that comes with every mesh measures on its own, to be quick, and says the same as all the measures do.
+#[test]
+fn the_summary_agrees_with_the_measures() {
+    for m in [shaken(6, 0.1), shaken(5, 0.45)] {
+        let (quick, whole) = (quality::asked(&m), quality::targets(&quality::measure(&m)));
+        assert_eq!(quality::against(&quick), quality::against(&whole));
+        assert!(quick.iter().zip(&whole).all(|(a, b)| a.missed == b.missed && (a.worst - b.worst).abs() < 1e-9 * b.worst.abs()));
+    }
+}
+
+/// A round only ever gives a better mesh, and none for one that misses nothing.
+#[test]
+fn rounds_end_with_a_better_mesh() {
+    let long = std::time::Duration::from_secs(100);
+    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 3.5, pyramid: 1e-5, quality: 0.15, growth: 50.0 };
+    let m = shaken(6, 0.45);
+    let missed = |m: &Mesh| rounds::missed(&quality::asked(m));
+    assert!(missed(&m) > 0);
+    let new = rounds::go_on(&m, limits, |_| false, rounds::Until::Tries(3), None, long).unwrap();
+    assert!(missed(&new) < missed(&m));
+    assert!(rounds::go_on(&block(4), limits, |_| false, rounds::Until::Tries(3), None, long).is_none());
 }

@@ -1,5 +1,8 @@
 //! Making a finished mesh better by moving points, only where it is bad.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 use crate::build::*;
 use crate::fill::assemble::{Parts, PATCH};
 use crate::fill::par;
@@ -28,6 +31,25 @@ pub struct Limits {
 impl Limits {
     /// Nothing is over these.
     pub const NONE: Limits = Limits { non_orthogonality: 180.0, skewness: f64::MAX, pyramid: 1e-300, quality: -1.0, growth: f64::MAX };
+}
+
+/// When the repairs are to stop wherever they are, in milliseconds since the first call; none at first. A point only ever
+/// moves to a better place, so what there is by then is no worse than before.
+static END: AtomicU64 = AtomicU64::new(u64::MAX);
+
+fn clock() -> u64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+/// Give the repairs from here on so long and no longer.
+pub fn stop_after(time: Option<Duration>) {
+    END.store(time.map_or(u64::MAX, |t| clock() + t.as_millis() as u64), Ordering::Relaxed);
+}
+
+pub fn late() -> bool {
+    let end = END.load(Ordering::Relaxed);
+    end < u64::MAX && clock() >= end
 }
 
 /// How far a face with this centre and area is over the limits, between two cells' centres and volumes.
@@ -664,7 +686,7 @@ fn improve_at(mesh: &Mesh, start: Limits, limits: Limits, passes: usize, held: i
     let mut fresh: HashSet<u32> = HashSet::new();
     let (mut pass, mut fewest, mut least, mut idle, mut wide) = (0, bad.len(), f64::MAX, 0, bad.len() > MANY);
     while pass < passes {
-        if bad.is_empty() {
+        if bad.is_empty() || late() {
             break;
         }
         // The points of both cells at each bad face, a little inside the limits so that they stay good; the first passes
@@ -707,10 +729,13 @@ fn improve_at(mesh: &Mesh, start: Limits, limits: Limits, passes: usize, held: i
         fresh.clear();
         let mut any = false;
         for turn in turns {
+            if late() {
+                break;
+            }
             let new = {
                 let (w, holds) = (&w, &holds);
                 par::ranges(turn.len(), 4, |r| {
-                    r.map(|i| Near::new(w, turn[i]).settle(&holds[&turn[i]], pass, wide)).collect::<Vec<_>>()
+                    r.map(|i| if late() { None } else { Near::new(w, turn[i]).settle(&holds[&turn[i]], pass, wide) }).collect::<Vec<_>>()
                 })
             };
             for (p, q) in turn.iter().zip(new.into_iter().flatten()) {
@@ -832,7 +857,7 @@ pub fn repair(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch) 
     let mut best = (usize::MAX, usize::MAX);
     let mut now = done.mesh.clone();
     let (mut changed, mut idle) = (0, 0);
-    while idle < 4 {
+    while idle < 4 && !late() {
         let Some((mesh, many)) = join_unfit(&now, unfit, limits).or_else(|| divide_folded(&now, unfit, &held)) else { break };
         changed += many;
         let next = improve_at(&mesh, unfit, limits, passes, &held);

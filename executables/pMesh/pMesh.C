@@ -32,6 +32,8 @@ Description
 #include "argList.H"
 #include "voronoiMeshGenerator.H"
 
+#include "meshReport.H"
+
 using namespace Foam;
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
@@ -52,6 +54,7 @@ int main(int argc, char *argv[])
         << "ClockTime = " << runTime.elapsedClockTime() << endl;
 
     pmg.writeMesh();
+    askToImprove(runTime.path());
 
     Info << "End\n" << endl;
     return 0;

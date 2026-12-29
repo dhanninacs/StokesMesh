@@ -51,7 +51,22 @@ in general, a little inside each limit, and the log ends with how the mesh stand
 | volume ratio | the larger of two neighbours over the smaller | 100 | 50 | `--volume-ratio` |
 
 The first two come first: at the tip of a wedge or in a crease there may be no room for all four, and a few cells stay under the
-last two. `checkMesh` does not fail a mesh for the last two. `improve` aims at the same, for a mesh from any mesher, and `quality --json` has
+last two. `checkMesh` does not fail a mesh for the last two.
+
+**`cartesianMesh`, `cartesian2DMesh`, `tetMesh` and `pMesh` end with the same lines.** They take a tenth of a second for half a million
+cells. When something misses a target and you ran the mesher yourself, it asks:
+
+```
+Keep this mesh? [Enter] keep it, [i] improve it, [w] where the worst places are:
+```
+
+After `i` the four lines come again, and so does the question, now with `b` for the mesh before. A round is kept only if it made the
+mesh better, and takes two minutes at most (`--minutes`). The mesh is on the disk before the first question, and without an answer
+within a minute it stays as it is. There is no question in a script, a log, a pipe or an MPI run, nor for a two-dimensional
+mesh; `--yes` for `fill`, and `STOKESMESH_ASK=no` for all of them, turn it off at a terminal too. `--tries 3` does the same rounds
+without asking, for `fill` and for `improve` after any mesher.
+
+`improve` aims at the same, for a mesh from any mesher, and `quality --json` has
 the counts under `targets`.
 
 ## Hexahedra from the walls

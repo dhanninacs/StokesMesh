@@ -1024,6 +1024,31 @@ def mesh_improved(b):
 
 
 @feature
+def meshers_say_how_the_mesh_stands(b):
+    """The mesher's own summary is that of `quality`, nothing asks in a log, and the rounds end with a mesh that misses less."""
+    r = b.mesh("stands", "cartesianMesh", "gyroid", "maxCellSize 0.03;", marked=True, ok=False)
+    log = (r["case"] / "log.mesh").read_text(errors="replace")
+    row = r"(non-orthogonality|skewness|orthogonal quality|volume ratio) +\w+ ([0-9.-]+), (none|\d+) of the"
+    said = {n: (float(v), 0 if k == "none" else int(k)) for n, v, k in re.findall(row, log)}
+
+    def targets():
+        run_tool("quality", r["case"], "--json", r["case"] / "q.json")
+        return {t["name"]: (t["worst"], t["missed"]) for t in json.loads((r["case"] / "q.json").read_text())["targets"]}
+
+    before = targets()
+    print("  " + ", ".join(f"{n} {v:.3g} ({k})" for n, (v, k) in said.items()))
+    assert said.keys() == before.keys() and "Keep this mesh?" not in log and re.search(r"The mesh has \d+ cells", log)
+    for n, (worst, missed) in before.items():
+        assert abs(said[n][0] / worst - 1) < 0.01 and abs(said[n][1] - missed) <= 1, (n, said[n], worst, missed)
+    assert run_tool("improve", r["case"], "--ask") == "", "a question without anybody there"
+    missed = sum(k for _, k in before.values())
+    run_tool("improve", r["case"], "--tries", 3, "--minutes", 1)
+    after = sum(k for _, k in targets().values())
+    print(f"  {missed} faces and cells missed a target, {after} after the rounds")
+    assert missed and after < missed
+
+
+@feature
 def whole_mesh_improved(b):
     """Every mean and 99th percentile falls or stays, no worst value rises, and the walls and their layers do not move."""
     layers = ("--walls", "wall", "--layers", 4, "--first", 0.01)

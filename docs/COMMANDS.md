@@ -130,6 +130,9 @@ stokesmesh improve . --whole --rounds 5
 |---|---|---|---|
 | `--non-orthogonality` | degrees | 65 | faces over it are repaired; checkMesh warns at 70 |
 | `--skewness` | number | 3.5 | faces over it are repaired; checkMesh fails at 4 |
+| `--tries` | whole number | none | while cells miss what flow solvers ask for, up to so many more rounds, each kept only if it helps |
+| `--minutes` | number | 2 | the longest one such round may take; it stops with what it has by then |
+| `--ask` |  | off | ask at the terminal after each round: keep it, improve it, or go back; the meshers do this when they are done |
 | `--passes` | whole number | 20 | rounds; it stops by itself when nothing helps any more |
 | `--hold-boundary` |  | off | points on the walls stay where they are |
 | `--join` |  | off | cells that stay turned over or skewed go into a neighbour or are divided |
@@ -274,6 +277,9 @@ stokesmesh fill . --surface even.stl --with poly-hexcore --walls wall,blade --la
 | `--square` | a,b | none | solids that make a box square to the axes round everything; cubes fill up to its sides, but for the ground round a body that stands on one |
 | `--same-sides` | a,b | none | sides made alike by surface-remesh stay so, layers and all; then pair-sides --patches a,b |
 | `--as-made` |  | off | leave the repairs out |
+| `--tries` | whole number | none | while cells miss what flow solvers ask for, up to so many more rounds, each kept only if it helps |
+| `--minutes` | number | 2 | the longest one such round may take; it stops with what it has by then |
+| `--yes` |  | off | keep the mesh without asking; in a script or a log there is no question anyway |
 | `--non-orthogonality` | degrees | 65 | faces over it are repaired; checkMesh warns at 70 |
 | `--skewness` | number | 3.5 | faces over it are repaired; checkMesh fails at 4 |
 | `--cores` | whole number | all | threads; the mesh is the same |

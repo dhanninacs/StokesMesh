@@ -182,6 +182,7 @@ pub fn measure_with(mesh: &Mesh, g: &Geometry, cells: &Cells) -> Vec<Measure> {
 }
 
 /// What flow solvers ask of a mesh: a measure, its limit, how many faces or cells miss it, and the worst.
+#[derive(Clone)]
 pub struct Target {
     pub name: &'static str,
     pub limit: f64,
@@ -193,6 +194,57 @@ pub struct Target {
 
 /// The limits in use for finite volumes on any kind of cell. `checkMesh` looks at the first two alone.
 const ASKED: [(&str, f64); 4] = [("non-orthogonality", 70.0), ("skewness", 4.0), ("orthogonal quality", 0.1), ("volume ratio", 100.0)];
+
+/// The same as `targets` of all measures, without the other thirteen: a small part of the time.
+pub fn asked(mesh: &Mesh) -> Vec<Target> {
+    let g = mesh.geometry();
+    let inner = mesh.n_internal();
+    let of_faces = par::map(mesh.faces.len(), |i| {
+        let (c, a) = (g.face_centre[i], g.face_area[i]);
+        let n = unit(a);
+        let o = mesh.owner[i] as usize;
+        let from = sub(c, g.cell_centre[o]);
+        let along = |to: V3| dot(n, to) / norm(to).max(1e-300);
+        let (mut angle, mut growth, mut own, mut other) = (0.0, 1.0, along(from), f64::MAX);
+        let d = if i < inner {
+            let nb = mesh.neighbour[i] as usize;
+            let d = sub(g.cell_centre[nb], g.cell_centre[o]);
+            let turn = along(d);
+            angle = turn.clamp(-1.0, 1.0).acos().to_degrees();
+            own = own.min(turn);
+            other = along(sub(g.cell_centre[nb], c)).min(turn);
+            let (v, w) = (g.cell_volume[o].abs(), g.cell_volume[nb].abs());
+            growth = v.max(w) / v.min(w).max(1e-300);
+            d
+        } else {
+            mul(n, dot(n, from))
+        };
+        let off = sub(from, mul(d, dot(a, from) / (dot(a, d) + 1e-300)));
+        let to = unit(off);
+        let mut reach = if i < inner { 0.2 } else { 0.4 } * norm(d) + 1e-300;
+        for p in &mesh.faces[i] {
+            reach = reach.max(dot(to, sub(mesh.points[*p as usize], c)).abs());
+        }
+        [angle, norm(off) / reach, growth, own, other]
+    });
+    let mut cells = vec![1.0f64; mesh.n_cells()];
+    for (i, x) in of_faces.iter().enumerate() {
+        let c = &mut cells[mesh.owner[i] as usize];
+        *c = c.min(x[3]);
+        if i < inner {
+            let c = &mut cells[mesh.neighbour[i] as usize];
+            *c = c.min(x[4]);
+        }
+    }
+    let face = |k: usize| of_faces.iter().map(|v| v[k]).collect::<Vec<f64>>();
+    let of = |name, low_is_bad, on_faces, values| Measure { name, low_is_bad, on_faces, values };
+    targets(&[
+        of("non-orthogonality", false, true, face(0)),
+        of("skewness", false, true, face(1)),
+        of("volume ratio", false, true, face(2)),
+        of("orthogonal quality", true, false, cells),
+    ])
+}
 
 pub fn targets(measures: &[Measure]) -> Vec<Target> {
     let of = |(name, limit): &(&'static str, f64)| {
