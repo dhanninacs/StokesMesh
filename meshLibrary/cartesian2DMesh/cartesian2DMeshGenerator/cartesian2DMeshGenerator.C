@@ -26,6 +26,7 @@ Description
 \*---------------------------------------------------------------------------*/
 
 #include "cartesian2DMeshGenerator.H"
+#include "meshReport.H"
 #include "surfaceFitting.H"
 #include "triSurface2DCheck.H"
 #include "polyMeshGen2DEngine.H"
@@ -371,6 +372,7 @@ cartesian2DMeshGenerator::~cartesian2DMeshGenerator()
 
 void cartesian2DMeshGenerator::writeMesh() const
 {
+    reportQuality(mesh_);
     mesh_.write();
 }
 

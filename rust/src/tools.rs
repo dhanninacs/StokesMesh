@@ -34,6 +34,8 @@ const WORST_SKEW: Knob = knob("--skewness", "number", "3.5", "faces over it are 
 const LOW_QUALITY: Knob = knob("--orthogonal-quality", "number", "0.15", "cells under it are repaired; flow solvers ask for 0.1");
 const JUMP: Knob = knob("--volume-ratio", "number", "50", "neighbours whose volumes differ more are repaired; flow solvers ask for 100 at most");
 const PYRAMID: Knob = knob("--pyramid", "number", "0.01", "the smallest pyramid from a cell's middle to a face, as a share of the cell");
+const TRIES: Knob = knob("--tries", "whole number", "none", "while cells miss what flow solvers ask for, up to so many more rounds, each kept only if it helps");
+const MINUTES: Knob = knob("--minutes", "number", "2", "the longest one such round may take; it stops with what it has by then");
 const AS_MADE: Knob = knob("--as-made", "", "off", "leave the repairs out");
 const GMSH: Knob = knob("--gmsh", "program", "gmsh", "where Gmsh is, if not on the PATH or in a folder gmsh beside this program");
 const ABOUT: Knob = knob("--about", "x,y,z", "0,0,0", "the point that stays where it is");
@@ -135,6 +137,9 @@ pub const TOOLS: &[Tool] = &[
             knob("--square", "a,b", "none", "solids that make a box square to the axes round everything; cubes fill up to its sides, but for the ground round a body that stands on one"),
             knob("--same-sides", "a,b", "none", "sides made alike by surface-remesh stay so, layers and all; then pair-sides --patches a,b"),
             AS_MADE,
+            TRIES,
+            MINUTES,
+            knob("--yes", "", "off", "keep the mesh without asking; in a script or a log there is no question anyway"),
             WORST_ANGLE,
             WORST_SKEW,
             CORES,
@@ -231,6 +236,9 @@ pub const TOOLS: &[Tool] = &[
         knobs: &[
             WORST_ANGLE,
             WORST_SKEW,
+            TRIES,
+            MINUTES,
+            knob("--ask", "", "off", "ask at the terminal after each round: keep it, improve it, or go back; the meshers do this when they are done"),
             knob("--passes", "whole number", "20", "rounds; it stops by itself when nothing helps any more"),
             knob("--hold-boundary", "", "off", "points on the walls stay where they are"),
             knob("--join", "", "off", "cells that stay turned over or skewed go into a neighbour or are divided"),

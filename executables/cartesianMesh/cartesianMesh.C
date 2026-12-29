@@ -32,6 +32,8 @@ Description
 #include "argList.H"
 #include "cartesianMeshGenerator.H"
 
+#include "meshReport.H"
+
 using namespace Foam;
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
@@ -54,6 +56,8 @@ int main(int argc, char *argv[])
 
     delete cmgPtr;
     cmgPtr = nullptr;
+
+    askToImprove(runTime.path());
 
     Info << "End\n" << endl;
     return 0;

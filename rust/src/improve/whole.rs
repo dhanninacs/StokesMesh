@@ -294,7 +294,7 @@ pub fn settle(mesh: &Mesh, wish: &Wish) -> (Mesh, usize) {
         for turn in &turns {
             let turn: Vec<u32> = turn.iter().copied().filter(|p| w.around.of(*p).iter().any(|c| awake[*c as usize])).collect();
             let new = par::ranges(turn.len(), 4, |r| {
-                r.map(|i| Near::new(&w, turn[i]).descend(&holds[turn[i] as usize], &most)).collect::<Vec<_>>()
+                r.map(|i| if late() { None } else { Near::new(&w, turn[i]).descend(&holds[turn[i] as usize], &most) }).collect::<Vec<_>>()
             });
             for (p, q) in turn.iter().zip(new.into_iter().flatten()) {
                 if let Some(q) = q {

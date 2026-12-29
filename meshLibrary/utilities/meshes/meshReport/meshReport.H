@@ -24,6 +24,7 @@ SourceFiles
 #include "boolList.H"
 #include "triSurf.H"
 #include "dictionary.H"
+#include "fileName.H"
 
 namespace Foam
 {
@@ -38,6 +39,14 @@ void faceFaults
     scalarField& skewness,
     boolList& wrongWay
 );
+
+//- how many cells there are, and how they stand against what flow solvers ask
+//- for. A part of reportMesh
+void reportQuality(const polyMeshGen& mesh);
+
+//- after the mesh is written: if some of it misses that, say what to do, and
+//- if there is a person at the terminal, ask whether to do it now
+void askToImprove(const fileName& casePath);
 
 //- write all of it to the log. The mesh is as it will be written. Only
 //- cartesianMesh can keep the cells that cut the surface

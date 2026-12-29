@@ -27,6 +27,7 @@ mod place;
 mod quads;
 mod quality;
 mod remesh;
+mod rounds;
 mod share;
 mod sizes;
 mod skin;
@@ -67,7 +68,7 @@ Looking
 
 Making it better
   improve     [--non-orthogonality 65] [--skewness 3.5] [--orthogonal-quality 0.15] [--volume-ratio 50] [--pyramid 0.01]
-              [--passes 20] [--hold-boundary] [--join]
+              [--passes 20] [--hold-boundary] [--join] [--tries 3 | --ask] [--minutes 2]
                                                 points moved until no face is over the limits. With --join, cells that stay turned
                                                 over or skewed go into a neighbour or are divided
               --whole [--weights 1,1,1,1] [--rounds 5]   all of the mesh, not only its faults: angle, skewness, bent faces and
@@ -204,11 +205,11 @@ fn words_after(option: &str) -> Option<usize> {
     Some(match option {
         "--box" | "--turn" | "--body" | "--improve" | "--on" | "--finer" | "--sheet" => 2,
         "--layers-on" => 4,
-        "--hold-boundary" | "--join" | "--whole" | "--walls-too" | "--times" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" | "--quads" | "--only-surface" | "--regions-apart" | "--outer-only" | "--region" | "--check" | "--dry" | "--ascii" | "--markdown" => 0,
+        "--hold-boundary" | "--ask" | "--yes" | "--join" | "--whole" | "--walls-too" | "--times" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" | "--quads" | "--only-surface" | "--regions-apart" | "--outer-only" | "--region" | "--check" | "--dry" | "--ascii" | "--markdown" => 0,
         "-o" | "--worst" | "--json" | "--walls" | "--square" | "--mesh" | "--outer" | "--room" | "--rows" | "--layers" | "--cell-zone" | "--patch" | "--scale"
         | "--about" | "--by" | "--mirror" | "--count" | "--tolerance" | "--thickness" | "--ratio" | "--along"
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
-        | "--fluent" | "--cgns" | "--non-orthogonality" | "--skewness" | "--pyramid" | "--orthogonal-quality" | "--volume-ratio" | "--passes" | "--around"
+        | "--fluent" | "--cgns" | "--non-orthogonality" | "--skewness" | "--pyramid" | "--orthogonal-quality" | "--volume-ratio" | "--tries" | "--minutes" | "--passes" | "--around"
         | "--hold" | "--within" | "--wall" | "--regions" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--clearance" | "--radius" | "--to" | "--first" | "--zones" | "--most" | "--symmetry" | "--cores" | "--mark" | "--flat" | "--weights" | "--rounds" | "--small" | "--same-sides"
         | "--with" | "--bare" | "--cover" | "--gmsh" | "--growth" | "--largest" | "--near" | "--merge" | "--holes" | "--pieces" | "--levels" | "--labels" => 1,
         _ => return None,
@@ -510,10 +511,46 @@ fn fill_volume(case: &Path, args: &Args) -> Result<()> {
         return Ok(());
     }
     let (mesh, said) = fill::fill(case, &surface, &wish)?;
-    print!("{said}{}", quality::against(&quality::targets(&quality::measure(&mesh))));
-    mesh.write(&to)?;
-    println!("{} cells, {} faces, {} points written to {}", mesh.n_cells(), mesh.faces.len(), mesh.points.len(), to.display());
-    Ok(())
+    let asked = quality::asked(&mesh);
+    print!("{said}{}", quality::against(&asked));
+    let write = |mesh: &Mesh| -> Result<()> {
+        mesh.write(&to)?;
+        println!("{} cells, {} faces, {} points written to {}", mesh.n_cells(), mesh.faces.len(), mesh.points.len(), to.display());
+        Ok(())
+    };
+    // On the disk before any question: whatever the answer, there is a mesh
+    write(&mesh)?;
+    if wish.repair.is_none() || rounds::missed(&asked) == 0 {
+        return Ok(());
+    }
+    let shared: Vec<&String> = surface.names.iter().zip(&wish.shared).filter(|x| *x.1).map(|x| x.0).collect();
+    let better = more_rounds(&mesh, args, |p| shared.contains(&&p.name), &to)?;
+    better.map_or(Ok(()), |m| write(&m))
+}
+
+/// How long one round of repairs may take.
+fn minutes(args: &Args) -> Result<std::time::Duration> {
+    let m = args.number("--minutes", 2.0)?;
+    if m > 0.0 && m <= 1e5 { Ok(std::time::Duration::from_secs_f64(60.0 * m)) } else { Err("--minutes has to be above zero".into()) }
+}
+
+/// Ask what to do with a mesh that misses a target, or with `--tries` do it. The limits are those of the repairs, without
+/// the one for small pyramids, which polyhedra have as they should.
+fn more_rounds(mesh: &Mesh, args: &Args, held: impl Fn(&mesh::Patch) -> bool, at: &Path) -> Result<Option<Mesh>> {
+    let mut limits = limits(args)?;
+    limits.pyramid *= 1e-3;
+    if args.get("--tries").is_some() {
+        return Ok(rounds::go_on(mesh, limits, held, rounds::Until::Tries(args.count("--tries", 1)?), None, minutes(args)?));
+    }
+    if args.has("--yes") || !rounds::someone_there() {
+        println!("To get the rest better: stokesmesh improve {} --tries 3", at.display());
+        return Ok(None);
+    }
+    let person = rounds::Person::new();
+    if !person.wants_more(|| Ok(guide::advise(mesh, false)))? {
+        return Ok(None);
+    }
+    Ok(rounds::go_on(mesh, limits, held, rounds::Until::Asked, Some(&person), minutes(args)?))
 }
 
 /// Several bodies, each filled from the one surface mesh they share.
@@ -635,6 +672,15 @@ fn run() -> Result<()> {
             n => Err(format!("{n} faults were found")),
         };
     }
+    let ask = command == "improve" && args.has("--ask");
+    let person = (ask && rounds::someone_there()).then(rounds::Person::new);
+    if ask {
+        // The mesher has said how the mesh stands. A large one takes a while to read: only when it is wanted
+        let advise = || Ok(guide::advise(&Mesh::read(&case)?, false));
+        if !person.as_ref().map_or(Ok(false), |p| p.wants_more(advise))? {
+            return Ok(());
+        }
+    }
     if args.has("--times") {
         cores::time_stages();
     }
@@ -693,6 +739,20 @@ fn run() -> Result<()> {
         "improve" => {
             let (limits, passes, hold) = (limits(&args)?, args.count("--passes", 20)?, args.has("--hold-boundary"));
             let apart = !(mesh.cell_zones.is_empty() && mesh.face_zones.is_empty());
+            if ask || args.get("--tries").is_some() {
+                let until = if ask { rounds::Until::Asked } else { rounds::Until::Tries(args.count("--tries", 1)?) };
+                let limits = improve::Limits { pyramid: 1e-3 * limits.pyramid, ..limits };
+                if !ask {
+                    print!("{}", quality::against(&quality::asked(&mesh)));
+                }
+                return match rounds::go_on(&mesh, limits, |_| hold, until, person.as_ref(), minutes(&args)?) {
+                    Some(new) => write(&new),
+                    None => {
+                        println!("The mesh stays as it is");
+                        Ok(())
+                    }
+                };
+            }
             if let Some(share) = args.get("--small") {
                 let share = number("--small", share)?;
                 if !(share > 0.0 && share < 1.0) {
@@ -729,6 +789,7 @@ fn run() -> Result<()> {
                 println!("{} cells joined with a neighbour or divided", done.changed);
             }
             println!("{} faces over the limits before, {} after; {} points moved", done.bad_before, done.bad_after, done.moved);
+            print!("{}", quality::against(&quality::asked(&done.mesh)));
             write(&done.mesh)
         }
         "morph" => {

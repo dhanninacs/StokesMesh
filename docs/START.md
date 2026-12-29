@@ -93,8 +93,10 @@ and fit it. Take `cartesianMesh` when most cells should be hexahedra:
 ```bash
 surfaceFeatureEdges part.stl part.fms -angle 30
 cartesianMesh
-stokesmesh improve .
 ```
+
+It ends with the number of cells and how they stand against what flow solvers ask for. If some miss it, it asks whether to
+keep the mesh or improve it: `i`, or later `stokesmesh improve . --tries 3`.
 
 [system/meshDict, setting by setting](MESHDICT.md) has a dictionary to start from.
 

@@ -1,7 +1,8 @@
 # For agents and scripts
 
 `stokesmesh` can be steered by a program: it says what there is to change, and after each mesh what is wrong, where, and what
-to try. Everything is files and arguments; nothing asks a question.
+to try. Everything is files and arguments. The question that the meshers end with is for people: it comes only where input and
+output are a terminal, goes away by itself after a minute, and never with `STOKESMESH_ASK=no`.
 
 ```bash
 stokesmesh commands --json          # every command; those of the loop below with each option, what it takes and what it does
@@ -27,8 +28,10 @@ Every command and option with an example is in [COMMANDS.md](COMMANDS.md), and e
    come out inside out.
 3. **Fill it.** `fill . --surface s.stl --with polyhedra --walls a,b --layers 8 --first h1`. Or use `cartesianMesh`, `tetMesh`
    or `pMesh` with a `meshDict` (see [SETTINGS.md](SETTINGS.md)).
-4. **Ask.** `advise . --json`. For a problem, take the first thing to try, and mesh or mend again.
-5. **Stop** when it is `sound` and what is left does not matter to you, or after a few rounds without a change.
+4. **Better it.** `improve . --tries 3 --minutes 1` goes on while cells miss what flow solvers ask for and it helps, and never
+   leaves a worse mesh. `quality . --json q.json` has the counts under `targets`; `fill` takes `--tries` itself.
+5. **Ask.** `advise . --json`. For a problem, take the first thing to try, and mesh or mend again.
+6. **Stop** when it is `sound` and what is left does not matter to you, or after a few rounds without a change.
 
 ## What to change for what
 

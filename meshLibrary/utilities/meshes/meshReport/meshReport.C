@@ -13,9 +13,14 @@ License
 #include "polyMeshGenAddressing.H"
 #include "polyMeshGenChecks.H"
 #include "PstreamReduceOps.H"
+#include "mathematicalConstants.H"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
 #include <vector>
+#include <unistd.h>
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
@@ -284,7 +289,8 @@ void signedCentres
 (
     const polyMeshGen& mesh,
     const vectorField& fCtrs,
-    vectorField& centres
+    vectorField& centres,
+    scalarField& volumes
 )
 {
     const vectorField& fAreas = mesh.addressingData().faceAreas();
@@ -292,6 +298,7 @@ void signedCentres
     const labelList& own = mesh.owner();
 
     centres.setSize(cells.size());
+    volumes.setSize(cells.size());
     # ifdef USE_OMP
     # pragma omp parallel for schedule(static)
     # endif
@@ -317,6 +324,7 @@ void signedCentres
         }
 
         centres[cellI] = (mag(volume) > VSMALL ? moment/volume : guess);
+        volumes[cellI] = volume;
     }
 }
 
@@ -342,14 +350,163 @@ void reportEmptyPatches(const polyMeshGen& mesh)
              << "localRefinement or objectRefinements" << endl;
 }
 
-//- say which faces checkMesh will call wrong
-void reportFaults(const polyMeshGen& mesh, const dictionary& meshDict)
+//- the shape of the mesh as checkMesh sees it
+struct meshShape
 {
-    const scalar allowed(4.0);
     vectorField fCtrs;
+    vectorField cCtrs;
+    scalarField volumes;
     scalarField skewness;
     boolList wrongWay;
-    faceFaults(mesh, fCtrs, skewness, wrongWay);
+
+    meshShape(const polyMeshGen& mesh);
+};
+
+//- faces and cells of the last mesh that miss what flow solvers ask for
+label nMissed_(0);
+
+//- one line of the summary
+void writeTarget
+(
+    const char* name,
+    const char* end,
+    const scalar worst,
+    const label nOver,
+    const char* what,
+    const char* side,
+    const scalar limit
+)
+{
+    char line[160];
+    const std::string many = nOver ? std::to_string(nOver) : "none";
+    std::snprintf
+    (
+        line, sizeof(line), "  %-28s %s %.3f, %s of the %s %s %g",
+        name, end, double(worst), many.c_str(), what, side, double(limit)
+    );
+    Info << line << endl;
+    nMissed_ += nOver;
+}
+
+//- how many cells there are, and how the mesh stands against what flow
+//- solvers ask for: the same four lines as from stokesmesh
+void reportTargets(const polyMeshGen& mesh, const meshShape& shape)
+{
+    const scalar maxAngle(70), maxSkewness(4), minQuality(0.1), maxRatio(100);
+    const vectorField& fAreas = mesh.addressingData().faceAreas();
+    const cellListPMG& cells = mesh.cells();
+    const labelList& own = mesh.owner();
+    const labelList& nei = mesh.neighbour();
+    const label nInternal = mesh.nInternalFaces();
+    const label nFaces = shape.skewness.size();
+
+    scalar angle(0), skewness(0), ratio(1), quality(1);
+    label nAngle(0), nSkewness(0), nRatio(0), nQuality(0);
+
+    # ifdef USE_OMP
+    # pragma omp parallel for schedule(static) \
+        reduction(max:angle,ratio) reduction(+:nAngle,nRatio)
+    # endif
+    for(label faceI=0;faceI<nInternal;++faceI)
+    {
+        const vector d = shape.cCtrs[nei[faceI]] - shape.cCtrs[own[faceI]];
+        const scalar along =
+            (d & fAreas[faceI])/(mag(d)*mag(fAreas[faceI]) + ROOTVSMALL);
+        const scalar deg =
+            Foam::acos(Foam::max(-1.0, Foam::min(1.0, along)))
+           *180.0/constant::mathematical::pi;
+        const scalar v = mag(shape.volumes[own[faceI]]);
+        const scalar w = mag(shape.volumes[nei[faceI]]);
+        const scalar r = Foam::max(v, w)/Foam::max(Foam::min(v, w), VSMALL);
+
+        angle = Foam::max(angle, deg);
+        ratio = Foam::max(ratio, r);
+        nAngle += (deg > maxAngle);
+        nRatio += (r > maxRatio);
+    }
+
+    # ifdef USE_OMP
+    # pragma omp parallel for schedule(static) \
+        reduction(max:skewness) reduction(+:nSkewness)
+    # endif
+    for(label faceI=0;faceI<nFaces;++faceI)
+    {
+        skewness = Foam::max(skewness, shape.skewness[faceI]);
+        nSkewness += (shape.skewness[faceI] > maxSkewness);
+    }
+
+    # ifdef USE_OMP
+    # pragma omp parallel for schedule(static) \
+        reduction(min:quality) reduction(+:nQuality)
+    # endif
+    for(label cellI=0;cellI<cells.size();++cellI)
+    {
+        const cell& c = cells[cellI];
+        const point& middle = shape.cCtrs[cellI];
+        scalar q(1);
+        forAll(c, fI)
+        {
+            const label faceI = c[fI];
+            const bool isOwner = (own[faceI] == cellI);
+            const vector n =
+                (isOwner ? 1.0 : -1.0)*fAreas[faceI]
+               /(mag(fAreas[faceI]) + VSMALL);
+            const vector to = shape.fCtrs[faceI] - middle;
+            q = Foam::min(q, (n & to)/(mag(to) + VSMALL));
+            if( faceI < nInternal )
+            {
+                const vector d =
+                    shape.cCtrs[isOwner ? nei[faceI] : own[faceI]] - middle;
+                q = Foam::min(q, (n & d)/(mag(d) + VSMALL));
+            }
+        }
+        quality = Foam::min(quality, q);
+        nQuality += (q < minQuality);
+    }
+
+    reduce(angle, maxOp<scalar>());
+    reduce(skewness, maxOp<scalar>());
+    reduce(ratio, maxOp<scalar>());
+    reduce(quality, minOp<scalar>());
+    reduce(nAngle, sumOp<label>());
+    reduce(nSkewness, sumOp<label>());
+    reduce(nRatio, sumOp<label>());
+    reduce(nQuality, sumOp<label>());
+
+    Info << "The mesh has " << returnReduce(cells.size(), sumOp<label>())
+         << " cells. Against what flow solvers ask for:" << endl;
+    nMissed_ = 0;
+    writeTarget
+    (
+        "non-orthogonality", "highest", angle, nAngle, "faces", "over", maxAngle
+    );
+    writeTarget
+    (
+        "skewness", "highest", skewness, nSkewness, "faces", "over", maxSkewness
+    );
+    writeTarget
+    (
+        "orthogonal quality", "lowest", quality, nQuality, "cells", "under",
+        minQuality
+    );
+    writeTarget
+    (
+        "volume ratio", "highest", ratio, nRatio, "faces", "over", maxRatio
+    );
+}
+
+//- say which faces checkMesh will call wrong
+void reportFaults
+(
+    const polyMeshGen& mesh,
+    const meshShape& shape,
+    const dictionary& meshDict
+)
+{
+    const scalar allowed(4.0);
+    const vectorField& fCtrs = shape.fCtrs;
+    const scalarField& skewness = shape.skewness;
+    const boolList& wrongWay = shape.wrongWay;
 
     const labelList& own = mesh.owner();
     const labelList& nei = mesh.neighbour();
@@ -428,22 +585,11 @@ void reportFaults(const polyMeshGen& mesh, const dictionary& meshDict)
     Info << "smaller cells there, by hand in objectRefinements" << endl;
 }
 
-} // End anonymous namespace
-
-// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
-
-void faceFaults
-(
-    const polyMeshGen& mesh,
-    vectorField& fCtrs,
-    scalarField& skewness,
-    boolList& wrongWay
-)
+meshShape::meshShape(const polyMeshGen& mesh)
 {
     const vectorField& fAreas = mesh.addressingData().faceAreas();
-    vectorField cCtrs;
     signedFaceCentres(mesh, fCtrs);
-    signedCentres(mesh, fCtrs, cCtrs);
+    signedCentres(mesh, fCtrs, cCtrs, volumes);
     const faceListPMG& faces = mesh.faces();
     const pointFieldPMG& points = mesh.points();
     const labelList& own = mesh.owner();
@@ -492,6 +638,58 @@ void faceFaults
     }
 }
 
+} // End anonymous namespace
+
+// * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
+
+void faceFaults
+(
+    const polyMeshGen& mesh,
+    vectorField& fCtrs,
+    scalarField& skewness,
+    boolList& wrongWay
+)
+{
+    meshShape shape(mesh);
+    fCtrs.transfer(shape.fCtrs);
+    skewness.transfer(shape.skewness);
+    wrongWay.transfer(shape.wrongWay);
+}
+
+void reportQuality(const polyMeshGen& mesh)
+{
+    reportTargets(mesh, meshShape(mesh));
+}
+
+void askToImprove(const fileName& casePath)
+{
+    if( !nMissed_ || Pstream::parRun() )
+        return;
+
+    Info << "To get the rest better: stokesmesh improve " << casePath
+         << " --tries 3" << endl;
+
+    //- only a person can answer. stokesmesh looks again, more closely
+    if( !isatty(0) || !isatty(1) )
+        return;
+
+    # ifdef _WIN32
+    const char* nothing = " >NUL 2>&1";
+    const std::string quoted = "\"" + casePath + "\"";
+    # else
+    const char* nothing = " >/dev/null 2>&1";
+    std::string quoted("'");
+    for(const char c : casePath)
+        quoted += (c == '\'' ? std::string("'\\''") : std::string(1, c));
+    quoted += "'";
+    # endif
+
+    if( std::system((std::string("stokesmesh --version") + nothing).c_str()) )
+        return;
+    if( std::system(("stokesmesh improve " + quoted + " --ask").c_str()) )
+        Info << "The mesh is as the mesher left it" << endl;
+}
+
 void reportMesh
 (
     const polyMeshGen& mesh,
@@ -527,7 +725,9 @@ void reportMesh
     }
 
     reportEmptyPatches(mesh);
-    reportFaults(mesh, meshDict);
+    const meshShape shape(mesh);
+    reportFaults(mesh, shape, meshDict);
+    reportTargets(mesh, shape);
 }
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
