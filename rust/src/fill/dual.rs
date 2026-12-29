@@ -1181,8 +1181,10 @@ impl<'a> Bent<'a> {
             shape.push((c, if side { mul(a, -1.0) } else { a }));
             // Three bent faces can close a volume, but OpenFOAM wants four
             let (volume, deep) = room(&shape);
-            // Nor is a sliver of the cell a piece
-            if shape.len() < 4 || volume < 0.03 * self.volume { f64::MIN } else { deep / volume.cbrt() }
+            // Nor is a sliver of the cell a piece, or one without ends, for which one face folds back on itself
+            let seen = shape.iter().fold([0.0; 3], |s, x| add(s, x.1.map(f64::abs)));
+            let ends = seen.iter().all(|s| *s > 1e-3 * seen.iter().sum::<f64>());
+            if shape.len() < 4 || !ends || volume < 0.03 * self.volume { f64::MIN } else { deep / volume.cbrt() }
         });
         Some(Cut { second, wall, depth })
     }
