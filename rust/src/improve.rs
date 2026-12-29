@@ -871,7 +871,8 @@ fn partners(w: &mut Work, bad: impl Iterator<Item = u32>) -> Vec<Option<u32>> {
 /// named sets of cells or faces.
 pub fn repair(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch) -> bool) -> Outcome {
     let unfit = Limits { non_orthogonality: 85.0, pyramid: 1e-300, quality: 0.67 * limits.quality, growth: 2.0 * limits.growth, ..limits };
-    let mut done = improve(mesh, limits, passes, &held);
+    // Joining settles most of what the first passes leave, and later ones take long for little
+    let mut done = improve(mesh, limits, passes.min(4), &held);
     if done.bad_after == 0 {
         return done;
     }
@@ -887,7 +888,7 @@ pub fn repair(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch) 
     while idle < 4 && !late() {
         let Some((mesh, many)) = join_unfit(&now, unfit, limits).or_else(|| divide_folded(&now, unfit, &held)) else { break };
         changed += many;
-        let next = improve_at(&mesh, unfit, limits, passes, None, &held);
+        let next = improve_at(&mesh, unfit, limits, passes.min(2), None, &held);
         now = next.mesh;
         idle += 1;
         if (next.folded, next.bad_after) < best {
