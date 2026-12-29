@@ -1271,8 +1271,126 @@ const WAYS: [V3; 26] = [
     [-T, -T, -T],
 ];
 
+/// How far all faces together are over the limits: a few just over them are better than one cell without a volume.
+pub fn total(mesh: &Mesh, limits: Limits) -> f64 {
+    let g = mesh.geometry();
+    let w = Work::new(mesh, &g, limits);
+    w.bad().into_iter().map(|f| w.fault(f as usize)).sum()
+}
+
+/// Twelve times the volume of a tetrahedron to the power 2/3 over the squares of its edges: a regular one has about one, a
+/// flat one nothing, whatever the angles at its faces are. Below zero it is inside out.
+fn roundness([a, b, c, d]: [V3; 4]) -> f64 {
+    let v = dot(cross(sub(b, a), sub(c, a)), sub(d, a)) / 6.0;
+    let edges: f64 = [(a, b), (a, c), (a, d), (b, c), (b, d), (c, d)].iter().map(|(p, q)| dist(*p, *q).powi(2)).sum();
+    v.signum() * 12.0 * (3.0 * v.abs()).powf(2.0 / 3.0) / edges.max(1e-300)
+}
+
+/// Tetrahedra as flat as a sheet, all four corners on walls that have to stay, are beyond moving points, and Gmsh has
+/// already tried to turn their edges. Such a one is taken out with some of the tetrahedra round it, and the hole filled
+/// from a new point inside it. Every face on the boundary stays. Returns how many went.
+pub fn renew_flat(mesh: &Mesh, limits: Limits) -> Option<(Mesh, usize)> {
+    const FLAT: f64 = 0.05;
+    const MOST: usize = 16;
+    let g = mesh.geometry();
+    let bad = Work::new(mesh, &g, limits).bad();
+    if bad.is_empty() {
+        return None;
+    }
+    let cells = mesh.cells();
+    let plain = |c: u32| cells[c as usize].len() == 4 && cells[c as usize].iter().all(|f| mesh.faces[f.0 as usize].len() == 3);
+    let round = |c: u32| {
+        let mut ids: Vec<u32> = cells[c as usize].iter().flat_map(|f| mesh.faces[f.0 as usize].iter().copied()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        <[u32; 4]>::try_from(ids).map_or(1.0, |t| roundness(t.map(|p| mesh.points[p as usize])).abs())
+    };
+    let beside = |c: u32, f: u32| {
+        let next = mesh.neighbour.get(f as usize)?;
+        Some(if *next == c { mesh.owner[f as usize] } else { *next })
+    };
+    // The worst new tetrahedron, were these cells filled from one point
+    let worth = |group: &[u32]| {
+        let mut faces = vec![];
+        for c in group {
+            for ((f, _), points) in cells[*c as usize].iter().zip(outward(mesh, &cells[*c as usize])) {
+                if beside(*c, *f).map_or(true, |o| !group.contains(&o)) {
+                    faces.push(points);
+                }
+            }
+        }
+        let start = mean(faces.iter().map(|f| face_geometry(&mesh.points, f).0));
+        let (mut top, _) = crate::convert::middle_of(&mesh.points, &faces, start);
+        let worst = |top: V3| {
+            let of = |f: &Vec<u32>| {
+                let [a, b, c] = [0, 1, 2].map(|k| mesh.points[f[k] as usize]);
+                roundness([a, c, b, top])
+            };
+            faces.iter().map(of).fold(f64::MAX, f64::min)
+        };
+        // Farthest from all faces is not yet the best shape
+        let mut now = worst(top);
+        let mut step = 0.25 * faces.iter().map(|f| dist(top, mesh.points[f[0] as usize])).fold(0.0, f64::max);
+        for _ in 0..12 {
+            let next = WAYS.iter().map(|d| add(top, mul(*d, step))).map(|p| (worst(p), p)).max_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+            if next.0 > now {
+                (now, top) = next;
+            } else {
+                step *= 0.5;
+            }
+        }
+        (now, top)
+    };
+    let mut flat: Vec<u32> = bad.iter().flat_map(|f| [Some(mesh.owner[*f as usize]), mesh.neighbour.get(*f as usize).copied()]).flatten().collect();
+    flat.sort_unstable();
+    flat.dedup();
+    flat.retain(|c| plain(*c) && round(*c) < FLAT);
+    let mut taken: HashSet<u32> = HashSet::new();
+    let (mut groups, mut tops) = (vec![], vec![]);
+    for c in flat {
+        if taken.contains(&c) {
+            continue;
+        }
+        let mut group = vec![c];
+        let mut best = (FLAT, 0, [0.0; 3]);
+        while group.len() < MOST {
+            let mut next: Vec<u32> =
+                group.iter().flat_map(|c| cells[*c as usize].iter().filter_map(|f| beside(*c, f.0))).collect();
+            next.sort_unstable();
+            next.dedup();
+            next.retain(|n| !group.contains(n) && !taken.contains(n) && plain(*n));
+            let tried = next.into_iter().map(|n| {
+                group.push(n);
+                let w = worth(&group);
+                group.pop();
+                (w.0, n, w.1)
+            });
+            let Some((w, n, top)) = tried.max_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1))) else { break };
+            group.push(n);
+            if w > best.0 {
+                best = (w, group.len(), top);
+            }
+        }
+        group.truncate(best.1);
+        if !group.is_empty() {
+            taken.extend(&group);
+            groups.push(group);
+            tops.push(best.2);
+        }
+    }
+    if groups.is_empty() {
+        return None;
+    }
+    Some((refill_from(mesh, &groups, &tops).ok()?, groups.len()))
+}
+
 /// Take out groups of cells and fill each hole with tetrahedra and pyramids that meet in one point.
 pub fn refill(mesh: &Mesh, groups: &[Vec<u32>]) -> Result<Mesh> {
+    refill_from(mesh, groups, &[])
+}
+
+/// The same, with the point for each hole where it is known.
+fn refill_from(mesh: &Mesh, groups: &[Vec<u32>], tops: &[V3]) -> Result<Mesh> {
     let cells = mesh.cells();
     let mut group_of = vec![usize::MAX; cells.len()];
     for (g, list) in groups.iter().enumerate() {
@@ -1300,9 +1418,9 @@ pub fn refill(mesh: &Mesh, groups: &[Vec<u32>]) -> Result<Mesh> {
             }
         }
     }
-    for faces in holes.into_iter().filter(|f| !f.is_empty()) {
+    for (g, faces) in holes.into_iter().enumerate().filter(|f| !f.1.is_empty()) {
         let start = mean(faces.iter().map(|f| face_geometry(&b.points, f).0));
-        let (apex, depth) = crate::convert::middle_of(&b.points, &faces, start);
+        let (apex, depth) = tops.get(g).map_or_else(|| crate::convert::middle_of(&b.points, &faces, start), |p| (*p, 1.0));
         if depth <= 0.0 {
             return Err("The hole left by the cells cannot be filled from one point. Take out more, or fewer, cells".into());
         }

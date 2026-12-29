@@ -10,7 +10,7 @@ pub mod par;
 pub mod ring;
 pub mod tets;
 
-use crate::improve::{improve, repair, unfit, Limits, Outcome};
+use crate::improve::{improve, renew_flat, repair, total, unfit, Limits, Outcome};
 use crate::mesh::*;
 use crate::sizes::Sizes;
 use crate::skin::folds;
@@ -320,9 +320,20 @@ fn fill_from(case: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>, 
     time(&mut said, "putting together");
     let mesh = match wish.repair {
         Some(limits) => {
-            let done = improve(&mesh, limits, 12, held);
+            let mut done = improve(&mesh, limits, 12, held);
+            let mut renewed = 0;
+            if let Some((mesh, many)) = renew_flat(&done.mesh, limits) {
+                let next = improve(&mesh, limits, 12, held);
+                if next.folded <= done.folded && total(&next.mesh, limits) < total(&done.mesh, limits) {
+                    done = Outcome { bad_before: done.bad_before, ..next };
+                    renewed = many;
+                }
+            }
             time(&mut said, "repairs");
             tell(&mut said, &done);
+            if renewed > 0 {
+                said += &format!("  {renewed} flat tetrahedra made anew with those round them\n");
+            }
             done.mesh
         }
         None => mesh,
