@@ -291,6 +291,7 @@ fn limits(args: &Args) -> Result<improve::Limits> {
         pyramid: args.number("--pyramid", 0.01)?,
         quality: args.number("--orthogonal-quality", 0.15)?,
         growth: args.number("--volume-ratio", 50.0)?,
+        weight: improve::Limits::LITTLE,
     })
 }
 
