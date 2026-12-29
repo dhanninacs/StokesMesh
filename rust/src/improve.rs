@@ -440,15 +440,23 @@ impl<'a> Near<'a> {
         self.cost(start, (usize::MAX, f64::MAX));
         let upright = self.upright().min(0.3);
         let mut step = 0.3 * reach / (1.0 + pass as f64 * 0.3);
-        let last = if wide { 0.05 } else { 1e-3 } * reach;
+        let last = if wide { 0.05 } else { 0.01 } * reach;
         let mut here = start;
+        // The way that last led to a better place comes first, and is enough if it does so again. Then those along the
+        // axes, and the first few others only where none of these helps: all of them take long and find little more
+        let mut along: Option<V3> = None;
         // A step has to be worth it, or a point creeps along a flat stretch of the cost for ever
         for _ in 0..60 {
             if step <= last || (cost.0 == 0 && cost.1 <= 0.0) {
                 break;
             }
             let mut best = (cost, here);
-            for d in WAYS {
+            let mut next = along;
+            let first = usize::from(along.is_some());
+            for (i, d) in along.into_iter().chain(WAYS[..14].iter().copied()).enumerate() {
+                if best.1 != here && (i == first || i >= first + 6) {
+                    break;
+                }
                 let mut q = add(here, mul(d, step));
                 if let Hold::Slides(wall) = hold {
                     q = wall.to(q);
@@ -460,11 +468,13 @@ impl<'a> Near<'a> {
                     let c = (c.0 + self.turned(q), c.1);
                     if less(c, best.0) {
                         best = (c, q);
+                        next = Some(d);
                     }
                 }
             }
             if best.1 != here {
                 (cost, here) = best;
+                along = next;
             } else {
                 step *= 0.5;
             }
