@@ -67,6 +67,11 @@ fn turned(f: &[u32]) -> Vec<u32> {
 }
 
 impl Piece {
+    /// What a cell of the whole mesh is called in the piece.
+    pub fn number(&self, cell: u32) -> u32 {
+        self.inside[..cell as usize].iter().filter(|i| **i).count() as u32
+    }
+
     /// The mesh it is from with `new` in its place. None if where it was cut is no longer the same.
     pub fn put_back(&self, mesh: &Mesh, new: &Mesh) -> Option<Mesh> {
         put_back(mesh, &[(self, new)])

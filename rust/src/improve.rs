@@ -301,8 +301,8 @@ impl<'a> Work<'a> {
         (self.folded(faces), faces.iter().map(|f| self.fault(*f as usize)).sum())
     }
 
-    /// The cost of two neighbours with the cells round them, as they are and as one cell.
-    fn together(&mut self, c: u32, n: u32) -> (Cost, Cost) {
+    /// The cost of two neighbours with the cells round them, as they are and as one cell, and how many faces that one has.
+    fn together(&mut self, c: u32, n: u32) -> (Cost, Cost, usize) {
         let w = self;
         let mine: BTreeSet<u32> = w.cells[c as usize].iter().map(|x| x.0).collect();
         let theirs: BTreeSet<u32> = w.cells[n as usize].iter().map(|x| x.0).collect();
@@ -321,11 +321,15 @@ impl<'a> Work<'a> {
         let after = w.cost(&left);
         [w.centre[c as usize], w.centre[n as usize]] = kept;
         [w.volume[c as usize], w.volume[n as usize]] = sizes;
-        (before, after)
+        (before, after, left.len())
     }
 }
 
 type Cost = (usize, f64);
+
+/// Faces a joined cell should have at most. One that takes in neighbour after neighbour gets so jagged that nothing can
+/// mend it any more.
+const MOST: usize = 30;
 
 /// Everything that changes when one point moves, so that a move can be weighed without touching the mesh.
 struct Near<'a> {
@@ -887,7 +891,7 @@ fn improve_at(mesh: &Mesh, start: Limits, limits: Limits, passes: usize, among: 
 
 /// For cells at these faces, the worst first, the neighbours that may go into them because the two together are better
 /// than they were apart: by neighbour the cell it goes into.
-fn partners(w: &mut Work, bad: impl Iterator<Item = u32>) -> Vec<Option<u32>> {
+fn partners(w: &mut Work, most: usize, bad: impl Iterator<Item = u32>) -> Vec<Option<u32>> {
     let mut with: Vec<Option<u32>> = vec![None; w.cells.len()];
     let mut taken = vec![false; w.cells.len()];
     for f in bad {
@@ -900,9 +904,9 @@ fn partners(w: &mut Work, bad: impl Iterator<Item = u32>) -> Vec<Option<u32>> {
                 .filter(|n| !taken[*n as usize])
                 .collect();
             for n in next {
-                let (before, after) = w.together(c, n);
+                let (before, after, faces) = w.together(c, n);
                 let less = |a: (usize, f64), b: (usize, f64)| a.0 < b.0 || (a.0 == b.0 && a.1 < b.1);
-                if less(after, (before.0, 0.8 * before.1)) && best.map_or(true, |b| less(after, b.0)) {
+                if less(after, (before.0, 0.8 * before.1)) && faces <= most && best.map_or(true, |b| less(after, b.0)) {
                     best = Some((after, c, n));
                 }
             }
@@ -925,12 +929,12 @@ fn partners(w: &mut Work, bad: impl Iterator<Item = u32>) -> Vec<Option<u32>> {
 
 /// The part of `repair` that joins and divides cells, moves the points round them, and sees to the last few. With how
 /// many cells were joined or divided.
-fn join_and_move(mesh: &Mesh, unfit: Limits, limits: Limits, passes: usize, held: &impl Fn(&Patch) -> bool) -> (Mesh, usize) {
+fn join_and_move(mesh: &Mesh, unfit: Limits, limits: Limits, most: usize, passes: usize, held: &impl Fn(&Patch) -> bool) -> (Mesh, usize) {
     let (mut best, mut kept) = ((usize::MAX, usize::MAX), (mesh.clone(), 0));
     let mut now = mesh.clone();
     let (mut changed, mut idle) = (0, 0);
     while idle < 2 && !late() {
-        let Some((mesh, many)) = join_unfit(&now, unfit, limits).or_else(|| divide_folded(&now, unfit, held)) else { break };
+        let Some((mesh, many)) = join_unfit(&now, unfit, limits, most).or_else(|| divide_folded(&now, unfit, held)) else { break };
         changed += many;
         // The last few are the hardest, and take no time
         let few = Work::new(&mesh, &mesh.geometry(), unfit).bad().len() < FEW;
@@ -964,36 +968,24 @@ pub fn repair(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch) 
         Work::new(m, &m.geometry(), failed).bad().into_iter().flat_map(sides).collect()
     };
     let first = stuck(&done.mesh);
-    // Only round the cells that need it: what is far from them need not be read again and again
-    for _ in 0..2 {
-        let mut cells: HashSet<u32> = HashSet::new();
+    // Only round the cells that need it: what is far from them need not be read again and again. Large cells are made
+    // only where nothing else helped
+    for most in [MOST, usize::MAX] {
         let sides = |f: u32| [done.mesh.owner.get(f as usize), done.mesh.neighbour.get(f as usize)].into_iter().flatten().copied();
-        cells.extend(Work::new(&done.mesh, &done.mesh.geometry(), unfit).bad().into_iter().flat_map(sides));
+        let cells: HashSet<u32> = Work::new(&done.mesh, &done.mesh.geometry(), unfit).bad().into_iter().flat_map(sides).collect();
         if cells.is_empty() || late() {
             break;
         }
-        let many = cells.len();
-        let better = match part::take(&done.mesh, &cells, 3) {
-            Some(piece) => {
-                let (new, changed) = join_and_move(&piece.mesh, unfit, limits, passes, &|p: &Patch| part::is_cut(p) || held(p));
-                piece.put_back(&done.mesh, &new).map(|m| (m, changed))
-            }
-            None => None,
-        };
-        let whole = better.is_none();
-        let (mesh, changed) = better.unwrap_or_else(|| join_and_move(&done.mesh, unfit, limits, passes, &held));
+        let better = part::take(&done.mesh, &cells, 3).and_then(|piece| {
+            let (new, changed) = join_and_move(&piece.mesh, unfit, limits, most, passes, &|p: &Patch| part::is_cut(p) || held(p));
+            piece.put_back(&done.mesh, &new).map(|m| (m, changed))
+        });
+        let (mesh, changed) = better.unwrap_or_else(|| join_and_move(&done.mesh, unfit, limits, most, passes, &held));
         (done.mesh, done.changed) = (mesh, done.changed + changed);
-        // Once more only where the first time left something and was not on all of it, or where it was cut
-        if whole || many < 2 {
-            break;
-        }
-    }
-    if let Some(mesh) = straighten(&done.mesh, limits, passes, &held) {
-        (done.mesh, done.changed) = (mesh, done.changed + 1);
     }
     // Of many poor cells only the worst, those that a solver might refuse
     let levels = if limits.flatness <= 0.0 || limits.quality <= 0.0 { vec![] } else { vec![0.67 * limits.quality, 0.4 * limits.quality, REFUSED, 0.0] };
-    let last = levels.iter().map(|l| (*l, crate::solver::poor(&done.mesh, *l))).find(|x| x.1.len() <= FEW);
+    let last = levels.iter().map(|l| (*l, refusable(&done.mesh, *l))).find(|x| x.1.len() <= FEW);
     if let Some((least, last)) = last.filter(|x| !x.1.is_empty()) {
         let last: HashSet<u32> = last.into_iter().collect();
         let better = match part::take(&done.mesh, &last, 6) {
@@ -1288,7 +1280,7 @@ fn divide(mesh: &Mesh, g: &Geometry, mut w: Work, folded: BTreeSet<u32>, held: i
 }
 
 /// Cells at faces over the first limits joined with a neighbour, and how many. None if there is nothing to join.
-fn join_unfit(mesh: &Mesh, unfit: Limits, limits: Limits) -> Option<(Mesh, usize)> {
+fn join_unfit(mesh: &Mesh, unfit: Limits, limits: Limits, most: usize) -> Option<(Mesh, usize)> {
     let g = mesh.geometry();
     let mut w = Work::new(mesh, &g, unfit);
     let bad = w.bad();
@@ -1299,7 +1291,7 @@ fn join_unfit(mesh: &Mesh, unfit: Limits, limits: Limits) -> Option<(Mesh, usize
     w.cells = mesh.cells();
     let mut worst: Vec<(Cost, u32)> = bad.into_iter().map(|f| (w.cost(&[f]), f)).collect();
     worst.sort_by(|a, b| b.0 .0.cmp(&a.0 .0).then(b.0 .1.total_cmp(&a.0 .1)).then(a.1.cmp(&b.1)));
-    let with = partners(&mut w, worst.into_iter().map(|x| x.1));
+    let with = partners(&mut w, most, worst.into_iter().map(|x| x.1));
     let many = with.iter().flatten().count();
     if many == 0 {
         return None;
@@ -1339,25 +1331,13 @@ fn lift(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch) -> boo
     (after[0] + after[1] < before[0] + before[1] && after[2] <= before[2] && after[3] <= before[3]).then_some(next)
 }
 
-/// The faces still over the angles that a mesh is asked for, now that the other targets are met: those need no more than
-/// that they stay met. None if it does not help.
-fn straighten(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch) -> bool) -> Option<Mesh> {
-    let angles = Limits { non_orthogonality: limits.non_orthogonality + 5.0, skewness: limits.skewness + 0.5, ..Limits::NONE };
-    let met = Limits { quality: 0.67 * limits.quality, flatness: 0.75 * limits.flatness, growth: 2.0 * limits.growth, ..Limits::NONE };
-    let folds = Limits { pyramid: 1e-300, ..Limits::NONE };
-    let count = |m: &Mesh| {
-        let g = m.geometry();
-        [folds, met, angles].map(|l| Work::new(m, &g, l).bad().len())
-    };
-    let before = count(mesh);
-    if before[2] == 0 || before[2] > 20 * FEW || late() {
-        return None;
-    }
-    // A little inside of what is asked for
-    let to = Limits { non_orthogonality: limits.non_orthogonality + 4.0, skewness: limits.skewness + 0.4, quality: 0.8 * limits.quality, weight: 1.0, pyramid: limits.pyramid, ..met };
-    let next = improve_at(mesh, angles, to, passes, None, held).mesh;
-    let after = count(&next);
-    (after[0] <= before[0] && after[1] <= before[1] && after[2] < before[2]).then_some(next)
+/// The cells that a solver would call poor, by its own centres, and those on both sides of a face inside the mesh that has next
+/// to no area for what its triangles have: the solver cannot say which way such a face looks.
+fn refusable(mesh: &Mesh, least: f64) -> Vec<u32> {
+    let g = mesh.geometry();
+    let none = |f: &usize| norm(g.face_area[*f]) < 0.25 * surface(|| mesh.faces[*f].iter().map(|p| mesh.points[*p as usize]));
+    let blind = (0..mesh.n_internal()).filter(none).flat_map(|f| [mesh.owner[f], mesh.neighbour[f]]);
+    crate::solver::poor(mesh, least).into_iter().chain(blind).collect::<BTreeSet<u32>>().into_iter().collect()
 }
 
 /// The last few cells that a solver would call poor, by its own centres, one at a time and each in a small piece of its
@@ -1374,38 +1354,49 @@ fn mend_last(mesh: &Mesh, limits: Limits, least: f64, passes: usize, held: &(imp
     let count = |m: &Mesh| {
         let g = m.geometry();
         let [angles, folds, low] = [angles, folds, low].map(|l| Work::new(m, &g, l).bad().len());
-        let poor = [REFUSED, least].map(|l| crate::solver::poor(m, l).len());
-        [folds, poor[1], angles + low, 8 * poor[0] + 2 * poor[1] + angles + low]
+        let poor = [REFUSED, least].map(|l| refusable(m, l).len());
+        let mut faces = vec![0usize; m.n_cells()];
+        m.owner.iter().chain(&m.neighbour).for_each(|c| faces[*c as usize] += 1);
+        // A cell that takes in neighbour after neighbour gets so jagged that nothing can mend it any more
+        let jagged = faces.iter().filter(|n| **n > MOST).count();
+        [folds, poor[1], angles + low + 3 * jagged, 8 * poor[0] + 2 * poor[1] + angles + low + 3 * jagged]
     };
-    let attempt = |now: &Mesh, cells: &[u32], way: usize| match way {
+    // What is poor all together, and where that is more than one cell also the first alone: what one place needs may do harm
+    // at another. After those the neighbours that fit less well
+    let attempt = |now: &Mesh, first: u32, poor: &[u32], way: usize| match way {
         0 => Some(settle(now.clone())),
-        1..=4 => Some(settle(join_poor(now, cells, flat, way - 1))),
-        _ => {
+        1..=4 => Some(settle(join_poor(now, poor, flat, way - 1))),
+        5 => {
             let g = now.geometry();
-            divide(now, &g, Work::new(now, &g, limits), cells.iter().copied().collect(), held).map(|x| settle(x.0))
+            divide(now, &g, Work::new(now, &g, limits), poor.iter().copied().collect(), held).map(|x| settle(x.0))
         }
+        6 | 7 => Some(settle(join_across(now, poor, way == 6))),
+        _ if poor.len() > 1 => Some(settle(join_poor(now, &[first], flat, way - 8))),
+        _ => Some(settle(join_poor(now, poor, flat, way - 4))),
     };
     // For each piece the first way that leaves nothing poor at no price, or the best of all. All ways of all pieces share
     // the threads, and what is chosen does not depend on how many there are
-    const TRIED: usize = 6;
-    let mended = |pieces: &[&Mesh]| -> Vec<Option<Mesh>> {
-        let before = par::map_each(pieces.len(), |i| par::alone(|| (crate::solver::poor(pieces[i], least), count(pieces[i]))));
+    const TRIED: usize = 12;
+    let mended = |pieces: &[(&Mesh, u32)]| -> Vec<Option<Mesh>> {
+        let before = par::map_each(pieces.len(), |i| par::alone(|| (refusable(pieces[i].0, least), count(pieces[i].0))));
         let good: Vec<AtomicUsize> = pieces.iter().map(|_| AtomicUsize::new(TRIED)).collect();
         let mut made = par::map_each(TRIED * pieces.len(), |job| {
             let (way, i) = (job / pieces.len(), job % pieces.len());
             if good[i].load(Relaxed) < way || late() {
                 return None;
             }
-            let (poor, before) = &before[i];
-            let new = par::alone(|| attempt(pieces[i], poor, way))?;
+            let ((piece, first), (poor, before)) = (pieces[i], &before[i]);
+            let new = par::alone(|| attempt(piece, first, poor, way))?;
             let after = par::alone(|| count(&new));
-            if after[0] > before[0] || after[3] >= before[3] {
+            // Cells that are turned over come before all else
+            let rank = |x: &[usize; 4]| (x[0], x[3]);
+            if rank(&after) >= rank(before) {
                 return None;
             }
-            if after[1] == 0 && after[2] <= before[2] {
+            if after[0] == 0 && after[1] == 0 && after[2] <= before[2] {
                 good[i].fetch_min(way, Relaxed);
             }
-            Some((after[3], new))
+            Some((rank(&after), new))
         });
         let choose = |i: usize| {
             let of = |way: usize| way * pieces.len() + i;
@@ -1419,52 +1410,83 @@ fn mend_last(mesh: &Mesh, limits: Limits, least: f64, passes: usize, held: &(imp
         (0..pieces.len()).map(choose).collect()
     };
     let mut best: Option<Mesh> = None;
-    let mut tried: HashSet<[i64; 3]> = HashSet::new();
-    let size = mesh.points.iter().flatten().fold(1e-300, |a: f64, x| a.max(x.abs()));
+    // What did not help is not tried again on the same cells, which have the same points
+    let mut tried: HashSet<[u64; 3]> = HashSet::new();
+    let same = |m: &Mesh| m.points.iter().fold([0.0; 3], |s, p| add(s, *p)).map(f64::to_bits);
+    let (mut fewest, mut idle) = (usize::MAX, 0);
     for round in 0..40 {
         if late() {
             break;
         }
         let now = best.as_ref().unwrap_or(mesh);
-        // Numbers change with every mesh, places of cells that were left as they are do not
-        let centres = now.geometry().cell_centre;
-        let place = |c: u32| centres[c as usize].map(|x| (x / size * 1e7).round() as i64);
-        // Later rounds are only for what a solver might refuse, which can need those beside it to get better first
-        if round >= 4 && crate::solver::poor(now, least.min(REFUSED)).is_empty() {
-            break;
-        }
-        let poor: Vec<u32> = crate::solver::poor(now, least).into_iter().filter(|c| !tried.contains(&place(*c))).collect();
-        if poor.is_empty() {
+        // Later rounds are only for what a solver might refuse, which can need those beside it to get better first, and only
+        // as long as that gets less
+        let left = refusable(now, least.min(REFUSED)).len();
+        idle = if left < fewest { 0 } else { idle + 1 };
+        fewest = fewest.min(left);
+        if (round >= 3 && left == 0) || idle > 2 {
             break;
         }
         // As many at a time as are not beside each other
         let mut taken = vec![false; now.n_cells()];
         let mut pieces = vec![];
         let mut whole = None;
-        for c in &poor {
-            match part::take(now, &HashSet::from([*c]), 4) {
-                Some(p) if p.claim(now, &mut taken) => pieces.push(p),
-                Some(_) => continue,
-                None => {
-                    tried.insert(place(*c));
-                    whole = mended(&[now]).pop().flatten();
-                    break;
-                }
+        for c in refusable(now, least) {
+            if taken[c as usize] {
+                continue;
             }
-            tried.insert(place(*c));
+            let Some(p) = part::take(now, &HashSet::from([c]), 4) else {
+                whole = tried.insert(same(now)).then_some(c);
+                break;
+            };
+            if !tried.contains(&same(&p.mesh)) && p.claim(now, &mut taken) {
+                tried.insert(same(&p.mesh));
+                pieces.push((p.number(c), p));
+            }
         }
-        if whole.is_some() {
-            best = whole;
+        if let Some(c) = whole {
+            match mended(&[(now, c)]).pop().flatten() {
+                Some(new) => best = Some(new),
+                None => break,
+            }
             continue;
         }
-        let new = mended(&pieces.iter().map(|p| &p.mesh).collect::<Vec<_>>());
-        let changed: Vec<(&part::Piece, &Mesh)> = pieces.iter().zip(&new).filter_map(|(p, m)| m.as_ref().map(|m| (p, m))).collect();
+        let new = mended(&pieces.iter().map(|(c, p)| (&p.mesh, *c)).collect::<Vec<_>>());
+        let changed: Vec<(&part::Piece, &Mesh)> = pieces.iter().zip(&new).filter_map(|((_, p), m)| m.as_ref().map(|m| (p, m))).collect();
+        if pieces.is_empty() {
+            break;
+        }
         if !changed.is_empty() {
             let whole = part::put_back(now, &changed);
             best = whole.or(best);
         }
     }
     best
+}
+
+/// Each of these cells joined with the neighbour behind its worst face, or behind its largest: a thin one between two others
+/// belongs to one of them, whatever that does to the faces before the points have moved.
+fn join_across(mesh: &Mesh, poor: &[u32], worst: bool) -> Mesh {
+    let (g, cells) = (mesh.geometry(), mesh.cells());
+    let mut with: Vec<Option<u32>> = vec![None; cells.len()];
+    let mut taken = vec![false; cells.len()];
+    for c in poor.iter().copied().filter(|c| cells[*c as usize].len() > 3) {
+        let inner = cells[c as usize].iter().map(|x| x.0 as usize).filter(|f| *f < mesh.n_internal());
+        let best = inner
+            .map(|f| {
+                let (n, far) = (unit(g.face_area[f]), if mesh.owner[f] == c { mesh.neighbour[f] } else { mesh.owner[f] });
+                let out = if mesh.owner[f] == c { 1.0 } else { -1.0 };
+                let along = |to: V3| out * dot(n, unit(sub(to, g.cell_centre[c as usize])));
+                let angle = along(g.face_centre[f]).min(along(g.cell_centre[far as usize]));
+                (if worst { angle } else { -norm(g.face_area[f]) }, far)
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, far)) = best.filter(|x| !taken[c as usize] && !taken[x.1 as usize]) {
+            with[c as usize] = Some(far);
+            (taken[c as usize], taken[far as usize]) = (true, true);
+        }
+    }
+    take_in(mesh, &with)
 }
 
 /// Each of these cells joined with a neighbour: the one that leaves the least over the limits, or by `rank` the next.
@@ -1482,7 +1504,7 @@ fn join_poor(mesh: &Mesh, poor: &[u32], limits: Limits, rank: usize) -> Mesh {
         let mut fits: Vec<(Cost, u32)> = near
             .iter()
             .map(|n| {
-                let (before, after) = w.together(c, *n);
+                let (before, after, _) = w.together(c, *n);
                 ((after.0.saturating_sub(before.0), after.1 - before.1), *n)
             })
             .collect();
@@ -1534,7 +1556,7 @@ fn join_bad(mesh: &Mesh, limits: Limits, passes: usize) -> Result<(Mesh, usize)>
             .filter(|(cost, _)| cost.0 > 0 || cost.1 > 0.0)
             .collect();
         bad.sort_by(|a, b| b.0 .0.cmp(&a.0 .0).then(b.0 .1.total_cmp(&a.0 .1)).then(a.1.cmp(&b.1)));
-        let with = partners(&mut w, bad.into_iter().map(|x| x.1));
+        let with = partners(&mut w, usize::MAX, bad.into_iter().map(|x| x.1));
         let joined = with.iter().flatten().count();
         if joined == 0 {
             break;

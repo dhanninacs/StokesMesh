@@ -287,7 +287,7 @@ fn small_cells(mesh: &Mesh, share: f64, limits: Limits, layers_too: bool) -> Vec
         let mut near: Vec<(u32, f64)> = near.into_iter().filter(|(n, _)| !kept[*n as usize]).collect();
         near.sort_by(|a, b| b.1.total_cmp(&a.1));
         let good = near.into_iter().map(|x| x.0).filter(|n| !busy[*n as usize]).find(|n| {
-            let (before, after) = w.together(c, *n);
+            let (before, after, _) = w.together(c, *n);
             after.0 <= before.0 && after.1 <= before.1 + 1e-12
         });
         if let Some(n) = good {

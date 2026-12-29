@@ -369,6 +369,9 @@ def worse(new, old):
             out.append(f"{way}: passed the check, now {now.get('check') or now.get('said') or now['exit']}")
         if was.get("cells") and now.get("cells") and abs(now["cells"] / was["cells"] - 1) > 0.15:
             out.append(f"{way}: {was['cells']} cells, now {now['cells']}")
+        angle = [float(x.get("non_orthogonality") or 0) for x in (was, now)]
+        if angle[1] > max(75, angle[0] + 5):
+            out.append(f"{way}: {angle[0]:.0f} degrees at the worst, now {angle[1]:.0f}")
     return out
 
 

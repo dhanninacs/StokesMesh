@@ -1216,7 +1216,7 @@ fn polyhedra_fill_the_same_volume() {
         ..layers::Front::empty()
     };
     let plain = vec![false; points.len()];
-    let (parts, of) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default(), (&plain, &vec![false; plain.len()]));
+    let (parts, of) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default(), (&plain, &vec![false; plain.len()], &vec![false; plain.len()]));
     let n = of.len();
     let patch = Patch { name: "all".into(), kind: "wall".into(), extra: vec![], start: 0, size: 0 };
     let m = parts.finish(points, n, vec![patch]);
@@ -1277,7 +1277,7 @@ fn box_in_layers() -> (Vec<V3>, fill::tets::Tets, layers::Front) {
 fn layers_of_polyhedra_run_out_without_slivers() {
     let (mut points, tets, front) = box_in_layers();
     let plain = vec![false; points.len()];
-    let (parts, of) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default(), (&plain, &vec![false; plain.len()]));
+    let (parts, of) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default(), (&plain, &vec![false; plain.len()], &vec![false; plain.len()]));
     let n = of.len();
     let m = parts.finish(points, n, vec![Patch { name: "all".into(), kind: "wall".into(), extra: vec![], start: 0, size: 0 }]);
     let g = m.geometry();
@@ -1325,7 +1325,7 @@ fn plain_points_leave_tetrahedra_and_prisms() {
         let from = vec![layers::From::Patch(0); outside.len()];
         let front = layers::Front { points: points.clone(), from, triangles: outside, ..layers::Front::empty() };
         let plain = some(points.len(), one_in);
-        let (parts, of) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default(), (&plain, &vec![false; plain.len()]));
+        let (parts, of) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default(), (&plain, &vec![false; plain.len()], &vec![false; plain.len()]));
         let m = parts.finish(points, of.len(), patch());
         assert_sound(&m, 1.0);
         if one_in == 1 {
@@ -1337,7 +1337,7 @@ fn plain_points_leave_tetrahedra_and_prisms() {
         let (parts, n) = fill::tetrahedra(&tets, &front, None, false);
         let whole: f64 = parts.finish(points.clone(), n, patch()).geometry().cell_volume.iter().sum();
         let plain = some(points.len(), one_in);
-        let (parts, of) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default(), (&plain, &vec![false; plain.len()]));
+        let (parts, of) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default(), (&plain, &vec![false; plain.len()], &vec![false; plain.len()]));
         let m = parts.finish(points, of.len(), patch());
         // Beside the bare point the polyhedra follow the wall in another way than the prisms
         let sum: f64 = m.geometry().cell_volume.iter().sum();
@@ -1369,7 +1369,7 @@ fn layers_keep_their_cells_under_plain_points() {
         }
         let plain: Vec<bool> = (0..points.len()).map(|i| one_in > 0 && fine[i] && (i * 7919 + 13) % 101 % one_in == 0).collect();
         let above = vec![true; points.len()];
-        let (parts, of) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default(), (&plain, &above));
+        let (parts, of) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default(), (&plain, &above, &vec![false; plain.len()]));
         parts.finish(points, of.len(), patch())
     };
     let all = make(0);

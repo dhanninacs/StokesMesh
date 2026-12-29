@@ -465,7 +465,8 @@ fn part(corner: [u32; 3], plain: [bool; 3], middle: [u32; 3], centre: u32) -> Ve
 }
 
 /// The faces of all cells, the new points added to `points`, and what each cell is made of. Those in `plain` are to have no cell of their own: none of them may be on the cubes.
-/// Where they are in `above` as well the layers under them keep their cells.
+/// Where they are in `above` as well the layers under them keep their cells. Round the points in `even` the corners stay in the
+/// middle of their tetrahedra: less flat faces, but the cells there have come out unsound without.
 pub fn polyhedra(
     tets: &Tets,
     front: &Front,
@@ -474,7 +475,7 @@ pub fn polyhedra(
     angle: f64,
     shared: &[bool],
     more: &HashSet<Edge>,
-    (plain, above): (&[bool], &[bool]),
+    (plain, above, even): (&[bool], &[bool], &[bool]),
 ) -> (Parts, Vec<Of>) {
     let old = points.len();
     let is_plain = |p: u32| plain[p as usize];
@@ -632,7 +633,7 @@ pub fn polyhedra(
         let own = tets.corners[i];
         let q = own.map(|p| at[p as usize]);
         let along = own.iter().filter(|p| divided(**p)).count() > 1;
-        if along || own.iter().any(|p| is_plain(*p)) { mean(q) } else { towards_circumcentre(q, 0.1) }
+        if along || own.iter().any(|p| is_plain(*p) || even[*p as usize]) { mean(q) } else { towards_circumcentre(q, 0.1) }
     }));
 
     // The middles of what lies between two rests, and of the edges from a plain point to another
