@@ -661,14 +661,41 @@ pub struct Outcome {
 /// slide along it; those on edges, corners and between patches stay where they are, and so do those on a patch that
 /// `held` says to leave.
 pub fn improve(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch) -> bool) -> Outcome {
-    improve_at(mesh, limits, limits, passes, held)
+    improve_at(mesh, limits, limits, passes, None, held)
 }
 
-/// The same with limits of their own for the faces to look for.
-fn improve_at(mesh: &Mesh, start: Limits, limits: Limits, passes: usize, held: impl Fn(&Patch) -> bool) -> Outcome {
+/// The same for the faces of these cells alone; the counts are of the whole mesh.
+pub fn improve_among(mesh: &Mesh, limits: Limits, passes: usize, cells: &HashSet<u32>, held: impl Fn(&Patch) -> bool) -> Outcome {
+    let mut done = improve_at(mesh, limits, limits, passes, Some(cells), held);
+    let g = done.mesh.geometry();
+    let w = Work::new(&done.mesh, &g, limits);
+    let bad = w.bad();
+    let folded = bad.iter().filter(|f| w.folded(&[**f]) > 0).count();
+    (done.bad_after, done.folded) = (bad.len(), folded);
+    done
+}
+
+/// The cells round the last `many` points, and those beside them.
+pub fn round_last(mesh: &Mesh, many: usize) -> HashSet<u32> {
+    let new = (mesh.points.len() - many) as u32;
+    let sides = |f: usize| [mesh.owner.get(f), mesh.neighbour.get(f)].into_iter().flatten().copied();
+    let mut cells: HashSet<u32> = (0..mesh.faces.len()).filter(|f| mesh.faces[*f].iter().any(|p| *p >= new)).flat_map(sides).collect();
+    let next: Vec<u32> = (0..mesh.n_internal()).filter(|f| sides(*f).any(|c| cells.contains(&c))).flat_map(sides).collect();
+    cells.extend(next);
+    cells
+}
+
+/// The same with limits of their own for the faces to look for, and only among those of some cells where they are given.
+fn improve_at(mesh: &Mesh, start: Limits, limits: Limits, passes: usize, among: Option<&HashSet<u32>>, held: impl Fn(&Patch) -> bool) -> Outcome {
     let g = mesh.geometry();
     let mut w = Work::new(mesh, &g, start);
+    let ours = |f: &u32| {
+        among.map_or(true, |cells| {
+            cells.contains(&mesh.owner[*f as usize]) || mesh.neighbour.get(*f as usize).is_some_and(|n| cells.contains(n))
+        })
+    };
     let mut bad = w.bad();
+    bad.retain(ours);
     let bad_before = bad.len();
     if bad.is_empty() {
         return Outcome { mesh: mesh.clone(), bad_before, bad_after: 0, moved: 0, changed: 0, folded: 0, stuck: vec![] };
@@ -762,7 +789,7 @@ fn improve_at(mesh: &Mesh, start: Limits, limits: Limits, passes: usize, held: i
             look.extend(w.faces_near(*p));
         }
         w.limits = start;
-        let look: Vec<u32> = look.into_iter().collect();
+        let look: Vec<u32> = look.into_iter().filter(ours).collect();
         let faults = par::map(look.len(), |i| w.fault(look[i] as usize));
         let all: f64 = faults.iter().sum();
         bad = look.into_iter().zip(faults).filter(|x| x.1 > 0.0).map(|x| x.0).collect();
@@ -860,7 +887,7 @@ pub fn repair(mesh: &Mesh, limits: Limits, passes: usize, held: impl Fn(&Patch) 
     while idle < 4 && !late() {
         let Some((mesh, many)) = join_unfit(&now, unfit, limits).or_else(|| divide_folded(&now, unfit, &held)) else { break };
         changed += many;
-        let next = improve_at(&mesh, unfit, limits, passes, &held);
+        let next = improve_at(&mesh, unfit, limits, passes, None, &held);
         now = next.mesh;
         idle += 1;
         if (next.folded, next.bad_after) < best {
@@ -1290,7 +1317,9 @@ fn roundness([a, b, c, d]: [V3; 4]) -> f64 {
 /// already tried to turn their edges. Such a one is taken out with some of the tetrahedra round it, and the hole filled
 /// from a new point inside it. Every face on the boundary stays. Returns how many went.
 pub fn renew_flat(mesh: &Mesh, limits: Limits) -> Option<(Mesh, usize)> {
-    const FLAT: f64 = 0.05;
+    // Thin ones are many beside layers, take long to look at, and hardly get better
+    const FLAT: f64 = 0.01;
+    const ENOUGH: f64 = 0.05;
     const MOST: usize = 16;
     let g = mesh.geometry();
     let bad = Work::new(mesh, &g, limits).bad();
@@ -1352,7 +1381,7 @@ pub fn renew_flat(mesh: &Mesh, limits: Limits) -> Option<(Mesh, usize)> {
             continue;
         }
         let mut group = vec![c];
-        let mut best = (FLAT, 0, [0.0; 3]);
+        let mut best = (ENOUGH, 0, [0.0; 3]);
         while group.len() < MOST {
             let mut next: Vec<u32> =
                 group.iter().flat_map(|c| cells[*c as usize].iter().filter_map(|f| beside(*c, f.0))).collect();

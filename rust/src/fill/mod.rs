@@ -10,7 +10,7 @@ pub mod par;
 pub mod ring;
 pub mod tets;
 
-use crate::improve::{improve, renew_flat, repair, total, unfit, Limits, Outcome};
+use crate::improve::{improve, improve_among, renew_flat, repair, round_last, total, unfit, Limits, Outcome};
 use crate::mesh::*;
 use crate::sizes::Sizes;
 use crate::skin::folds;
@@ -323,7 +323,7 @@ fn fill_from(case: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>, 
             let mut done = improve(&mesh, limits, 12, held);
             let mut renewed = 0;
             if let Some((mesh, many)) = renew_flat(&done.mesh, limits) {
-                let next = improve(&mesh, limits, 12, held);
+                let next = improve_among(&mesh, limits, 12, &round_last(&mesh, many), held);
                 if next.folded <= done.folded && total(&next.mesh, limits) < total(&done.mesh, limits) {
                     done = Outcome { bad_before: done.bad_before, ..next };
                     renewed = many;
