@@ -108,7 +108,63 @@ fn patches(surface: &Surface, kinds: &[String]) -> Vec<Patch> {
 }
 
 pub fn fill(case: &Path, surface: &Surface, wish: &Wish) -> Result<(Mesh, String)> {
-    fill_from(case, surface, grow(surface, wish)?, &HashSet::new(), wish)
+    let grown = grow(surface, wish)?;
+    let columns = grown.clone();
+    let (mut mesh, mut said) = fill_from(case, surface, grown, &HashSet::new(), wish)?;
+    let (Some(layers), Some(_)) = (&wish.layers, &wish.repair) else { return Ok((mesh, said)) };
+    // What repairs cannot settle in the layers takes having none there: the whole is made again without them. The best is
+    // kept, and what there is stays if that does not work out
+    let mut bare = HashSet::new();
+    let (mut many, mut fresh) = skewed_layers(&mesh, &columns);
+    for _ in 0..3 {
+        let old = bare.len();
+        bare.extend(fresh);
+        if many == 0 || bare.len() == old {
+            break;
+        }
+        said += &format!("  {many} faces of the layers still too skewed: once more without layers at {} points\n", bare.len());
+        let Ok(next) = layers::grow_without(surface, layers, wish.same, &bare) else { break };
+        let columns = next.clone();
+        let Ok((other, words)) = fill_from(case, surface, next, &HashSet::new(), wish) else { break };
+        said += &words;
+        let left = skewed_layers(&other, &columns);
+        if left.0 < many {
+            (mesh, many) = (other, left.0);
+        }
+        fresh = left.1;
+    }
+    Ok((mesh, said))
+}
+
+/// How many faces in or on the layers are more skewed than `checkMesh` allows, and the points of the surface below them.
+pub fn skewed_layers(mesh: &Mesh, front: &Front) -> (usize, HashSet<u32>) {
+    let Some(l) = &front.layers else { return (0, HashSet::new()) };
+    let all = crate::quality::measure(mesh);
+    let skew = all.iter().find(|x| x.name == "skewness").unwrap();
+    let grown: Vec<&Vec<u32>> = l.columns.iter().zip(&l.share).filter(|x| *x.1 > 0.0).map(|x| x.0).collect();
+    let apart = |p: V3, c: &[u32]| {
+        let step = |w: &[u32]| {
+            let (a, b) = (front.points[w[0] as usize], front.points[w[1] as usize]);
+            let d = sub(b, a);
+            let along = (dot(sub(p, a), d) / dot(d, d).max(1e-300)).clamp(0.0, 1.0);
+            dist(p, add(a, mul(d, along)))
+        };
+        c.windows(2).map(step).fold(f64::MAX, f64::min)
+    };
+    let nearest = |p: V3| grown.iter().map(|c| (apart(p, c), c[0])).min_by(|a, b| a.0.total_cmp(&b.0));
+    let (mut many, mut out) = (0, HashSet::new());
+    for f in (0..skew.values.len().min(mesh.faces.len())).filter(|f| skew.values[*f] > 4.0) {
+        let at: Vec<V3> = mesh.faces[f].iter().map(|p| mesh.points[*p as usize]).collect();
+        let long = (0..at.len()).map(|i| dist(at[i], at[(i + 1) % at.len()])).fold(0.0, f64::max);
+        let mut own: Vec<u32> = at.iter().filter_map(|p| nearest(*p)).filter(|x| x.0 < 0.25 * long).map(|x| x.1).collect();
+        if own.is_empty() {
+            // Faces of polyhedra lie between the columns
+            own.extend(nearest(mean(at.iter().copied())).filter(|x| x.0 < long).map(|x| x.1));
+        }
+        many += !own.is_empty() as usize;
+        out.extend(own);
+    }
+    (many, out)
 }
 
 /// What is left to fill once the layers are there.

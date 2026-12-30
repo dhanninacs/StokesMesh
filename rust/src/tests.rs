@@ -1794,6 +1794,35 @@ fn layers_that_end_on_a_sharp_edge_are_not_skewed() {
 }
 
 #[test]
+fn layers_too_skewed_on_a_sharp_edge_are_left_out() {
+    let (s, own) = blade();
+    let how = layers::How { count: 5, first: 0.004, total: 0.03 };
+    let walls: Vec<_> = (0..s.names.len()).map(|i| (i < own).then_some(how)).collect();
+    let wish = layers::Wish { held: vec![false; walls.len()], walls };
+    let tets = fill::tets::Tets { corners: vec![], near: vec![] };
+    let mesh = |made: &layers::Front| {
+        let l = made.layers.as_ref().unwrap();
+        let count = l.columns[0].len() - 1;
+        let (mut parts, n) = fill::tetrahedra(&tets, made, None, false);
+        for (j, t) in l.triangles.iter().enumerate() {
+            let top = t.map(|c| l.columns[c as usize][count]);
+            parts.face(&[top[0], top[2], top[1]], (j * count + count - 1) as u32, fill::assemble::PATCH);
+        }
+        let patch = |n: &String| Patch { name: n.clone(), kind: "wall".into(), extra: vec![], start: 0, size: 0 };
+        parts.finish(made.points.clone(), n, s.names.iter().map(patch).collect())
+    };
+    let first = layers::grow(&s, &wish, None).unwrap();
+    let (many, bare) = fill::skewed_layers(&mesh(&first), &first);
+    assert!(many > 0 && !bare.is_empty());
+    let next = layers::grow_without(&s, &wish, None, &bare).unwrap();
+    let share = &next.layers.as_ref().unwrap().share;
+    let none = share.iter().filter(|s| **s <= 0.0).count();
+    assert!(none >= bare.len() && 2 * none < share.len(), "{none} of {}, {} asked for", share.len(), bare.len());
+    let (left, _) = fill::skewed_layers(&mesh(&next), &next);
+    assert!(left < many, "{left} of {many}");
+}
+
+#[test]
 fn folded_triangles_are_mended() {
     let mut s = remesh::remesh(&skin(1), &wish(0.3)).unwrap();
     assert!(folded::folds(&s).is_empty());

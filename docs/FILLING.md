@@ -32,6 +32,8 @@ in `--symmetry` of type `symmetry`. `--only-surface` writes the surface mesh as 
   leaves that out.
   Flat tetrahedra with all corners on walls, where no point can move, are taken out with a few round them and the hole is
   filled from a new point inside it.
+  Where faces of the layers stay too skewed, at thin edges mostly, there are no layers at those few points and the whole is
+  filled again, up to three times. The log says so, and the best mesh is kept.
 
 ## Quality targets
 

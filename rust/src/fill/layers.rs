@@ -28,6 +28,7 @@ pub struct Wish {
     pub held: Vec<bool>,
 }
 
+#[derive(Clone)]
 pub struct Layers {
     /// Triangles of the walls, by the numbers of their columns.
     pub triangles: Vec<[u32; 3]>,
@@ -56,6 +57,7 @@ pub enum From {
 }
 
 /// The surface the rest of the volume is filled from, pointing out of it.
+#[derive(Clone)]
 pub struct Front {
     pub points: Vec<V3>,
     pub triangles: Vec<[u32; 3]>,
@@ -424,6 +426,11 @@ pub fn none(surface: &Surface) -> Front {
 }
 
 pub fn grow(surface: &Surface, wish: &Wish, same: Option<(u32, u32)>) -> Result<Front> {
+    grow_without(surface, wish, same, &HashSet::new())
+}
+
+/// The same with no layers at some of the surface's points.
+pub fn grow_without(surface: &Surface, wish: &Wish, same: Option<(u32, u32)>, bare: &HashSet<u32>) -> Result<Front> {
     let tied = same.map(|(a, b)| twins::find(surface, a, b)).transpose()?;
     let exact = tied.as_ref().map(|t| t.exact(surface));
     let surface = exact.as_ref().unwrap_or(surface);
@@ -668,11 +675,16 @@ pub fn grow(surface: &Surface, wish: &Wish, same: Option<(u32, u32)>) -> Result<
         if zone.slides[c].iter().any(|o| solids.iter().nth(*o).is_some_and(|s| wish.held[*s as usize])) {
             *s = 0.0;
         }
+        if bare.contains(&feet[c]) {
+            *s = 0.0;
+        }
     }
     even(&mut share);
     let mut kept = Kept { steps: vec![], levels: vec![wall.clone()], sound: 0 };
     let mut last: Vec<f64> = vec![];
     let folded_before = !folds(surface).is_empty();
+    // A rough part takes about eighty before all layers fit. Past the limit what still does not is left without any
+    let rounds = 300;
     for round in 0.. {
         let steps: Vec<Vec<f64>> = par::map(share.len(), |c| match last.get(c) {
             Some(s) if *s == share[c] => kept.steps[c].clone(),
@@ -686,7 +698,7 @@ pub fn grow(surface: &Surface, wish: &Wish, same: Option<(u32, u32)>) -> Result<
         let mut bad = zone.grow(&mut kept, steps);
         let levels = &kept.levels;
         let mut made = None;
-        if bad.is_empty() && round < 60 {
+        if bad.is_empty() && round < rounds {
             bad = stubs(&zone, levels, &share);
             for c in &bad {
                 share[*c as usize] = 0.0;
@@ -766,7 +778,7 @@ pub fn grow(surface: &Surface, wish: &Wish, same: Option<(u32, u32)>) -> Result<
             layers.patch.retain(|_| keep.next().unwrap());
             return Ok(front);
         }
-        if round > 120 {
+        if round > 2 * rounds {
             let p = wall[*bad.first().unwrap() as usize];
             return Err(format!(
                 "Layers do not fit at ({:.6} {:.6} {:.6}). Make the surface mesh finer there, or the layers thinner",
@@ -775,7 +787,7 @@ pub fn grow(surface: &Surface, wish: &Wish, same: Option<(u32, u32)>) -> Result<
         }
         for c in &bad {
             let s = &mut share[*c as usize];
-            *s = if *s < 0.1 || round > 60 { 0.0 } else { 0.7 * *s };
+            *s = if *s < 0.1 || round > rounds { 0.0 } else { 0.7 * *s };
         }
         even(&mut share);
     }
