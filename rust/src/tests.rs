@@ -2210,3 +2210,24 @@ fn flat_tetrahedra_on_held_walls_are_made_anew() {
     assert!(now.iter().all(|v| *v > 0.1));
     assert!(improve::renew_flat(&new, limits).is_none());
 }
+
+#[test]
+fn a_cell_far_to_the_side_of_its_face_is_cut_in_two() {
+    // Two tetrahedra joined at 1 2 3, of which the first has a small face on the wall
+    let points = vec![[0.0, 0.0, 0.0], [3.0, 0.0, 0.0], [0.0, 3.0, 0.0], [-10.0, -1.0, 2.0], [-24.0, 0.0, 8.0]];
+    let mut parts = fill::assemble::Parts::default();
+    for f in [[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 4], [1, 4, 3], [2, 3, 4]] {
+        parts.face(&f, 0, fill::assemble::PATCH);
+    }
+    let wall = Patch { name: "wall".into(), kind: "wall".into(), extra: vec![], start: 0, size: 0 };
+    let mesh = parts.finish(points, 1, vec![wall]);
+    let worst = |m: &Mesh| quality::measure(m).iter().find(|x| x.name == "skewness").unwrap().values.iter().copied().fold(0.0, f64::max);
+    assert!(worst(&mesh) > 4.0, "{}", worst(&mesh));
+    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 3.5, pyramid: 1e-5, quality: 0.15, growth: 50.0, flatness: 0.8, weight: improve::Limits::LITTLE };
+    let done = improve::repair(&mesh, limits, 12, |_| false);
+    let volume = |m: &Mesh| m.geometry().cell_volume.iter().sum::<f64>();
+    assert_eq!((done.mesh.n_cells(), done.mesh.points.len(), done.mesh.faces.len()), (2, 5, 7));
+    assert!(worst(&done.mesh) < 3.5, "{}", worst(&done.mesh));
+    assert!((volume(&done.mesh) - volume(&mesh)).abs() < 1e-9 * volume(&mesh));
+    assert!(done.stuck.is_empty() && done.folded == 0);
+}
