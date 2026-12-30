@@ -100,7 +100,7 @@ impl Person {
 const WAYS: [&str; 3] = ["the worst places", "the whole mesh", "the smallest cells"];
 
 /// `free`: cells may go into a neighbour. Named sets of cells or faces would not fit the new cells.
-fn attempt(way: usize, mesh: &Mesh, limits: Limits, held: &impl Fn(&Patch) -> bool, free: bool) -> Option<Mesh> {
+fn attempt(way: usize, mesh: &Mesh, limits: Limits, held: &(impl Fn(&Patch) -> bool + Sync), free: bool) -> Option<Mesh> {
     let mend = |m: &Mesh| if free { improve::repair(m, limits, 20, held).mesh } else { improve::improve(m, limits, 20, held).mesh };
     match way {
         0 => Some(mend(mesh)),
@@ -115,7 +115,7 @@ fn attempt(way: usize, mesh: &Mesh, limits: Limits, held: &impl Fn(&Patch) -> bo
 }
 
 /// The better mesh, if there is one. The mesh only ever changes for a better one.
-pub fn go_on(first: &Mesh, limits: Limits, held: impl Fn(&Patch) -> bool, until: Until, person: Option<&Person>, round_time: Duration) -> Option<Mesh> {
+pub fn go_on(first: &Mesh, limits: Limits, held: impl Fn(&Patch) -> bool + Sync, until: Until, person: Option<&Person>, round_time: Duration) -> Option<Mesh> {
     let free = first.cell_zones.is_empty() && first.face_zones.is_empty();
     let mut best: Option<(Mesh, Vec<Target>)> = None;
     let mut now = quality::asked(first);

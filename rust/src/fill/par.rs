@@ -10,7 +10,20 @@ pub fn use_threads(n: usize) {
     THREADS.store(n, Relaxed);
 }
 
+thread_local!(static ALONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+
+/// `f` without threads of its own: for many small things, each of which is one item of a longer list.
+pub fn alone<T>(f: impl FnOnce() -> T) -> T {
+    let before = ALONE.replace(true);
+    let made = f();
+    ALONE.set(before);
+    made
+}
+
 pub fn threads() -> usize {
+    if ALONE.get() {
+        return 1;
+    }
     match THREADS.load(Relaxed) {
         0 => std::thread::available_parallelism().map_or(1, |n| n.get()),
         n => n,

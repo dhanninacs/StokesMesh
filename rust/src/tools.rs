@@ -32,6 +32,7 @@ const FINER: Knob = knob(
 const WORST_SKEW: Knob = knob("--skewness", "number", "3.5", "faces over it are repaired; checkMesh fails at 4");
 
 const LOW_QUALITY: Knob = knob("--orthogonal-quality", "number", "0.15", "cells under it are repaired; flow solvers ask for 0.1");
+const WOUND: Knob = knob("--flatness", "number", "0.8", "net area of a face over that of its surface; faces that wind up and down further than this are repaired, 0 leaves them");
 const JUMP: Knob = knob("--volume-ratio", "number", "50", "neighbours whose volumes differ more are repaired; flow solvers ask for 100 at most");
 const PYRAMID: Knob = knob("--pyramid", "number", "0.01", "the smallest pyramid from a cell's middle to a face, as a share of the cell");
 const TRIES: Knob = knob("--tries", "whole number", "none", "while cells miss what flow solvers ask for, up to so many more rounds, each kept only if it helps");
@@ -149,6 +150,7 @@ pub const TOOLS: &[Tool] = &[
             knob("--cover", "name", "cover", "the name for openings that surface-wrap covered; they become a wall"),
             LOW_QUALITY,
             JUMP,
+            WOUND,
             PYRAMID,
             GMSH,
         ],
@@ -171,6 +173,7 @@ pub const TOOLS: &[Tool] = &[
             WORST_SKEW,
             LOW_QUALITY,
             JUMP,
+            WOUND,
             PYRAMID,
             GMSH,
         ],
@@ -201,10 +204,11 @@ pub const TOOLS: &[Tool] = &[
     },
     Tool {
         name: "check",
-        does: "what checkMesh checks, on all cores",
+        does: "what checkMesh checks and what a flow solver's own check looks at, on all cores",
         example: "stokesmesh check .",
         knobs: &[
             knob("--regions-apart", "", "off", "faces between two regions are walls"),
+            knob("--checkmesh-only", "", "off", "leave out what flow solvers ask for beyond checkMesh"),
             knob("--non-orthogonality", "degrees", "70", "faces over it are counted"),
             knob("--skewness", "number", "4", "faces over it fail"),
             CORES,
@@ -249,6 +253,7 @@ pub const TOOLS: &[Tool] = &[
             knob("--walls-too", "", "off", "with --whole and --small, layers may change too, and with --whole points slide along the walls"),
             LOW_QUALITY,
             JUMP,
+            WOUND,
             PYRAMID,
             CORES,
         ],
@@ -492,6 +497,7 @@ pub const TOOLS: &[Tool] = &[
             WORST_SKEW,
             LOW_QUALITY,
             JUMP,
+            WOUND,
             PYRAMID,
         ],
     },
@@ -513,6 +519,7 @@ pub const TOOLS: &[Tool] = &[
             WORST_SKEW,
             LOW_QUALITY,
             JUMP,
+            WOUND,
             PYRAMID,
         ],
     },
@@ -634,7 +641,8 @@ pub const TOOLS: &[Tool] = &[
         example: "stokesmesh export . --fluent mesh.msh",
         knobs: &[
             knob("--su2", "file", "off", "for SU2"),
-            knob("--fluent", "file", "off", "as an ASCII .msh file"),
+            knob("--fluent", "file", "off", "as an ASCII .msh file: every cell zone by its name, and coupled walls round the solid ones"),
+            knob("--solids", "a,b", "those called solid or metal", "cell zones that are solid, for --fluent"),
             knob("--cgns", "file", "off", "as CGNS, for ParaView and others"),
         ],
     },

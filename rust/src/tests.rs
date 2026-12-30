@@ -1216,7 +1216,7 @@ fn polyhedra_fill_the_same_volume() {
         ..layers::Front::empty()
     };
     let plain = vec![false; points.len()];
-    let (parts, of) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default(), (&plain, &vec![false; plain.len()]));
+    let (parts, of) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default(), (&plain, &vec![false; plain.len()], &vec![false; plain.len()]));
     let n = of.len();
     let patch = Patch { name: "all".into(), kind: "wall".into(), extra: vec![], start: 0, size: 0 };
     let m = parts.finish(points, n, vec![patch]);
@@ -1277,7 +1277,7 @@ fn box_in_layers() -> (Vec<V3>, fill::tets::Tets, layers::Front) {
 fn layers_of_polyhedra_run_out_without_slivers() {
     let (mut points, tets, front) = box_in_layers();
     let plain = vec![false; points.len()];
-    let (parts, of) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default(), (&plain, &vec![false; plain.len()]));
+    let (parts, of) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default(), (&plain, &vec![false; plain.len()], &vec![false; plain.len()]));
     let n = of.len();
     let m = parts.finish(points, n, vec![Patch { name: "all".into(), kind: "wall".into(), extra: vec![], start: 0, size: 0 }]);
     let g = m.geometry();
@@ -1325,7 +1325,7 @@ fn plain_points_leave_tetrahedra_and_prisms() {
         let from = vec![layers::From::Patch(0); outside.len()];
         let front = layers::Front { points: points.clone(), from, triangles: outside, ..layers::Front::empty() };
         let plain = some(points.len(), one_in);
-        let (parts, of) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default(), (&plain, &vec![false; plain.len()]));
+        let (parts, of) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default(), (&plain, &vec![false; plain.len()], &vec![false; plain.len()]));
         let m = parts.finish(points, of.len(), patch());
         assert_sound(&m, 1.0);
         if one_in == 1 {
@@ -1337,7 +1337,7 @@ fn plain_points_leave_tetrahedra_and_prisms() {
         let (parts, n) = fill::tetrahedra(&tets, &front, None, false);
         let whole: f64 = parts.finish(points.clone(), n, patch()).geometry().cell_volume.iter().sum();
         let plain = some(points.len(), one_in);
-        let (parts, of) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default(), (&plain, &vec![false; plain.len()]));
+        let (parts, of) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default(), (&plain, &vec![false; plain.len()], &vec![false; plain.len()]));
         let m = parts.finish(points, of.len(), patch());
         // Beside the bare point the polyhedra follow the wall in another way than the prisms
         let sum: f64 = m.geometry().cell_volume.iter().sum();
@@ -1369,7 +1369,7 @@ fn layers_keep_their_cells_under_plain_points() {
         }
         let plain: Vec<bool> = (0..points.len()).map(|i| one_in > 0 && fine[i] && (i * 7919 + 13) % 101 % one_in == 0).collect();
         let above = vec![true; points.len()];
-        let (parts, of) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default(), (&plain, &above));
+        let (parts, of) = fill::dual::polyhedra(&tets, &front, None, &mut points, 30.0, &[false], &Default::default(), (&plain, &above, &vec![false; plain.len()]));
         parts.finish(points, of.len(), patch())
     };
     let all = make(0);
@@ -2055,7 +2055,7 @@ fn pieces_split_one_at_a_time_fit() {
     for me in 0..2 {
         half(&m, me).write(&dir.join(format!("processor{me}"))).unwrap();
     }
-    let limits = crate::check::Limits { non_orthogonality: 70.0, skewness: 4.0, regions: vec![] };
+    let limits = crate::check::Limits { non_orthogonality: 70.0, skewness: 4.0, regions: vec![], checkmesh_only: true };
     let wish = multiply::Wish { times: 2, check: Some(&limits), dry: false, as_made: false, format: Format::Binary };
     let mut said = vec![];
     assert_eq!(multiply::multiply(&dir, &dir.join("new"), &wish, &mut |l| said.push(l)).unwrap(), 0, "{said:?}");
@@ -2132,7 +2132,7 @@ fn the_summary_agrees_with_the_measures() {
 #[test]
 fn rounds_end_with_a_better_mesh() {
     let long = std::time::Duration::from_secs(100);
-    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 3.5, pyramid: 1e-5, quality: 0.15, growth: 50.0, weight: improve::Limits::LITTLE };
+    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 3.5, pyramid: 1e-5, quality: 0.15, growth: 50.0, flatness: 0.0, weight: improve::Limits::LITTLE };
     let m = shaken(6, 0.45);
     let missed = |m: &Mesh| rounds::missed(&quality::asked(m));
     assert!(missed(&m) > 0);
@@ -2171,7 +2171,7 @@ fn flat_tetrahedra_on_held_walls_are_made_anew() {
         b.boundary(&f, 0);
     }
     let m = b.finish().unwrap();
-    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 3.5, pyramid: 0.01, quality: 0.15, growth: 50.0, weight: improve::Limits::LITTLE };
+    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 3.5, pyramid: 0.01, quality: 0.15, growth: 50.0, flatness: 0.0, weight: improve::Limits::LITTLE };
     assert!(improve::improve(&m, limits, 20, |_| true).bad_after > 0);
     let (new, many) = improve::renew_flat(&m, limits).unwrap();
     assert_eq!((many, new.n_cells()), (1, 8));

@@ -37,7 +37,7 @@ On Windows, type these in the FoamWin shell. For `cartesianMesh`, `tetMesh` and 
 
 ### check
 
-What checkMesh checks, on all cores.
+What checkMesh checks and what a flow solver's own check looks at, on all cores.
 
 ```bash
 stokesmesh check .
@@ -46,6 +46,7 @@ stokesmesh check .
 | Option | Takes | Without it | What it does |
 |---|---|---|---|
 | `--regions-apart` |  | off | faces between two regions are walls |
+| `--checkmesh-only` |  | off | leave out what flow solvers ask for beyond checkMesh |
 | `--non-orthogonality` | degrees | 70 | faces over it are counted |
 | `--skewness` | number | 4 | faces over it fail |
 | `--cores` | whole number | all | threads; the mesh is the same |
@@ -143,6 +144,7 @@ stokesmesh improve . --whole --rounds 5
 | `--walls-too` |  | off | with --whole and --small, layers may change too, and with --whole points slide along the walls |
 | `--orthogonal-quality` | number | 0.15 | cells under it are repaired; flow solvers ask for 0.1 |
 | `--volume-ratio` | number | 50 | neighbours whose volumes differ more are repaired; flow solvers ask for 100 at most |
+| `--flatness` | number | 0.8 | net area of a face over that of its surface; faces that wind up and down further than this are repaired, 0 leaves them |
 | `--pyramid` | number | 0.01 | the smallest pyramid from a cell's middle to a face, as a share of the cell |
 | `--cores` | whole number | all | threads; the mesh is the same |
 
@@ -289,6 +291,7 @@ stokesmesh fill . --surface even.stl --with poly-hexcore --walls wall,blade --la
 | `--cover` | name | cover | the name for openings that surface-wrap covered; they become a wall |
 | `--orthogonal-quality` | number | 0.15 | cells under it are repaired; flow solvers ask for 0.1 |
 | `--volume-ratio` | number | 50 | neighbours whose volumes differ more are repaired; flow solvers ask for 100 at most |
+| `--flatness` | number | 0.8 | net area of a face over that of its surface; faces that wind up and down further than this are repaired, 0 leaves them |
 | `--pyramid` | number | 0.01 | the smallest pyramid from a cell's middle to a face, as a share of the cell |
 | `--gmsh` | program | gmsh | where Gmsh is, if not on the PATH or in a folder gmsh beside this program |
 
@@ -462,6 +465,7 @@ stokesmesh insert . --mesh ../valve --outer shell --by 0.4,0,0 --turn 0,0,1 30 -
 | `--skewness` | number | 3.5 | faces over it are repaired; checkMesh fails at 4 |
 | `--orthogonal-quality` | number | 0.15 | cells under it are repaired; flow solvers ask for 0.1 |
 | `--volume-ratio` | number | 50 | neighbours whose volumes differ more are repaired; flow solvers ask for 100 at most |
+| `--flatness` | number | 0.8 | net area of a face over that of its surface; faces that wind up and down further than this are repaired, 0 leaves them |
 | `--pyramid` | number | 0.01 | the smallest pyramid from a cell's middle to a face, as a share of the cell |
 | `--gmsh` | program | gmsh | where Gmsh is, if not on the PATH or in a folder gmsh beside this program |
 
@@ -552,6 +556,7 @@ stokesmesh share . --regions water,metal
 | `--skewness` | number | 3.5 | faces over it are repaired; checkMesh fails at 4 |
 | `--orthogonal-quality` | number | 0.15 | cells under it are repaired; flow solvers ask for 0.1 |
 | `--volume-ratio` | number | 50 | neighbours whose volumes differ more are repaired; flow solvers ask for 100 at most |
+| `--flatness` | number | 0.8 | net area of a face over that of its surface; faces that wind up and down further than this are repaired, 0 leaves them |
 | `--pyramid` | number | 0.01 | the smallest pyramid from a cell's middle to a face, as a share of the cell |
 
 ### layers-start
@@ -581,6 +586,7 @@ stokesmesh layers-finish . --name water
 | `--skewness` | number | 3.5 | faces over it are repaired; checkMesh fails at 4 |
 | `--orthogonal-quality` | number | 0.15 | cells under it are repaired; flow solvers ask for 0.1 |
 | `--volume-ratio` | number | 50 | neighbours whose volumes differ more are repaired; flow solvers ask for 100 at most |
+| `--flatness` | number | 0.8 | net area of a face over that of its surface; faces that wind up and down further than this are repaired, 0 leaves them |
 | `--pyramid` | number | 0.01 | the smallest pyramid from a cell's middle to a face, as a share of the cell |
 
 ## Boundary
@@ -870,5 +876,6 @@ stokesmesh export . --fluent mesh.msh
 | Option | Takes | Without it | What it does |
 |---|---|---|---|
 | `--su2` | file | off | for SU2 |
-| `--fluent` | file | off | as an ASCII .msh file |
+| `--fluent` | file | off | as an ASCII .msh file: every cell zone by its name, and coupled walls round the solid ones |
+| `--solids` | a,b | those called solid or metal | cell zones that are solid, for --fluent |
 | `--cgns` | file | off | as CGNS, for ParaView and others |

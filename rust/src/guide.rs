@@ -189,6 +189,13 @@ const RULES: &[Rule] = &[
         "cells beside much larger ones",
         &["a smaller --growth", "a larger --first or --ratio, so that the last layer is about as high as the cells above it"],
     ),
+    (
+        "face flatness",
+        crate::solver::BENT,
+        false,
+        "faces that wind up and down, which some solvers refuse",
+        &["improve <case>", "refill <case> --around the place --radius four cells"],
+    ),
     ("interpolation weight", 0.05, false, "faces much closer to one cell than to the other", &["improve <case>", "a smaller --growth"]),
     ("aspect ratio", 1000.0, false, "very flat cells", &["a larger --first, or a shorter --length on that wall"]),
 ];

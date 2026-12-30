@@ -204,7 +204,7 @@ def compare_reports(theirs, ours, but=None):
 
 def compare(name, case, tool, but=None):
     code, theirs, slow = run("checkMesh", "-case", case, "-constant")
-    ours_code, ours, fast = run(tool, "check", case)
+    ours_code, ours, fast = run(tool, "check", case, "--checkmesh-only")
     if code != 0 or "Checking geometry" not in theirs:
         # A mesh checkMesh stops at has to be refused or failed here too
         fine = ours_code != 0 or "Failed" in ours

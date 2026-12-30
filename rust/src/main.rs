@@ -10,6 +10,7 @@ mod couple;
 mod cut;
 mod edit;
 mod export;
+mod solver;
 mod fill;
 mod fit;
 mod guide;
@@ -55,8 +56,9 @@ stokesmesh: inspect, convert, edit and export finished OpenFOAM meshes
 Without -o the case's own mesh is replaced. Vectors are written as x,y,z and lists as a,b,c.
 
 Looking
-  check       [--cores n] [--non-orthogonality 70] [--skewness 4] [--regions-apart] [--times]
-                                                what checkMesh checks without options, in its words, on all cores. With --regions-apart a
+  check       [--cores n] [--non-orthogonality 70] [--skewness 4] [--regions-apart] [--checkmesh-only] [--times]
+                                                what checkMesh checks without options, in its words, on all cores, and then what a flow
+                                                solver's own check looks at, as Fluent's does. With --regions-apart a
                                                 face between two of constant/cellToRegion is a wall, as it is to the solver
   quality     [--worst n] [--json file]        17 measures, where each is worst, and how many miss what flow solvers ask for
   advise      [--json]                         what is wrong, where, and what to try
@@ -67,7 +69,7 @@ Looking
                                                 whether the mesh follows the part's sharp edges, to a share of a cell
 
 Making it better
-  improve     [--non-orthogonality 65] [--skewness 3.5] [--orthogonal-quality 0.15] [--volume-ratio 50] [--pyramid 0.01]
+  improve     [--non-orthogonality 65] [--skewness 3.5] [--orthogonal-quality 0.15] [--volume-ratio 50] [--flatness 0.8] [--pyramid 0.01]
               [--passes 20] [--hold-boundary] [--join] [--tries 3 | --ask] [--minutes 2]
                                                 points moved until no face is over the limits. With --join, cells that stay turned
                                                 over or skewed go into a neighbour or are divided
@@ -192,7 +194,7 @@ Surfaces (STL files instead of a case)
   surface-thicken a.stl -o b.stl --thickness t
 
 Files
-  export      [--su2 file] [--fluent file] [--cgns file]
+  export      [--su2 file] [--fluent file [--solids a,b]] [--cgns file]
 ";
 
 struct Args {
@@ -205,11 +207,11 @@ fn words_after(option: &str) -> Option<usize> {
     Some(match option {
         "--box" | "--turn" | "--body" | "--improve" | "--on" | "--finer" | "--sheet" => 2,
         "--layers-on" => 4,
-        "--hold-boundary" | "--ask" | "--yes" | "--join" | "--whole" | "--walls-too" | "--times" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" | "--quads" | "--only-surface" | "--regions-apart" | "--outer-only" | "--region" | "--check" | "--dry" | "--ascii" | "--markdown" => 0,
+        "--hold-boundary" | "--ask" | "--yes" | "--join" | "--whole" | "--walls-too" | "--times" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" | "--quads" | "--only-surface" | "--regions-apart" | "--checkmesh-only" | "--outer-only" | "--region" | "--check" | "--dry" | "--ascii" | "--markdown" => 0,
         "-o" | "--worst" | "--json" | "--walls" | "--square" | "--mesh" | "--outer" | "--room" | "--rows" | "--layers" | "--cell-zone" | "--patch" | "--scale"
         | "--about" | "--by" | "--mirror" | "--count" | "--tolerance" | "--thickness" | "--ratio" | "--along"
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
-        | "--fluent" | "--cgns" | "--non-orthogonality" | "--skewness" | "--pyramid" | "--orthogonal-quality" | "--volume-ratio" | "--tries" | "--minutes" | "--passes" | "--around"
+        | "--fluent" | "--solids" | "--cgns" | "--non-orthogonality" | "--skewness" | "--pyramid" | "--orthogonal-quality" | "--volume-ratio" | "--flatness" | "--tries" | "--minutes" | "--passes" | "--around"
         | "--hold" | "--within" | "--wall" | "--regions" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--clearance" | "--radius" | "--to" | "--first" | "--zones" | "--most" | "--symmetry" | "--cores" | "--mark" | "--flat" | "--weights" | "--rounds" | "--small" | "--same-sides"
         | "--with" | "--bare" | "--cover" | "--gmsh" | "--growth" | "--largest" | "--near" | "--merge" | "--holes" | "--pieces" | "--levels" | "--labels" => 1,
         _ => return None,
@@ -291,6 +293,7 @@ fn limits(args: &Args) -> Result<improve::Limits> {
         pyramid: args.number("--pyramid", 0.01)?,
         quality: args.number("--orthogonal-quality", 0.15)?,
         growth: args.number("--volume-ratio", 50.0)?,
+        flatness: args.number("--flatness", 0.8)?,
         weight: improve::Limits::LITTLE,
     })
 }
@@ -537,7 +540,7 @@ fn minutes(args: &Args) -> Result<std::time::Duration> {
 
 /// Ask what to do with a mesh that misses a target, or with `--tries` do it. The limits are those of the repairs, without
 /// the one for small pyramids, which polyhedra have as they should.
-fn more_rounds(mesh: &Mesh, args: &Args, held: impl Fn(&mesh::Patch) -> bool, at: &Path) -> Result<Option<Mesh>> {
+fn more_rounds(mesh: &Mesh, args: &Args, held: impl Fn(&mesh::Patch) -> bool + Sync, at: &Path) -> Result<Option<Mesh>> {
     let mut limits = limits(args)?;
     limits.pyramid *= 1e-3;
     if args.get("--tries").is_some() {
@@ -654,7 +657,7 @@ fn run() -> Result<()> {
     cores::set(args.count("--cores", 0)?);
     fill::par::use_threads(args.count("--cores", 0)?);
     if command == "multiply" {
-        let limits = check::Limits { non_orthogonality: 70.0, skewness: 4.0, regions: vec![] };
+        let limits = check::Limits { non_orthogonality: 70.0, skewness: 4.0, regions: vec![], checkmesh_only: false };
         let wish = multiply::Wish {
             times: args.count("--levels", 1)?,
             check: (args.has("--check") || args.has("--dry")).then_some(&limits),
@@ -709,6 +712,7 @@ fn run() -> Result<()> {
                 non_orthogonality: args.number("--non-orthogonality", 70.0)?,
                 skewness: args.number("--skewness", 4.0)?,
                 regions: if args.has("--regions-apart") { couple::regions(&at)? } else { vec![] },
+                checkmesh_only: args.has("--checkmesh-only"),
             };
             check::check(&mesh, &limits, &mut |line| println!("{line}"))?;
             // Handing back a large mesh piece by piece takes longer than leaving it to the system
@@ -1165,7 +1169,8 @@ fn run() -> Result<()> {
                 save(path, export::su2(&mesh)?.as_bytes())?;
             }
             if let Some(path) = args.get("--fluent") {
-                save(path, export::fluent(&mesh).as_bytes())?;
+                let solids: Option<Vec<&str>> = args.get("--solids").map(|s| s.split(',').collect());
+                save(path, export::fluent(&mesh, solids.as_deref())?.as_bytes())?;
             }
             if let Some(path) = args.get("--cgns") {
                 save(path, &export::cgns_file(&mesh)?)?;

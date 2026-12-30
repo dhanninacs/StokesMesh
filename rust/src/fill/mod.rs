@@ -391,14 +391,17 @@ fn sound_polyhedra(
     plain: &mut [bool],
 ) -> (Parts, Vec<dual::Of>) {
     let old = points.len();
+    let mut even = vec![false; old];
     for round in 0.. {
         points.truncate(old);
-        let (parts, of) = dual::polyhedra(tets, front, core, points, 30.0, &wish.shared, cut, (&*plain, above));
+        let (parts, of) = dual::polyhedra(tets, front, core, points, 30.0, &wish.shared, cut, (&*plain, above, &even));
         let mut fresh = 0;
-        if let (Some(limits), true) = (wish.repair, round < 4) {
+        if let (Some(limits), true) = (wish.repair, round < 5) {
             for c in unfit(&parts, points, of.len(), limits) {
                 for p in of[c as usize].points(tets, front) {
-                    if may[p as usize] && !above[p as usize] && !std::mem::replace(&mut plain[p as usize], true) {
+                    // First with their corners in the middle, which is often enough
+                    let marked = if round == 0 { &mut even } else { &mut *plain };
+                    if may[p as usize] && !above[p as usize] && !std::mem::replace(&mut marked[p as usize], true) {
                         fresh += 1;
                     }
                 }

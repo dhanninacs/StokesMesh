@@ -465,7 +465,8 @@ fn part(corner: [u32; 3], plain: [bool; 3], middle: [u32; 3], centre: u32) -> Ve
 }
 
 /// The faces of all cells, the new points added to `points`, and what each cell is made of. Those in `plain` are to have no cell of their own: none of them may be on the cubes.
-/// Where they are in `above` as well the layers under them keep their cells.
+/// Where they are in `above` as well the layers under them keep their cells. Round the points in `even` the corners stay in the
+/// middle of their tetrahedra: less flat faces, but the cells there have come out unsound without.
 pub fn polyhedra(
     tets: &Tets,
     front: &Front,
@@ -474,7 +475,7 @@ pub fn polyhedra(
     angle: f64,
     shared: &[bool],
     more: &HashSet<Edge>,
-    (plain, above): (&[bool], &[bool]),
+    (plain, above, even): (&[bool], &[bool], &[bool]),
 ) -> (Parts, Vec<Of>) {
     let old = points.len();
     let is_plain = |p: u32| plain[p as usize];
@@ -625,7 +626,15 @@ pub fn polyhedra(
         }
     }
     let inside = points.len() as u32;
-    points.extend(par::map(n, |i| mean(tets.corners[i].map(|p| at[p as usize]))));
+    // Beside a point without a cell the corner is the top of pyramids too, which need the height the middle gives them. And
+    // along an edge, where the cells of the points are divided, flat faces between whole cells are no help
+    let divided = |p: u32| rounds.sectors[p as usize].len() > 1;
+    points.extend(par::map(n, |i| {
+        let own = tets.corners[i];
+        let q = own.map(|p| at[p as usize]);
+        let along = own.iter().filter(|p| divided(**p)).count() > 1;
+        if along || own.iter().any(|p| is_plain(*p) || even[*p as usize]) { mean(q) } else { towards_circumcentre(q, 0.1) }
+    }));
 
     // The middles of what lies between two rests, and of the edges from a plain point to another
     let sorted = |mut t: [u32; 3]| {
@@ -1215,6 +1224,8 @@ impl<'a> Bent<'a> {
             return None;
         }
         let (c, a) = crate::mesh::face_geometry(self.points, &wall);
+        // A wall that winds up and down along the edges there are is no better than the bend it takes away
+        let flat = norm(a) / crate::improve::surface(|| wall.iter().map(|p| self.points[*p as usize])).max(1e-300);
         let depth = [false, true].map(|side| {
             let mut shape: Vec<(V3, V3)> = self.sides.iter().zip(&second).filter(|x| *x.1 == side).map(|x| x.0.shape).collect();
             shape.push((c, if side { mul(a, -1.0) } else { a }));
@@ -1223,7 +1234,8 @@ impl<'a> Bent<'a> {
             // Nor is a sliver of the cell a piece, or one without ends, for which one face folds back on itself
             let seen = shape.iter().fold([0.0; 3], |s, x| add(s, x.1.map(f64::abs)));
             let ends = seen.iter().all(|s| *s > 1e-3 * seen.iter().sum::<f64>());
-            if shape.len() < 4 || !ends || volume < 0.03 * self.volume { f64::MIN } else { deep / volume.cbrt() }
+            let deep = deep / volume.cbrt();
+            if shape.len() < 4 || !ends || volume < 0.03 * self.volume || flat < 0.3 { f64::MIN } else { deep * (flat / 0.8).min(1.0) }
         });
         Some(Cut { second, wall, depth })
     }
@@ -1370,4 +1382,22 @@ fn split(mut parts: Parts, cells: usize, points: &[V3], rounds: &Rounds, at: imp
         }
     }
     (parts, new)
+}
+
+/// From a tetrahedron's middle towards the middle of the sphere round it, as far as stays inside: there the faces of the
+/// cells round its points are flat. `least` is the part of its height that is left to every side.
+fn towards_circumcentre(q: [V3; 4], least: f64) -> V3 {
+    let middle = mean(q);
+    let [a, b, c] = [1, 2, 3].map(|k| sub(q[k], q[0]));
+    let six = dot(a, cross(b, c));
+    let long = dot(a, a).max(dot(b, b)).max(dot(c, c)).sqrt();
+    if six.abs() < 1e-9 * long.powi(3) {
+        return middle;
+    }
+    let sum = add(add(mul(cross(b, c), dot(a, a)), mul(cross(c, a), dot(b, b))), mul(cross(a, b), dot(c, c)));
+    let from = mul(sum, 0.5 / six);
+    // Shares of the four corners there
+    let [u, v, w] = [dot(from, cross(b, c)) / six, dot(from, cross(c, a)) / six, dot(from, cross(a, b)) / six];
+    let far = [1.0 - u - v - w, u, v, w].into_iter().map(|x| if x < least { (0.25 - least) / (0.25 - x) } else { 1.0 }).fold(1.0, f64::min);
+    add(middle, mul(sub(add(q[0], from), middle), far))
 }

@@ -24,6 +24,8 @@ pub struct Limits {
     pub skewness: f64,
     /// The region of every cell, or nothing. A face between two regions is a wall to each of them.
     pub regions: Vec<u32>,
+    /// Only what checkMesh looks at, and nothing of what a solver's own check does.
+    pub checkmesh_only: bool,
 }
 
 /// A number with six digits, as C++ streams write it.
@@ -870,6 +872,10 @@ pub fn check(mesh: &Mesh, limits: &Limits, say: &mut dyn FnMut(String)) -> Resul
         say,
     );
     cores::lap("periodic points");
+    if !limits.checkmesh_only {
+        failed += crate::solver::judge(mesh, say);
+        cores::lap("what solvers ask for");
+    }
     say(if failed == 0 { "\nMesh OK.\n".into() } else { format!("\nFailed {failed} mesh checks.\n") });
     Ok(failed)
 }
@@ -889,7 +895,7 @@ mod tests {
 
     fn said(mesh: &Mesh) -> (usize, String) {
         let mut text = String::new();
-        let limits = Limits { non_orthogonality: 70.0, skewness: 4.0, regions: vec![] };
+        let limits = Limits { non_orthogonality: 70.0, skewness: 4.0, regions: vec![], checkmesh_only: false };
         let failed = check(mesh, &limits, &mut |line| text += &(line + "\n")).unwrap();
         (failed, text)
     }
@@ -996,7 +1002,7 @@ mod tests {
         let regions: Vec<u32> = m.geometry().cell_centre.iter().map(|c| (c[2] > 0.5) as u32).collect();
         let look = |regions: Vec<u32>| {
             let mut text = String::new();
-            let limits = Limits { non_orthogonality: 30.0, skewness: 4.0, regions };
+            let limits = Limits { non_orthogonality: 30.0, skewness: 4.0, regions, checkmesh_only: false };
             check(&m, &limits, &mut |line| text += &(line + "\n")).unwrap();
             let at = text.find("severely non-orthogonal (> 30 degrees) faces: ").unwrap() + 46;
             text[at..].split('.').next().unwrap().parse::<usize>().unwrap()

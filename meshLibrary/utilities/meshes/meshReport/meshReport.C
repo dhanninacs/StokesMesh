@@ -389,10 +389,13 @@ void writeTarget
 }
 
 //- how many cells there are, and how the mesh stands against what flow
-//- solvers ask for: the same four lines as from stokesmesh
+//- solvers ask for: the same five lines as from stokesmesh
 void reportTargets(const polyMeshGen& mesh, const meshShape& shape)
 {
     const scalar maxAngle(70), maxSkewness(4), minQuality(0.1), maxRatio(100);
+    const scalar minFlat(0.5);
+    const pointFieldPMG& points = mesh.points();
+    const faceListPMG& faces = mesh.faces();
     const vectorField& fAreas = mesh.addressingData().faceAreas();
     const cellListPMG& cells = mesh.cells();
     const labelList& own = mesh.owner();
@@ -401,7 +404,8 @@ void reportTargets(const polyMeshGen& mesh, const meshShape& shape)
     const label nFaces = shape.skewness.size();
 
     scalar angle(0), skewness(0), ratio(1), quality(1);
-    label nAngle(0), nSkewness(0), nRatio(0), nQuality(0);
+    scalar flat(1);
+    label nAngle(0), nSkewness(0), nRatio(0), nQuality(0), nBent(0);
 
     # ifdef USE_OMP
     # pragma omp parallel for schedule(static) \
@@ -433,6 +437,38 @@ void reportTargets(const polyMeshGen& mesh, const meshShape& shape)
     {
         skewness = Foam::max(skewness, shape.skewness[faceI]);
         nSkewness += (shape.skewness[faceI] > maxSkewness);
+    }
+
+    //- net area over that of the surface: less than one where a face winds up
+    //- and down, and then its middle depends on who works it out
+    # ifdef USE_OMP
+    # pragma omp parallel for schedule(static) \
+        reduction(min:flat) reduction(+:nBent)
+    # endif
+    for(label faceI=0;faceI<nFaces;++faceI)
+    {
+        const face& f = faces[faceI];
+        if( f.size() < 4 )
+            continue;
+
+        point middle(vector::zero);
+        forAll(f, pI)
+            middle += points[f[pI]];
+        middle /= f.size();
+
+        scalar surface(0.0);
+        forAll(f, pI)
+        {
+            const point& a = points[f[pI]];
+            const point& b = points[f.nextLabel(pI)];
+            surface += 0.5*mag((a - middle) ^ (b - middle));
+        }
+        if( surface < VSMALL )
+            continue;
+
+        const scalar share = mag(fAreas[faceI])/surface;
+        flat = Foam::min(flat, share);
+        nBent += (share < minFlat);
     }
 
     # ifdef USE_OMP
@@ -472,6 +508,8 @@ void reportTargets(const polyMeshGen& mesh, const meshShape& shape)
     reduce(nSkewness, sumOp<label>());
     reduce(nRatio, sumOp<label>());
     reduce(nQuality, sumOp<label>());
+    reduce(flat, minOp<scalar>());
+    reduce(nBent, sumOp<label>());
 
     Info << "The mesh has " << returnReduce(cells.size(), sumOp<label>())
          << " cells. Against what flow solvers ask for:" << endl;
@@ -492,6 +530,10 @@ void reportTargets(const polyMeshGen& mesh, const meshShape& shape)
     writeTarget
     (
         "volume ratio", "highest", ratio, nRatio, "faces", "over", maxRatio
+    );
+    writeTarget
+    (
+        "face flatness", "lowest", flat, nBent, "faces", "under", minFlat
     );
 }
 
