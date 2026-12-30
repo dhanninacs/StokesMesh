@@ -295,6 +295,9 @@ fn limits(args: &Args) -> Result<improve::Limits> {
         growth: args.number("--volume-ratio", 50.0)?,
         flatness: args.number("--flatness", 0.8)?,
         weight: improve::Limits::LITTLE,
+        solver: false,
+        both: false,
+        once: false,
     })
 }
 

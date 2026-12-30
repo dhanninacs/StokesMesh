@@ -291,10 +291,11 @@ Checking what flow solvers ask for...
 | Orthogonal quality, squish | the smallest cosine as in the table above, and one minus that. Tetrahedra, pyramids and prisms are rated by their corners too, but not among polyhedra |
 | Aspect ratio | of a cell, the farthest over the nearest of its corners and of its faces' planes, from its middle |
 
-A solver takes the middle of a face by the areas of its triangles whichever way they look, `checkMesh` by the part of them that
-looks the way the face does. On a flat face the two are the same. On one that winds up and down they are not, so a mesh can pass
-`checkMesh` and be refused by a solver. The figures follow the definitions in Fluent's guide.
-On bent faces they can differ from what Fluent says, and nobody else has checked them yet. `--checkmesh-only` leaves this part out.
+A solver takes the middle of a face by the whole areas of its triangles, and those that are folded over count against the
+others. `checkMesh` takes it by the part of each that looks the way the face does. On a flat face the two are the same. On one
+that winds up and down they are not, so a mesh can pass `checkMesh` and be refused by a solver. A cell's middle is found from the
+mean of its points, not from that of its faces. On two meshes of a made-up part, fins between two plates in 183,000 polyhedra,
+the lowest quality is Fluent 2025 R2's to all six digits it prints. Nobody else has checked that yet. `--checkmesh-only` leaves this part out.
 
 ## Which one
 

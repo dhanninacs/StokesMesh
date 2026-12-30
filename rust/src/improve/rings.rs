@@ -69,7 +69,7 @@ pub fn cut(mesh: &Mesh, which: &[u32], limits: Limits) -> Option<Mesh> {
     let cells = mesh.cells();
     let shape = |f: &[u32]| face_geometry(&mesh.points, f);
     let across = |f: u32, out: bool| mesh.neighbour.get(f as usize).map(|n| if out { *n } else { mesh.owner[f as usize] });
-    let middle = |sides: &[Side], more: Option<&[u32]>| middle_of(sides.iter().map(|s| shape(&s.2)).chain(more.map(shape)).collect::<Vec<_>>().into_iter());
+    let middle = |sides: &[Side], more: Option<&[u32]>| middle_of(sides.iter().map(|s| shape(&s.2)).chain(more.map(shape)).collect::<Vec<_>>().into_iter(), None);
     let mut now: HashMap<(u32, bool), u32> = HashMap::new();
     let mut parts = Parts::default();
     let mut count = mesh.n_cells() as u32;

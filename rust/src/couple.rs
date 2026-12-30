@@ -6,6 +6,7 @@
 use crate::build::{outward, Builder};
 use crate::edit;
 use crate::improve::{mend, Limits};
+use crate::fill::par;
 use crate::mesh::{face_geometry, Mesh, Result};
 use crate::vec3::*;
 use std::fs;
@@ -138,12 +139,28 @@ fn same(a: &Side, b: &Side) -> bool {
     })
 }
 
+/// The regions as one mesh, with a plain wall on both sides where the faces of two do not match.
+fn write_whole(case: &Path, meshes: &[Mesh], names: &[&str]) -> Result<Mesh> {
+    let mut whole = meshes.to_vec();
+    for (mesh, name) in whole.iter_mut().zip(names) {
+        for p in mesh.patches.iter_mut().filter(|p| p.kind == "mappedWall") {
+            p.kind = "wall".into();
+            p.extra.clear();
+        }
+        mesh.cell_zones.clear();
+        mesh.face_zones.clear();
+        mesh.cell_zones.insert((*name).into(), (0..mesh.n_cells() as u32).collect());
+    }
+    let size = whole.iter().map(|m| m.points.iter().fold(0.0f64, |a, p| a.max(norm(sub(*p, m.points[0]))))).fold(0.0, f64::max);
+    let (joined, _) = edit::join(&whole, 1e-9 * size)?;
+    joined.write(case)?;
+    Ok(joined)
+}
+
 /// Couple the regions' walls, and write the whole mesh beside them with the region of every cell.
 pub fn couple(case: &Path, names: &[&str]) -> Result<String> {
-    let mut meshes = vec![];
-    for name in names {
-        meshes.push(Mesh::read_from(&region(case, name)?.join("polyMesh"))?);
-    }
+    let read = |i: usize| Mesh::read_from(&region(case, names[i])?.join("polyMesh"));
+    let mut meshes = par::abreast(names.len(), read).into_iter().collect::<Result<Vec<Mesh>>>()?;
     let mut rows = vec![];
     for i in 0..names.len() {
         for j in i + 1..names.len() {
@@ -178,24 +195,12 @@ pub fn couple(case: &Path, names: &[&str]) -> Result<String> {
             rows.push((here, i, j, one.centres.len(), matching));
         }
     }
-    for (mesh, name) in meshes.iter().zip(names) {
-        mesh.write_to(&region(case, name)?.join("polyMesh"))?;
-    }
-
-    // The whole mesh: a plain wall on both sides where the faces do not match
-    let mut whole = meshes.clone();
-    for (mesh, name) in whole.iter_mut().zip(names) {
-        for p in mesh.patches.iter_mut().filter(|p| p.kind == "mappedWall") {
-            p.kind = "wall".into();
-            p.extra.clear();
-        }
-        mesh.cell_zones.clear();
-        mesh.face_zones.clear();
-        mesh.cell_zones.insert((*name).into(), (0..mesh.n_cells() as u32).collect());
-    }
-    let size = whole.iter().map(|m| m.points.iter().fold(0.0f64, |a, p| a.max(norm(sub(*p, m.points[0]))))).fold(0.0, f64::max);
-    let (joined, _) = edit::join(&whole, 1e-9 * size)?;
-    joined.write(case)?;
+    // The regions, and beside them the whole mesh
+    let written = par::abreast(names.len() + 1, |i| match names.get(i) {
+        Some(name) => meshes[i].write_to(&region(case, name)?.join("polyMesh")).map(|_| None),
+        None => write_whole(case, &meshes, names).map(Some),
+    });
+    let joined = written.into_iter().collect::<Result<Vec<_>>>()?.pop().flatten().ok_or("No mesh was written")?;
     let of: Vec<usize> = meshes.iter().enumerate().flat_map(|(i, m)| std::iter::repeat(i).take(m.n_cells())).collect();
     let list = |of: &[usize]| of.iter().map(|i| i.to_string()).collect::<Vec<_>>().join("\n");
     let head = |class: &str, location: &str| {

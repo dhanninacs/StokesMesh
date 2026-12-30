@@ -51,6 +51,13 @@ fn stack(mesh: &Mesh, cells: &Cells, centre: &[V3], area: &[V3], start: usize) -
             let g = &mesh.faces[*f];
             *f != face && g.len() == corners.len() && !g.iter().any(|p| corners.contains(p))
         });
+        // Halves of a side made one leave a face with other corners than the one below: then the one that is as large
+        let over = over.or_else(|| {
+            let of = |f: usize| dot(area[f], area[face]).abs() / dot(area[face], area[face]);
+            let free = |f: &usize| *f != face && !mesh.faces[*f].iter().any(|p| corners.contains(p));
+            let all = cells[cell].iter().map(|f| f.0 as usize).filter(free);
+            all.max_by(|a, b| of(*a).total_cmp(&of(*b))).filter(|f| (0.7..1.4).contains(&of(*f)))
+        });
         let Some(over) = over else { break };
         let height = dot(sub(centre[over], centre[face]), unit(area[face])).abs();
         // Still away from the wall, whose own faces point out of the mesh
@@ -173,6 +180,20 @@ mod tests {
         assert!((w.covered - 1.0).abs() < 1e-9 && w.bare_at.is_none());
         assert!((w.first - 0.01).abs() < 1e-12 && (w.total - 0.0364).abs() < 1e-12, "{} {}", w.first, w.total);
         assert!(report(&m, true).starts_with("[{\"wall\": "));
+        // With one more corner on every side the faces between the layers still have the ones below under them
+        let mut more = m.clone();
+        let (old, inside) = (m.faces.iter().map(|f| f.to_vec()).collect::<Vec<_>>(), m.n_internal());
+        more.faces = crate::mesh::Faces::new();
+        for (i, mut f) in old.into_iter().enumerate() {
+            let x = m.points[f[0] as usize][0];
+            if i < inside && (x - 0.022).abs() < 1e-9 && f.iter().all(|p| (m.points[*p as usize][0] - x).abs() < 1e-9) {
+                more.points.push(mul(add(m.points[f[0] as usize], m.points[f[1] as usize]), 0.5));
+                f.insert(1, more.points.len() as u32 - 1);
+            }
+            more.faces.push(&f);
+        }
+        let w = &walls(&more, &more.geometry(), &more.cells())[0];
+        assert_eq!((w.layers, w.covered), ([3, 3, 3], 1.0));
         // Even cells are no layers
         let mut plain = block(8);
         plain.patches.iter_mut().for_each(|p| p.kind = "wall".into());
