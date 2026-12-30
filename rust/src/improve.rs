@@ -11,6 +11,7 @@ use crate::vec3::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 mod part;
+mod rings;
 pub mod small;
 pub mod whole;
 
@@ -1370,10 +1371,10 @@ fn mend_last(mesh: &Mesh, limits: Limits, failing: Option<Limits>, least: f64, p
         // A cell that takes in neighbour after neighbour gets so jagged that nothing can mend it any more
         let failing = failing.map_or(0, |limits| stuck(m, limits).len());
         let jagged = faces.iter().filter(|n| **n > MOST).count();
-        [folds, poor[1], angles + low + 3 * jagged, 8 * poor[0] + 2 * poor[1] + angles + low + 3 * jagged + failing]
+        [folds, poor[1], angles + low + 3 * jagged, 8 * poor[0] + 2 * poor[1] + angles + low + 3 * jagged, failing + poor[0]]
     };
     // What is poor all together, and where that is more than one cell also the first alone: what one place needs may do harm
-    // at another. After those the neighbours that fit less well
+    // at another. After those the neighbours that fit less well, and last those cut in two that were joined to no good
     let attempt = |now: &Mesh, first: u32, poor: &[u32], way: usize| match way {
         0 => Some(settle(now.clone())),
         1..=4 => Some(settle(join_poor(now, poor, flat, way - 1))),
@@ -1382,12 +1383,13 @@ fn mend_last(mesh: &Mesh, limits: Limits, failing: Option<Limits>, least: f64, p
             divide(now, &g, Work::new(now, &g, limits), poor.iter().copied().collect(), held).map(|x| settle(x.0))
         }
         6 | 7 => Some(settle(join_across(now, poor, way == 6))),
+        12 => rings::cut(now, poor, Limits { non_orthogonality: 85.0, skewness: limits.skewness.max(3.5), ..Limits::NONE }).map(settle),
         _ if poor.len() > 1 => Some(settle(join_poor(now, &[first], flat, way - 8))),
         _ => Some(settle(join_poor(now, poor, flat, way - 4))),
     };
     // For each piece the first way that leaves nothing poor at no price, or the best of all. All ways of all pieces share
     // the threads, and what is chosen does not depend on how many there are
-    const TRIED: usize = 12;
+    const TRIED: usize = 13;
     let mended = |pieces: &[(&Mesh, u32)]| -> Vec<Option<Mesh>> {
         let before = par::map_each(pieces.len(), |i| par::alone(|| (refusable(pieces[i].0, failing, least), count(pieces[i].0))));
         let good: Vec<AtomicUsize> = pieces.iter().map(|_| AtomicUsize::new(TRIED)).collect();
@@ -1399,8 +1401,9 @@ fn mend_last(mesh: &Mesh, limits: Limits, failing: Option<Limits>, least: f64, p
             let ((piece, first), (poor, before)) = (pieces[i], &before[i]);
             let new = par::alone(|| attempt(piece, first, poor, way))?;
             let after = par::alone(|| count(&new));
-            // Cells that are turned over come before all else
-            let rank = |x: &[usize; 4]| (x[0], x[3]);
+            // Cells that are turned over come before all else, then what fails a mesh check or a solver's own: one is no
+            // better than the other
+            let rank = |x: &[usize; 5]| (x[0], x[4], x[3]);
             if rank(&after) >= rank(before) {
                 return None;
             }
