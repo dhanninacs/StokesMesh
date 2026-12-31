@@ -10,7 +10,8 @@ pub mod par;
 pub mod ring;
 pub mod tets;
 
-use crate::improve::{improve, improve_among, renew_flat, repair, round_last, total, unfit, Limits, Outcome};
+use crate::improve::sides::join_halves;
+use crate::improve::{go_back, improve, improve_among, renew_flat, repair, round_last, total, unfit, Limits, Outcome};
 use crate::mesh::*;
 use crate::sizes::Sizes;
 use crate::skin::folds;
@@ -108,10 +109,11 @@ fn patches(surface: &Surface, kinds: &[String]) -> Vec<Patch> {
 }
 
 pub fn fill(case: &Path, surface: &Surface, wish: &Wish) -> Result<(Mesh, String)> {
+    let folder = case.join("constant/fill");
     let grown = grow(surface, wish)?;
     let columns = grown.clone();
-    let (mut mesh, mut said) = fill_from(case, surface, grown, &HashSet::new(), wish)?;
-    let (Some(layers), Some(_)) = (&wish.layers, &wish.repair) else { return Ok((mesh, said)) };
+    let (Some(layers), Some(limits)) = (&wish.layers, wish.repair) else { return fill_from(&folder, surface, grown, &HashSet::new(), wish, false) };
+    let (mut mesh, mut said) = fill_from(&folder, surface, grown, &HashSet::new(), wish, true)?;
     // What repairs cannot settle in the layers takes having none there: the whole is made again without them. The best is
     // kept, and what there is stays if that does not work out
     let mut bare = HashSet::new();
@@ -125,13 +127,22 @@ pub fn fill(case: &Path, surface: &Surface, wish: &Wish) -> Result<(Mesh, String
         said += &format!("  {many} faces of the layers still too skewed: once more without layers at {} points\n", bare.len());
         let Ok(next) = layers::grow_without(surface, layers, wish.same, &bare) else { break };
         let columns = next.clone();
-        let Ok((other, words)) = fill_from(case, surface, next, &HashSet::new(), wish) else { break };
+        let Ok((other, words)) = fill_from(&folder, surface, next, &HashSet::new(), wish, true) else { break };
         said += &words;
         let left = skewed_layers(&other, &columns);
         if left.0 < many {
             (mesh, many) = (other, left.0);
         }
         fresh = left.1;
+    }
+    // The last cells take longest, and are gone back to only in the mesh that stays
+    if matches!(wish.with, With::Polyhedra | With::PolyHexcore) {
+        let start = std::time::Instant::now();
+        let held = |p: &Patch| surface.names.iter().zip(&wish.shared).any(|(n, s)| *s && *n == p.name);
+        if let Some(better) = go_back(&mesh, Limits { pyramid: 1e-3 * limits.pyramid, ..limits }, 12, held) {
+            mesh = join_halves(&better, held).0;
+        }
+        said += &format!("  {:<28} {:.2} s\n", "the last cells", start.elapsed().as_secs_f64());
     }
     Ok((mesh, said))
 }
@@ -229,7 +240,7 @@ fn square_box(surface: &Surface, wish: &Wish) -> Result<Option<core::Square>> {
 }
 
 /// `cut` are edges of shared walls where the layers of the body behind end, which divide its polyhedra there.
-fn fill_from(case: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>, wish: &Wish) -> Result<(Mesh, String)> {
+fn fill_from(folder: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>, wish: &Wish, once: bool) -> Result<(Mesh, String)> {
     let start = Instant::now();
     let mut said = String::new();
     let mut lap = start;
@@ -241,10 +252,9 @@ fn fill_from(case: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>, 
     // Where Gmsh cannot fill the space round the cubes, they get more room, and then there are none
     let more = [Some(wish.core.rows), Some(wish.core.rows + 1.5)];
     let mut square = if cubes { square_box(surface, wish)? } else { None };
-    let folder = case.join("constant/fill");
     let longest = surface.triangles.iter().flat_map(|t| [0, 1, 2].map(|k| (t[k], t[(k + 1) % 3])));
     let longest = longest.map(|(a, b)| dist(surface.points[a as usize], surface.points[b as usize])).fold(0.0, f64::max);
-    let sizes = wish.finer.for_gmsh(&folder, longest.max(if cubes { wish.core.largest } else { 0.0 }))?;
+    let sizes = wish.finer.for_gmsh(folder, longest.max(if cubes { wish.core.largest } else { 0.0 }))?;
     let mut tries: Vec<(Option<f64>, bool)> = vec![];
     if cubes {
         tries.extend(more.iter().filter(|_| square.is_some()).map(|r| (*r, true)));
@@ -294,7 +304,7 @@ fn fill_from(case: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>, 
             if let Some(s) = square.filter(|s| s.touched.contains(&true)) {
                 // What is left of the sides that the body stands on
                 let made = ring::outlines(&front.points, &front.triangles, s.low, s.high)
-                    .and_then(|open| ring::fill(&folder, &wish.gmsh, &mut front.points, &open, s, sizes.as_deref()));
+                    .and_then(|open| ring::fill(folder, &wish.gmsh, &mut front.points, &open, s, sizes.as_deref()));
                 match made {
                     Ok(made) => {
                         front.triangles.extend(made.iter().map(|t| t.0));
@@ -311,7 +321,7 @@ fn fill_from(case: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>, 
         let (shells, volumes) = volumes(&front)?;
         let mut points = front.points.clone();
         let nudge = core.as_ref().map_or(&[][..], |c| &c.nudge);
-        let made = gmsh::fill(&folder, &wish.gmsh, &mut points, &shells, &volumes, nudge, sizes.as_deref());
+        let made = gmsh::fill(folder, &wish.gmsh, &mut points, &shells, &volumes, nudge, sizes.as_deref());
         time(&mut said, "filling");
         // Which way round a cell is depends on where Gmsh had its corners
         let mut seen = points.clone();
@@ -345,10 +355,15 @@ fn fill_from(case: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>, 
                 said += &format!("  {many} points without a polyhedron: tetrahedra and prisms round them\n");
             }
             let (mesh, number) = parts.finish_numbered(points.clone(), of.len(), patches(surface, &wish.kinds));
+            let (mesh, halves) = join_halves(&mesh, held);
+            said += &format!("  {halves} faces joined with their other half\n");
             time(&mut said, "putting together");
             let Some(limits) = wish.repair else { break mesh };
             // Polyhedra have small faces that are as they should be
-            let done = repair(&mesh, Limits { pyramid: 1e-3 * limits.pyramid, ..limits }, 12, held);
+            let mut done = repair(&mesh, Limits { pyramid: 1e-3 * limits.pyramid, once, ..limits }, 12, held);
+            if done.changed > 0 {
+                done.mesh = join_halves(&done.mesh, held).0;
+            }
             time(&mut said, "repairs");
             tell(&mut said, &done);
             // Where that was not enough once more without polyhedra; over layers only where a cell is still turned over,

@@ -11,6 +11,7 @@ use crate::surface::*;
 use crate::vec3::*;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
+use std::sync::Mutex;
 
 /// One solid of the joined surface: the body it belongs to, its name there, and the body behind it if it is shared.
 #[derive(Clone, Debug, PartialEq)]
@@ -285,8 +286,7 @@ pub fn mesh(case: &Path, order: &Order, wish: impl Fn(&str, &Surface, &[bool]) -
         said += &format!("{folds} pairs of triangles are folded onto each other\n");
     }
     // The layers of all first: a wall is divided the same way on both sides, where either's end
-    let mut grown = vec![];
-    let mut ends = HashSet::new();
+    let mut shells = vec![];
     for (i, name) in order.names.iter().enumerate() {
         let (shell, shared) = joined.shell(i, &order.names);
         let own = Wish { finer: finer.clone(), ..wish(name, &shell, &shared)? };
@@ -294,15 +294,28 @@ pub fn mesh(case: &Path, order: &Order, wish: impl Fn(&str, &Surface, &[bool]) -
             only_surface(&shell, &own.kinds).write_to(&couple::region(case, name)?.join("polyMesh"))?;
             continue;
         }
-        let front = grow(&shell, &own).map_err(|e| format!("{name}: {e}"))?;
+        shells.push((name, shell, own, shared));
+    }
+    let fronts = par::abreast(shells.len(), |i| grow(&shells[i].1, &shells[i].2).map_err(|e| format!("{}: {e}", shells[i].0)));
+    let mut grown = vec![];
+    let mut ends = HashSet::new();
+    for ((name, shell, own, shared), front) in shells.into_iter().zip(fronts) {
+        let front = front?;
         ends.extend(front.ends(&shared));
         grown.push((name, shell, own, front));
     }
-    for (name, shell, own, front) in grown {
+    // Every body by itself, side by side: each has times when only one thread has something to do
+    let grown: Vec<_> = grown.into_iter().map(|x| Mutex::new(Some(x))).collect();
+    let made = par::abreast(grown.len(), |i| -> Result<String> {
+        let (name, shell, own, front) = grown[i].lock().unwrap().take().unwrap();
         let to = couple::region(case, name)?.join("polyMesh");
-        let (mesh, words) = fill_from(case, &shell, front, &ends, &own).map_err(|e| format!("{name}: {e}"))?;
-        said += &format!("{name}: {} cells\n{words}", mesh.n_cells());
+        let folder = case.join("constant/fill").join(name);
+        let (mesh, words) = fill_from(&folder, &shell, front, &ends, &own, false).map_err(|e| format!("{name}: {e}"))?;
         mesh.write_to(&to)?;
+        Ok(format!("{name}: {} cells\n{words}", mesh.n_cells()))
+    });
+    for words in made {
+        said += &words?;
     }
     Ok(said + "\n" + &couple::couple(case, &order.names)?)
 }

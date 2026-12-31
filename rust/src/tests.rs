@@ -5,7 +5,7 @@ use crate::mesh::*;
 use crate::vec3::*;
 use crate::surface::{self, Surface, Tree};
 use crate::fill::{self, layers};
-use crate::{rounds, blocks, convert, couple, cut, edit, export, fit, improve, multiply, place, quads, quality, periodic, remesh, share, skin as folded, sweep, tidy, wrap};
+use crate::{rounds, blocks, convert, couple, cut, edit, export, fit, improve, multiply, place, quads, quality, periodic, remesh, share, skin as folded, solver, sweep, tidy, wrap};
 
 /// A unit box of n x n x n cells with patches x0, x1 and sides.
 pub fn block(n: usize) -> Mesh {
@@ -313,6 +313,124 @@ fn cells_and_points_are_merged() {
     assert!(new.n_cells() < tets.n_cells() && new.points.len() == tets.points.len() - 1);
     let volume: f64 = new.geometry().cell_volume.iter().sum();
     assert!((volume - 1.0).abs() < 1e-9);
+}
+
+#[test]
+fn halves_of_a_side_become_one_face() {
+    // Four columns of two cells made one: every upright side is two halves
+    let m = improve::merge_cells(&block(2), &[0, 2, 4, 6]).unwrap();
+    assert_eq!((m.n_cells(), m.faces.len()), (4, 32));
+    let (whole, gone) = improve::sides::join_halves(&m, |_| false);
+    sound(&whole, 1.0);
+    let used: std::collections::HashSet<u32> = whole.faces.points.iter().copied().collect();
+    assert_eq!((whole.n_cells(), whole.faces.len(), gone, used.len()), (4, 20, 12, 18));
+    assert!(whole.faces.iter().all(|f| f.len() == 4));
+    // A patch that has to stay keeps its faces and their points
+    let (some, gone) = improve::sides::join_halves(&m, |p| p.name == "x0");
+    sound(&some, 1.0);
+    let side = |m: &Mesh| m.patches[0].size;
+    assert_eq!((gone, side(&some), side(&m), some.points.len()), (10, 4, 4, 21));
+}
+
+#[test]
+fn a_plate_of_two_cells_is_taken_apart() {
+    // Flat cells, two of them side by side made one with a step between: from its middle its ends are seen from the side
+    let mut m = improve::merge_cells(&block(3), &[13]).unwrap();
+    m.points.iter_mut().for_each(|p| p[0] *= 0.05);
+    let volume = m.geometry().cell_volume.iter().sum::<f64>();
+    let faces: Vec<usize> = m.cells().iter().map(|c| c.len()).collect();
+    let long = (0..faces.len()).max_by_key(|c| faces[*c]).unwrap() as u32;
+    let (two, halves) = improve::plates::take_apart(&m, &[long]).unwrap();
+    sound(&two, volume);
+    assert_eq!((m.n_cells(), two.n_cells(), &halves[..]), (26, 27, &[long, 26][..]));
+    let g = two.geometry();
+    assert!(halves.iter().all(|c| (g.cell_volume[*c as usize] - volume / 27.0).abs() < 1e-12), "into the cells it was");
+}
+
+#[test]
+fn a_pile_that_is_closed_along_its_rim_goes_into_its_end() {
+    let mut m = block(3);
+    assert_eq!(improve::plates::sink(&m).1, 0, "whole cells stay");
+    // Two thin layers and a high one
+    m.points.iter_mut().for_each(|p| p[2] = if p[2] < 0.7 { 0.03 * p[2] } else { 1.0 });
+    let volume = m.geometry().cell_volume.iter().sum::<f64>();
+    assert_eq!(improve::plates::sink(&m).1, 0, "and so do layers");
+    // They keep their height at one corner of the middle column alone. Its two lower cells are then no more than the gap
+    // between two faces, and those beside them wedges
+    let third = 1.0 / 3.0;
+    for (x, y) in [(2.0 * third, third), (2.0 * third, 2.0 * third), (third, 2.0 * third)] {
+        for z in [0.01, 0.02] {
+            let find = |m: &Mesh, z: f64| m.points.iter().position(|p| dist(*p, [x, y, z]) < 1e-6).unwrap() as u32;
+            m = improve::merge_points(&m, find(&m, 0.0), find(&m, z), [x, y, 0.0]).unwrap();
+        }
+    }
+    sound(&m, volume);
+    let (new, many) = improve::plates::sink(&m);
+    sound(&new, volume);
+    assert_eq!((many, new.n_cells()), (2, m.n_cells() - 2));
+}
+
+#[test]
+fn flat_cells_are_not_joined_along_their_rims() {
+    // A block of thin layers: beside a cell its neighbours are as flat as it is, above and below too, but only those are of use
+    let mut m = block(3);
+    m.points.iter_mut().for_each(|p| p[2] *= 0.03);
+    let limits = improve::Limits { quality: 0.15, solver: true, ..improve::Limits::NONE };
+    let at = |m: &Mesh, x: V3| (0..m.n_cells()).find(|c| dist(m.geometry().cell_centre[*c], x) < 1e-6).unwrap() as u32;
+    let [middle, beside, above] = [[0.5, 0.5, 0.015], [0.5 + 1.0 / 3.0, 0.5, 0.015], [0.5, 0.5, 0.025]].map(|x| at(&m, x));
+    assert!(improve::sideways(&m, limits, middle, beside));
+    assert!(!improve::sideways(&m, limits, middle, above));
+    let m = block(3);
+    assert!(!improve::sideways(&m, limits, middle, beside), "whole cells may be");
+}
+
+#[test]
+fn a_solver_starts_from_the_points_of_a_cell() {
+    // A cube with one corner pulled out: every point counts once, and as its faces are bent its middle is not checkMesh's
+    let mut m = block(1);
+    let far = m.points.iter().position(|p| *p == [1.0; 3]).unwrap();
+    m.points[far] = [1.6, 1.4, 1.2];
+    let cell = &m.cells()[0];
+    let hub = mul(m.points.iter().fold([0.0; 3], |s, p| add(s, *p)), 1.0 / 8.0);
+    assert!(dist(m.hub(cell), hub) < 1e-12);
+    // Pyramids from there to the faces, by the areas of their triangles, worked out on their own
+    let (mut volume, mut middle) = (0.0, [0.0; 3]);
+    for f in m.faces.iter() {
+        let at: Vec<V3> = f.iter().map(|p| m.points[*p as usize]).collect();
+        let mid = mul(at.iter().fold([0.0; 3], |s, p| add(s, *p)), 0.25);
+        let parts: Vec<(V3, V3)> =
+            (0..4).map(|i| (mul(cross(sub(at[(i + 1) % 4], at[i]), sub(mid, at[i])), 0.5), mul(add(add(at[i], at[(i + 1) % 4]), mid), 1.0 / 3.0))).collect();
+        let whole: f64 = parts.iter().map(|x| norm(x.0)).sum();
+        let centre = parts.iter().fold([0.0; 3], |s, x| add(s, mul(x.1, norm(x.0) / whole)));
+        let v = dot(parts.iter().fold([0.0; 3], |s, x| add(s, x.0)), sub(centre, hub)) / 3.0;
+        volume += v;
+        middle = add(middle, mul(add(mul(centre, 0.75), mul(hub, 0.25)), v));
+    }
+    middle = mul(middle, 1.0 / volume);
+    let (is, size) = solver::middle(&m, 0);
+    assert!(dist(is, middle) < 1e-12 && (size - volume).abs() < 1e-12);
+    assert!(dist(is, m.geometry().cell_centre[0]) > 1e-4);
+}
+
+#[test]
+fn long_jobs_side_by_side_share_the_threads() {
+    use crate::fill::par;
+    // Each of them shares out work of its own, and all of it comes back in order
+    let sums = par::abreast(6, |i| par::map(5000, |k| k * i).into_iter().sum::<usize>() + par::map_each(9, |k| par::alone(|| par::map(300, |j| j + k).len())).len());
+    assert_eq!(sums, (0..6).map(|i| i * 4999 * 2500 + 9).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_folded_triangle_counts_against_a_face_for_a_solver() {
+    // A flat arrowhead, whose middle is outside it: the triangles beyond its notch are turned over. Flat, it has the centre
+    // of its area, for whoever asks
+    let arrow = [[0.0, 0.0, 0.0], [4.0, 1.0, 0.0], [0.0, 2.0, 0.0], [3.0, 1.0, 0.0]];
+    let ((a, n), (b, m)) = (shape_of(arrow.iter().copied()), solver_shape_of(arrow.iter().copied()));
+    assert!(dist(a, b) < 1e-12 && dist(n, m) < 1e-12 && dist(a, [7.0 / 3.0, 1.0, 0.0]) < 1e-12, "{a:?} {b:?}");
+    // Bent, solvers count its triangles whole
+    let bent = [[0.0, 0.0, 0.0], [4.0, 1.0, 1.0], [0.0, 2.0, 0.0], [3.0, 1.0, 0.0]];
+    let ((a, n), (b, m)) = (shape_of(bent.iter().copied()), solver_shape_of(bent.iter().copied()));
+    assert!(dist(n, m) < 1e-12 && dist(a, b) > 1e-3);
 }
 
 #[test]
@@ -2141,7 +2259,7 @@ fn a_squeezed_cell_misses_the_targets() {
     let missed = |m: &Mesh, name: &str| quality::targets(&quality::measure(m)).into_iter().find(|t| t.name == name).unwrap().missed;
     assert!(missed(&m, "volume ratio") > 0, "{}", quality::against(&quality::targets(&quality::measure(&m))));
     let old = improve::Limits { non_orthogonality: 65.0, skewness: 3.5, pyramid: 1e-5, ..improve::Limits::NONE };
-    let new = improve::repair(&m, improve::Limits { quality: 0.15, growth: 50.0, ..old }, 20, |_| true);
+    let new = improve::repair(&m, improve::Limits { quality: 0.15, growth: 50.0, flatness: 0.8, ..old }, 20, |_| true);
     let left = quality::targets(&quality::measure(&new.mesh));
     assert!(left.iter().all(|t| t.missed == 0), "{}", quality::against(&left));
     assert!((new.mesh.geometry().cell_volume.iter().sum::<f64>() - 1.0).abs() < 1e-12);
@@ -2161,7 +2279,7 @@ fn the_summary_agrees_with_the_measures() {
 #[test]
 fn rounds_end_with_a_better_mesh() {
     let long = std::time::Duration::from_secs(100);
-    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 3.5, pyramid: 1e-5, quality: 0.15, growth: 50.0, flatness: 0.0, weight: improve::Limits::LITTLE };
+    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 3.5, pyramid: 1e-5, quality: 0.15, growth: 50.0, flatness: 0.0, weight: improve::Limits::LITTLE, ..improve::Limits::NONE };
     let m = shaken(6, 0.45);
     let missed = |m: &Mesh| rounds::missed(&quality::asked(m));
     assert!(missed(&m) > 0);
@@ -2200,7 +2318,7 @@ fn flat_tetrahedra_on_held_walls_are_made_anew() {
         b.boundary(&f, 0);
     }
     let m = b.finish().unwrap();
-    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 3.5, pyramid: 0.01, quality: 0.15, growth: 50.0, flatness: 0.0, weight: improve::Limits::LITTLE };
+    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 3.5, pyramid: 0.01, quality: 0.15, growth: 50.0, flatness: 0.0, weight: improve::Limits::LITTLE, ..improve::Limits::NONE };
     assert!(improve::improve(&m, limits, 20, |_| true).bad_after > 0);
     let (new, many) = improve::renew_flat(&m, limits).unwrap();
     assert_eq!((many, new.n_cells()), (1, 8));
@@ -2223,8 +2341,10 @@ fn a_cell_far_to_the_side_of_its_face_is_cut_in_two() {
     let mesh = parts.finish(points, 1, vec![wall]);
     let worst = |m: &Mesh| quality::measure(m).iter().find(|x| x.name == "skewness").unwrap().values.iter().copied().fold(0.0, f64::max);
     assert!(worst(&mesh) > 4.0, "{}", worst(&mesh));
-    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 3.5, pyramid: 1e-5, quality: 0.15, growth: 50.0, flatness: 0.8, weight: improve::Limits::LITTLE };
-    let done = improve::repair(&mesh, limits, 12, |_| false);
+    let limits = improve::Limits { non_orthogonality: 65.0, skewness: 3.5, pyramid: 1e-5, quality: 0.05, growth: 50.0, flatness: 0.8, weight: improve::Limits::LITTLE, ..improve::Limits::NONE };
+    // Neither half is much of a cell: with a higher quality asked for the one that is skewed would stay
+    // The wall is held, or two of its faces would be made one, which also does
+    let done = improve::repair(&mesh, limits, 12, |_| true);
     let volume = |m: &Mesh| m.geometry().cell_volume.iter().sum::<f64>();
     assert_eq!((done.mesh.n_cells(), done.mesh.points.len(), done.mesh.faces.len()), (2, 5, 7));
     assert!(worst(&done.mesh) < 3.5, "{}", worst(&done.mesh));

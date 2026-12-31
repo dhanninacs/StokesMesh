@@ -199,7 +199,7 @@ fn fits(w: &Work, near: &[u32], keep: u32, group: &[u32], to: V3) -> bool {
             Ok(None) => {}
             Ok(Some(faces)) => {
                 let shapes: Vec<(V3, V3)> = faces.iter().map(|f| shape_of(f.iter().map(|p| at(*p)))).collect();
-                let (m, v) = middle_of(shapes.into_iter());
+                let (m, v) = middle_of(shapes.into_iter(), None);
                 left.push((faces, m, v));
             }
         }

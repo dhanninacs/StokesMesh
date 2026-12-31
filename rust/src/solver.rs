@@ -3,6 +3,7 @@
 //! and the quality it reports, each with the place where it is worst.
 
 use crate::fill::par;
+use crate::improve::surface;
 use crate::mesh::*;
 use crate::vec3::*;
 use std::fmt::Write as _;
@@ -20,23 +21,12 @@ struct Face {
     flat: f64,
 }
 
-/// The middle by the areas of the triangles whichever way they look: a solver's, which on a bent face is not checkMesh's.
 fn face(mesh: &Mesh, i: usize) -> Face {
-    let at = |p: &u32| mesh.points[*p as usize];
-    let f = &mesh.faces[i];
-    let hub = mean(f.iter().map(at));
-    let (mut sum, mut whole, mut centre) = ([0.0; 3], 0.0, [0.0; 3]);
-    for k in 0..f.len() {
-        let (a, b) = (at(&f[k]), at(&f[(k + 1) % f.len()]));
-        let part = mul(cross(sub(b, a), sub(hub, a)), 0.5);
-        let size = norm(part);
-        sum = add(sum, part);
-        whole += size;
-        centre = add(centre, mul(add(add(a, b), hub), size / 3.0));
-    }
-    let centre = if whole > 0.0 { mul(centre, 1.0 / whole) } else { hub };
+    let corners = || mesh.faces[i].iter().map(|p| mesh.points[*p as usize]);
+    let (centre, area) = solver_shape_of(corners());
+    let whole = surface(corners);
     // One without any area is counted by checkMesh's own tests
-    Face { centre, area: sum, flat: if whole > 0.0 { norm(sum) / whole } else { 1.0 } }
+    Face { centre, area, flat: if whole > 0.0 { norm(area) / whole } else { 1.0 } }
 }
 
 /// The worst of something, where, and how many are past the limit.
@@ -121,10 +111,10 @@ fn measured(mesh: &Mesh) -> Measured {
     let (nf, inner) = (mesh.faces.len(), mesh.n_internal());
     let faces = par::map(nf, |i| face(mesh, i));
     let cells = mesh.cells();
-    // Middle and volume as checkMesh has them, but from these faces' centres
+    // From these faces' centres and the mean of the points, which is not where checkMesh starts from
     let middle: Vec<(V3, f64)> = par::map(cells.len(), |c| {
         let list = &cells[c];
-        let rough = mean(list.iter().map(|f| faces[f.0 as usize].centre));
+        let rough = mesh.hub(list);
         let (mut v, mut m) = (0.0, [0.0; 3]);
         for (f, out) in list {
             let f = &faces[*f as usize];
@@ -173,6 +163,12 @@ fn measured(mesh: &Mesh) -> Measured {
         [quality, -far / near.max(1e-300), grows]
     });
     Measured { faces, middle, sides, of_cells }
+}
+
+/// A cell's middle and volume, as a solver finds them.
+#[cfg(test)]
+pub fn middle(mesh: &Mesh, c: usize) -> (V3, f64) {
+    measured(mesh).middle[c]
 }
 
 /// The cells with an orthogonal quality under `least` by a solver's centres, or without a volume.

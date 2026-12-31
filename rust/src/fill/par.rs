@@ -1,7 +1,7 @@
 //! The same work for many items, on as many threads as the user allows.
 
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use std::sync::Mutex;
+use std::sync::{Condvar, Mutex};
 
 static THREADS: AtomicUsize = AtomicUsize::new(0);
 
@@ -30,6 +30,66 @@ pub fn threads() -> usize {
     }
 }
 
+/// How many are at work: the one that began and those it has helping it. Several long jobs at the same time share the threads
+/// there are, so that one can go on where another has work for a single one.
+static BUSY: Mutex<isize> = Mutex::new(1);
+static FREE: Condvar = Condvar::new();
+
+/// Wait for a thread's place, or until there is nothing to do any more.
+fn begin(over: impl Fn() -> bool) -> bool {
+    let most = threads() as isize;
+    let mut busy = FREE.wait_while(BUSY.lock().unwrap(), |b| *b >= most && !over()).unwrap();
+    if over() {
+        return false;
+    }
+    *busy += 1;
+    true
+}
+
+fn end() {
+    *BUSY.lock().unwrap() -= 1;
+    FREE.notify_all();
+}
+
+/// Ends its turn also when the work panics, or the others would wait for ever.
+struct Place;
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        end();
+    }
+}
+
+/// While others work for this one it leaves its own place to them.
+fn away<T>(f: impl FnOnce() -> T) -> T {
+    end();
+    let made = f();
+    begin(|| false);
+    made
+}
+
+/// Long jobs side by side, each of them with threads of its own as long as there are any left.
+pub fn abreast<T: Send>(n: usize, f: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    if threads() < 2 || n < 2 {
+        return (0..n).map(f).collect();
+    }
+    away(|| {
+        std::thread::scope(|s| {
+            let f = &f;
+            let all: Vec<_> = (0..n)
+                .map(|i| {
+                    s.spawn(move || {
+                        begin(|| false);
+                        let _place = Place;
+                        f(i)
+                    })
+                })
+                .collect();
+            all.into_iter().map(|t| t.join().unwrap()).collect()
+        })
+    })
+}
+
 /// `f` over the ranges that make up 0..n, the results in the order of the ranges.
 pub fn ranges<T: Send>(n: usize, smallest: usize, f: impl Fn(std::ops::Range<usize>) -> T + Sync) -> Vec<T> {
     pieces(n, n.div_ceil(threads() * 8).max(smallest).max(1), f)
@@ -44,17 +104,28 @@ fn pieces<T: Send>(n: usize, size: usize, f: impl Fn(std::ops::Range<usize>) -> 
     }
     let next = AtomicUsize::new(0);
     let done: Mutex<Vec<(usize, T)>> = Mutex::new(Vec::with_capacity(count));
-    std::thread::scope(|s| {
-        for _ in 0..workers.min(count) {
-            s.spawn(|| loop {
-                let i = next.fetch_add(1, Relaxed);
-                if i >= count {
-                    break;
-                }
-                let made = f(i * size..((i + 1) * size).min(n));
-                done.lock().unwrap().push((i, made));
-            });
+    // Whether there was still one to do
+    let one = || {
+        let i = next.fetch_add(1, Relaxed);
+        if i < count {
+            let made = f(i * size..((i + 1) * size).min(n));
+            done.lock().unwrap().push((i, made));
         }
+        i + 1 < count
+    };
+    away(|| {
+        std::thread::scope(|s| {
+            for _ in 0..workers.min(count) {
+                s.spawn(|| {
+                    while begin(|| next.load(Relaxed) >= count) {
+                        let _place = Place;
+                        if !one() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
     });
     let mut done = done.into_inner().unwrap();
     done.sort_by_key(|x| x.0);
