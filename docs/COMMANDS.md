@@ -266,6 +266,8 @@ stokesmesh fill . --surface even.stl --with poly-hexcore --walls wall,blade --la
 |---|---|---|---|
 | `--with` | tetrahedra \| hexcore \| polyhedra \| poly-hexcore \| hexahedra | tetrahedra | the cells: polyhedra and poly-hexcore are the most accurate at walls and the fewest |
 | `--walls` | a,b | none | solids that are walls; layers grow from these |
+| `--walls-except` | a,b | none | instead of --walls: every solid is a wall but these, the inlets and outlets; with fill-bodies also whole bodies, which get no layers |
+| `--strict` |  | off | stop, and make no mesh, where the layers of a wall would run out beside a solid that goes on just as flat |
 | `--layers` | whole number | 0 | thin cells on the walls |
 | `--first` | length | needed with --layers | height of the first layer |
 | `--ratio` | number | 1.2 | each layer over the one before; above 1.3 costs accuracy |

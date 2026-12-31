@@ -113,7 +113,8 @@ pub fn fill(case: &Path, surface: &Surface, wish: &Wish) -> Result<(Mesh, String
     let grown = grow(surface, wish)?;
     let columns = grown.clone();
     let (Some(layers), Some(limits)) = (&wish.layers, wish.repair) else { return fill_from(&folder, surface, grown, &HashSet::new(), wish, false) };
-    let (mut mesh, mut said) = fill_from(&folder, surface, grown, &HashSet::new(), wish, true)?;
+    let (mut mesh, words) = fill_from(&folder, surface, grown, &HashSet::new(), wish, true)?;
+    let mut said = cut_short(surface, wish, "") + &words;
     // What repairs cannot settle in the layers takes having none there: the whole is made again without them. The best is
     // kept, and what there is stays if that does not work out
     let mut bare = HashSet::new();
@@ -176,6 +177,23 @@ pub fn skewed_layers(mesh: &Mesh, front: &Front) -> (usize, HashSet<u32>) {
         out.extend(own);
     }
     (many, out)
+}
+
+/// Where layers end in the middle of a flat wall, in words. `body` is the one that the surface goes round, if it has a name.
+pub fn cut_short(surface: &Surface, wish: &Wish, body: &str) -> String {
+    let Some(l) = &wish.layers else { return String::new() };
+    let name = |s: u32| &surface.names[s as usize];
+    let full = |s: u32| if body.is_empty() { name(s).clone() } else { format!("{body}/{}", name(s)) };
+    layers::cut_short(surface, l)
+        .into_iter()
+        .map(|(w, o, long)| {
+            format!(
+                "  the layers of {} run out before {}, which goes on just as flat, along {long:.4}: the last cells on the wall \
+                 there are large. Layers on it too, with {} in --walls, keep them small\n",
+                name(w), name(o), full(o)
+            )
+        })
+        .collect()
 }
 
 /// What is left to fill once the layers are there.

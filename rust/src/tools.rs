@@ -125,6 +125,8 @@ pub const TOOLS: &[Tool] = &[
                 "the cells: polyhedra and poly-hexcore are the most accurate at walls and the fewest",
             ),
             knob("--walls", "a,b", "none", "solids that are walls; layers grow from these"),
+            knob("--walls-except", "a,b", "none", "instead of --walls: every solid is a wall but these, the inlets and outlets; with fill-bodies also whole bodies, which get no layers"),
+            knob("--strict", "", "off", "stop, and make no mesh, where the layers of a wall would run out beside a solid that goes on just as flat"),
             knob("--layers", "whole number", "0", "thin cells on the walls"),
             knob("--first", "length", "needed with --layers", "height of the first layer"),
             knob("--ratio", "number", "1.2", "each layer over the one before; above 1.3 costs accuracy"),
