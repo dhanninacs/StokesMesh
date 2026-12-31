@@ -1889,6 +1889,59 @@ fn layers_that_run_out_on_a_flat_wall_are_told_of() {
 }
 
 #[test]
+fn all_solids_are_walls_but_the_ones_named() {
+    let mut s = skin(6);
+    let how = |s: &Surface, body: &str, shared: &[bool], words: &str| {
+        let args = crate::Args::parse(words.split(' ').chain(["--layers", "3", "--first", "0.004"]).map(String::from).collect()).unwrap();
+        crate::how_to_fill(body, s, shared, &args)
+    };
+    let grown = |w: &fill::Wish| w.layers.as_ref().unwrap().walls.iter().map(Option::is_some).collect::<Vec<_>>();
+    let alone = [false; 3];
+    let named = how(&s, "", &alone, "--walls sides").unwrap();
+    let but = how(&s, "", &alone, "--walls-except x0,x1").unwrap();
+    assert_eq!((grown(&but), &but.kinds), (grown(&named), &named.kinds));
+    assert_eq!(but.kinds, ["patch", "patch", "wall"]);
+    // Symmetry planes, bare walls and the sides of a square box have none without being named again
+    let but = how(&s, "", &alone, "--walls-except x0 --symmetry x1").unwrap();
+    assert_eq!((grown(&but), but.kinds[1].as_str()), (vec![false, false, true], "symmetry"));
+    let but = how(&s, "", &alone, "--walls-except x0 --bare x1").unwrap();
+    assert_eq!((grown(&but), but.kinds[1].as_str()), (vec![false, false, true], "wall"));
+    let but = how(&s, "", &alone, "--walls-except x0 --square x1").unwrap();
+    assert_eq!((grown(&but), but.kinds[1].as_str()), (vec![false, false, true], "patch"));
+    // A slip of the pen would put layers on an inlet
+    assert!(how(&s, "", &alone, "--walls-except x0,x9").is_err());
+    assert!(how(&s, "", &alone, "--walls-except x0 --walls sides").is_err());
+    // One of several bodies: a solid of this one, of another one, and a whole body
+    s.names[2] = "water_to_metal".into();
+    let shared = [false, false, true];
+    assert_eq!(grown(&how(&s, "water", &shared, "--walls-except water/x0,metal/x1").unwrap()), [false, true, true]);
+    assert_eq!(grown(&how(&s, "water", &shared, "--walls-except x0,metal").unwrap()), [false, true, true]);
+    let metal = how(&s, "water", &shared, "--walls-except water").unwrap();
+    assert!(metal.layers.is_none());
+    assert_eq!(metal.kinds, ["patch", "patch", "wall"]);
+}
+
+#[test]
+fn strict_stops_where_layers_run_out_on_a_flat_wall() {
+    // Half of each side of the box is another solid
+    let mut s = skin(6);
+    s.names.push("smooth".into());
+    for t in 0..s.triangles.len() {
+        if s.solid[t] == 2 && s.corners(t).iter().map(|p| p[0]).sum::<f64>() > 1.5 {
+            s.solid[t] = 3;
+        }
+    }
+    let how = |words: &str| {
+        let args = crate::Args::parse(words.split(' ').chain(["--layers", "3", "--first", "0.004"]).map(String::from).collect()).unwrap();
+        crate::how_to_fill("", &s, &[false; 4], &args)
+    };
+    assert!(how("--walls sides").is_ok());
+    let said = how("--walls sides --strict").err().unwrap();
+    assert!(said.contains("sides") && said.contains("smooth"), "{said}");
+    assert!(how("--walls-except x0,x1 --strict").is_ok());
+}
+
+#[test]
 fn layers_go_round_sharp_edges() {
     let (s, own) = blade();
     let how = layers::How { count: 5, first: 0.004, total: 0.03 };

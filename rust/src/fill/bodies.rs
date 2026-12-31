@@ -239,6 +239,8 @@ pub struct Order<'a> {
     /// Places with smaller cells, as `Sizes::add` takes them.
     pub finer: Vec<(String, f64)>,
     pub only_surface: bool,
+    /// Names that have to be a body or a solid of one: a slip of the pen here would change the mesh and say nothing.
+    pub known: Vec<&'a str>,
 }
 
 /// Whether a solid of a body is meant: by its name, or by `body/solid` where others have one of that name as well.
@@ -263,6 +265,9 @@ pub fn mesh(case: &Path, order: &Order, wish: impl Fn(&str, &Surface, &[bool]) -
         let (own, other) = (order.names[s.body], s.behind.map(|j| order.names[j]));
         named(own, &s.name, name) || other.is_some_and(|o| named(o, &format!("{o}_to_{own}"), name))
     };
+    if let Some(name) = order.known.iter().find(|n| !order.names.contains(n) && !joined.sheets.iter().any(|s| is(s, n))) {
+        return Err(format!("There is no body or solid {name}"));
+    }
     let mut lengths = order.triangles.on.clone();
     for (name, length) in &order.on {
         let own = joined.sheets.iter().enumerate();

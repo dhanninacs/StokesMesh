@@ -96,6 +96,8 @@ Cells
 From a surface mesh that stays as it is (Gmsh fills the space; it has to be on the PATH)
   fill        <case> --surface a.stl [--with tetrahedra | hexcore | polyhedra | poly-hexcore | hexahedra]
               [--walls a,b] [--symmetry c,d] [--only-surface]   the second writes the surface mesh alone, to look at
+              [--walls-except i,j]          every solid is a wall but these: none is forgotten. fill-bodies takes bodies here too
+              [--strict]                    stop where the layers of a wall would run out on a flat one
               [--bare e,f] [--cover name]   walls without layers; the name for openings that surface-wrap covered
               [--layers n --first h1 [--ratio 1.2 | --thickness t]]   layers on the walls; they run out where they do not fit
               [--layers-on a,b n h1 ratio ...]   other layers on these walls; where two walls meet the fewest go on
@@ -207,8 +209,8 @@ fn words_after(option: &str) -> Option<usize> {
     Some(match option {
         "--box" | "--turn" | "--body" | "--improve" | "--on" | "--finer" | "--sheet" => 2,
         "--layers-on" => 4,
-        "--hold-boundary" | "--ask" | "--yes" | "--join" | "--whole" | "--walls-too" | "--times" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" | "--quads" | "--only-surface" | "--regions-apart" | "--checkmesh-only" | "--outer-only" | "--region" | "--check" | "--dry" | "--ascii" | "--markdown" => 0,
-        "-o" | "--worst" | "--json" | "--walls" | "--square" | "--mesh" | "--outer" | "--room" | "--rows" | "--layers" | "--cell-zone" | "--patch" | "--scale"
+        "--hold-boundary" | "--ask" | "--yes" | "--join" | "--whole" | "--walls-too" | "--times" | "--stop" | "--thin" | "--both-ends" | "--standard-shapes" | "--hex-core" | "--tetrahedra" | "--all-hex" | "--apart" | "--as-made" | "--quads" | "--only-surface" | "--regions-apart" | "--checkmesh-only" | "--outer-only" | "--region" | "--strict" | "--check" | "--dry" | "--ascii" | "--markdown" => 0,
+        "-o" | "--worst" | "--json" | "--walls" | "--walls-except" | "--square" | "--mesh" | "--outer" | "--room" | "--rows" | "--layers" | "--cell-zone" | "--patch" | "--scale"
         | "--about" | "--by" | "--mirror" | "--count" | "--tolerance" | "--thickness" | "--ratio" | "--along"
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
         | "--fluent" | "--solids" | "--cgns" | "--non-orthogonality" | "--skewness" | "--pyramid" | "--orthogonal-quality" | "--volume-ratio" | "--flatness" | "--tries" | "--minutes" | "--passes" | "--around"
@@ -366,6 +368,27 @@ fn how_to_fill(body: &str, surface: &surface::Surface, shared: &[bool], args: &A
     // Walls with layers of their own
     let mut own_layers: Vec<Option<fill::layers::How>> = vec![None; surface.names.len()];
     let mut kinds: Vec<String> = shared.iter().map(|s| if *s { "wall" } else { "patch" }.to_string()).collect();
+    if let Some(not) = args.get("--walls-except") {
+        if args.has("--walls") {
+            return Err("--walls names the walls and --walls-except what is none: give one of the two".into());
+        }
+        let not: Vec<&str> = not.split(',').collect();
+        if body.is_empty() {
+            if let Some(name) = not.iter().find(|n| !surface.names.iter().any(|s| s == *n)) {
+                return Err(format!("--walls-except: there is no solid {name}"));
+            }
+        }
+        // Sides that cannot have layers need not be named again
+        let sides = ["--square", "--same-sides"].into_iter().filter_map(|o| args.get(o)).flat_map(|w| w.split(','));
+        let not: Vec<&str> = not.into_iter().chain(sides).collect();
+        if body.is_empty() || !not.contains(&body) {
+            for (i, solid) in surface.names.iter().enumerate() {
+                if !not.iter().any(|n| fill::bodies::named(body, solid, n)) {
+                    (walls[i], kinds[i]) = (true, "wall".into());
+                }
+            }
+        }
+    }
     for (option, kind, grows) in [("--walls", "wall", true), ("--symmetry", "symmetry", false), ("--bare", "wall", false)] {
         for name in args.get(option).into_iter().flat_map(|w| w.split(',')) {
             let Some(i) = surface.names.iter().position(|n| fill::bodies::named(body, n, name)) else {
@@ -414,11 +437,19 @@ fn how_to_fill(body: &str, surface: &surface::Surface, shared: &[bool], args: &A
         let total = args.get("--thickness").map(|t| number("--thickness", t)).transpose()?;
         every = Some(layers_of(count, first, ratio, total)?);
         if !walls.contains(&true) && body.is_empty() {
-            return Err("--layers needs --walls: the solids they grow from".into());
+            return Err("--layers needs --walls, the solids they grow from, or --walls-except, all but some".into());
         }
     }
     let grows: Vec<Option<fill::layers::How>> =
         own_layers.iter().zip(&walls).map(|(own, wall)| own.or(every.filter(|_| *wall))).collect();
+    if args.has("--walls-except") {
+        let of = |with: bool| {
+            let names: Vec<&str> = surface.names.iter().zip(&grows).filter(|x| x.1.is_some() == with).map(|x| x.0.as_str()).collect();
+            if names.is_empty() { "none".into() } else { names.join(", ") }
+        };
+        let whose = if body.is_empty() { String::new() } else { format!("{body}: ") };
+        println!("{whose}layers on {}; no layers on {}", of(true), of(false));
+    }
     let layers = grows.iter().any(Option::is_some).then(|| {
         let held = shared.iter().zip(&grows).map(|(s, w)| *s && w.is_none()).collect();
         fill::layers::Wish { walls: grows, held }
@@ -438,7 +469,14 @@ fn how_to_fill(body: &str, surface: &surface::Surface, shared: &[bool], args: &A
     let finer = if body.is_empty() { finer(args, surface)? } else { Default::default() };
     let repair = if args.has("--as-made") { None } else { Some(limits(args)?) };
     let gmsh = args.get("--gmsh").unwrap_or("gmsh").into();
-    Ok(fill::Wish { with, layers, quads, gmsh, kinds, shared: shared.to_vec(), core, finer, square, repair, same: None })
+    let wish = fill::Wish { with, layers, quads, gmsh, kinds, shared: shared.to_vec(), core, finer, square, repair, same: None };
+    if args.has("--strict") {
+        let short = fill::cut_short(surface, &wish, body);
+        if !short.is_empty() {
+            return Err(format!("No mesh was made, because of --strict:\n{}", short.trim_end()));
+        }
+    }
+    Ok(wish)
 }
 
 fn layers_of(count: usize, first: f64, ratio: f64, total: Option<f64>) -> Result<fill::layers::How> {
@@ -587,6 +625,7 @@ fn fill_bodies(case: &Path, args: &Args) -> Result<()> {
         finer: args.pairs("--finer").into_iter().map(|(t, l)| Ok((t.to_string(), number("--finer", l)?))).collect::<Result<_>>()?,
         on: args.pairs("--on").into_iter().map(|(n, l)| Ok((n.to_string(), number("--on", l)?))).collect::<Result<_>>()?,
         only_surface: args.has("--only-surface"),
+        known: args.get("--walls-except").into_iter().flat_map(|w| w.split(',')).collect(),
     };
     print!("{}", fill::bodies::mesh(case, &order, |body, shell, shared| how_to_fill(body, shell, shared, args))?);
     Ok(())

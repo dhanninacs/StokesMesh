@@ -25,7 +25,11 @@ in `--symmetry` of type `symmetry`. `--only-surface` writes the surface mesh as 
 - **Layers.** `--layers n --first h1` with `--ratio r` or `--thickness t`. They slide along the solids that are not walls,
   so an inlet does not have to be flat. Where there is no room they get thinner, and in the tip of a wedge they run out.
   Where a wall goes on just as flat as a solid without layers they run out before it, and the last cells on the wall are
-  large: the output says so. Give that solid layers as well, also when the flow slips along it.
+  large: the output says so. Give that solid layers as well, also when the flow slips along it. With `--strict` there is
+  no mesh then but an error, for scripts whose output nobody reads.
+- **All walls but some.** `--walls-except inlet,outlet` in place of `--walls`: every other solid is a wall with layers, so
+  none is forgotten. The output lists which have layers and which have not. Solids of `--symmetry`, `--bare`, `--square`
+  and `--same-sides` have none either and need not be named again.
 - **Cubes.** `--largest` is their size far from the walls, `--growth` how fast they get there, `--rows` how many other cells
   lie between them and the walls.
 - **The surface.** Tetrahedra and `hexcore` have your triangles on the outside, one for one. Polygons have their corners on
@@ -257,7 +261,8 @@ stokesmesh fill-bodies . --regions water,pipe --length 0.01 --with polyhedra --w
 - **How.** The surfaces are joined first, with one sheet where two bodies touch, and made even as one. Every body is filled
   from that.
 - **Layers** grow inside the bodies that have one of the `--walls`, from either side of a shared wall or from both. Beside a
-  shared wall that has none they run out, because its triangles belong to the neighbour too.
+  shared wall that has none they run out, because its triangles belong to the neighbour too. `--walls-except` takes bodies
+  as well: `--walls-except inlet,outlet,metal` gives layers to all walls of the fluids and none to the inside of the metal.
 - **Output.** `constant/<name>/polyMesh` for each, with `mappedWall` between them, and the whole mesh in
   `constant/polyMesh` to look at. `stokesmesh check . --regions-apart` checks that one with the shared walls as walls:
   the angle between a thin layer and the large solid cell behind it means nothing to a solver that couples the two.
