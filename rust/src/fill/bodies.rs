@@ -279,7 +279,9 @@ pub fn mesh(case: &Path, order: &Order, wish: impl Fn(&str, &Surface, &[bool]) -
             return Err(format!("--finer {text}: there is no solid of that name"));
         }
     }
-    let triangles = remesh::Wish { on: lengths, finer: finer.clone(), ..order.triangles.clone() };
+    // Flow meets the walls between bodies; where the bodies were cut off, narrow faces do no harm
+    let across_on = Some(joined.sheets.iter().map(|s| s.behind.is_some()).collect());
+    let triangles = remesh::Wish { on: lengths, across_on, finer: finer.clone(), ..order.triangles.clone() };
     let even = remesh::remesh(&joined.surface, &triangles)?;
     let (even, folds) = skin::unfold(&even);
     joined.surface = even;

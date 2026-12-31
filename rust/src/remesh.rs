@@ -277,6 +277,10 @@ pub struct Wish {
     /// Shorter edges where a curved wall is close to another: how much of the room between them a flat triangle may cut off.
     /// Zero to leave such places alone.
     pub gap: f64,
+    /// At least so many triangles across a narrow face between two kept edges. Zero to leave such faces alone.
+    pub across: f64,
+    /// The solids whose narrow faces count, by number; all of them when there is no list.
+    pub across_on: Option<Vec<bool>>,
     pub passes: usize,
     /// Another length on these solids, by number. A shorter one grows by `growth` times the distance away from them; a
     /// longer one is reached that way too, from the length of the solids beside it.
@@ -415,8 +419,13 @@ fn tight(surface: &Surface, tree: &Tree, bend: &[f64], wish: &Wish) -> Vec<(Surf
             parts = ((long / (2.0 * least)).ceil() as usize).clamp(parts + 1, 256);
         }
     });
+    grouped(found.into_iter().flatten())
+}
+
+/// Places with the lengths wanted there, in groups of about the same length: each a surface of triangles without size.
+fn grouped(found: impl Iterator<Item = (V3, f64)>) -> Vec<(Surface, f64)> {
     let mut groups: BTreeMap<i32, (Surface, f64)> = BTreeMap::new();
-    for (p, l) in found.into_iter().flatten() {
+    for (p, l) in found {
         let (s, least) = groups.entry((l.ln() / 1.2f64.ln()).floor() as i32).or_insert((Surface::default(), l));
         s.triangles.push([s.points.len() as u32; 3]);
         s.solid.push(0);
@@ -424,6 +433,76 @@ fn tight(surface: &Surface, tree: &Tree, bend: &[f64], wish: &Wish) -> Vec<(Surf
         *least = least.min(l);
     }
     groups.into_values().collect()
+}
+
+/// Straight across a face from a place on one of its kept edges to the kept edge on the other side, over all its
+/// triangles: how far, and where that is. None where the face goes on for longer than `most` or the other edge runs
+/// another way, as it does in a corner.
+fn across(w: &Work, (a, b): (u32, u32), first: u32, from: V3, most: f64) -> Option<(f64, V3)> {
+    let at = |p: u32| w.points[p as usize];
+    let normal = |t: u32| unit(w.normal(w.triangles[t as usize]));
+    let (mut t, mut entry, mut p, mut gone) = (first, pair(a, b), from, 0.0);
+    let mut side = unit(sub(at(b), at(a)));
+    let mut way = cross(normal(t), side);
+    let tri = w.triangles[t as usize];
+    let k = tri.iter().position(|x| *x == a)?;
+    if tri[(k + 1) % 3] != b {
+        way = mul(way, -1.0);
+    }
+    // No face has so many triangles in a row over a width as small as this
+    for _ in 0..1000 {
+        let (tri, n) = (w.triangles[t as usize], normal(t));
+        let out = (0..3).map(|i| (tri[i], tri[(i + 1) % 3])).filter(|e| pair(e.0, e.1) != entry).filter_map(|(u, v)| {
+            let m = cross(unit(sub(at(v), at(u))), n);
+            let fast = dot(way, m);
+            (fast > 1e-9).then(|| ((dot(sub(at(u), p), m) / fast).max(0.0), u, v))
+        });
+        let (step, u, v) = out.min_by(|x, y| x.0.total_cmp(&y.0))?;
+        gone += step;
+        p = add(p, mul(way, step));
+        if gone > most {
+            return None;
+        }
+        entry = pair(u, v);
+        if w.kept.contains(&entry) {
+            return (dot(unit(sub(at(v), at(u))), side).abs() > 0.8 && gone > 0.0).then_some((gone, p));
+        }
+        t = w.on_edge(u, v).into_iter().find(|x| *x != t)?;
+        let n = normal(t);
+        way = unit(sub(way, mul(n, dot(way, n))));
+        side = unit(sub(side, mul(n, dot(side, n))));
+    }
+    None
+}
+
+/// Narrow faces between two kept edges, such as the edge of a thin part, and the length that puts `Wish::across`
+/// triangles side by side on them. Nothing else would make them shorter there: such a face is flat, and with one
+/// triangle from edge to edge the flow that meets it has a single value for all of it.
+fn narrow(w: &Work, wish: &Wish) -> Vec<(Surface, f64)> {
+    let kept: Vec<(u32, u32)> = w.kept.iter().copied().collect();
+    let found = par::map(kept.len(), |i| {
+        let (a, b) = kept[i];
+        let (p, q) = (w.points[a as usize], w.points[b as usize]);
+        let mut out = vec![];
+        for t in w.on_edge(a, b) {
+            let solid = w.solid[t as usize];
+            if wish.across_on.as_ref().is_some_and(|on| !on[solid as usize]) {
+                continue;
+            }
+            let length = wish.on.iter().rev().find(|x| x.0 == solid).map_or(wish.length, |x| x.1);
+            let parts = (dist(p, q) / (0.25 * length)).ceil().clamp(1.0, 1e5) as usize;
+            for k in 0..parts {
+                let from = add(p, mul(sub(q, p), (k as f64 + 0.5) / parts as f64));
+                if let Some((wide, to)) = across(w, (a, b), t, from, wish.across * length) {
+                    let l = (wide / wish.across).max(wish.shortest.min(length));
+                    // On both edges and between them: the face may be wider than it is long
+                    out.extend([0.0, 0.5, 1.0].map(|x| (add(from, mul(sub(to, from), x)), l)));
+                }
+            }
+        }
+        out
+    });
+    grouped(found.into_iter().flatten())
 }
 
 fn trees(list: &[(Surface, f64)]) -> Vec<(Tree<'_>, f64)> {
@@ -481,7 +560,10 @@ pub fn remesh(surface: &Surface, wish: &Wish) -> Result<Surface> {
             (only(&|t| surface.solid[t] == *s), *length, beside)
         })
         .collect();
-    let close = if wish.gap > 0.0 { tight(surface, &tree, &bend, wish) } else { vec![] };
+    let mut close = if wish.gap > 0.0 { tight(surface, &tree, &bend, wish) } else { vec![] };
+    if wish.across > 0.0 {
+        close.extend(narrow(&w, wish));
+    }
     let close = trees(&close);
     let near = trees(&shorter);
     let far: Vec<(Tree, f64, Vec<(Tree, f64)>)> = longer.iter().map(|(s, l, b)| (Tree::new(s), *l, trees(b))).collect();

@@ -42,6 +42,7 @@ Every command and option with an example is in [COMMANDS.md](COMMANDS.md), and e
 | A film: a gap far thinner than its walls are wide | `blocks` for that part, with `--first` ([FILLING.md](FILLING.md)); `fill` leaves one flat cell across it |
 | Too coarse in a wake, a jet or a gap | `--finer place size` for both `surface-remesh` and `fill`: a box, ball, cylinder or cone, or `near:` a solid ([FILLING.md](FILLING.md)) |
 | Curves with corners | `--bend 15 --shortest l/5` |
+| Thin parts with square edges in the flow | `--across 3` |
 | A much larger or finer mesh than fits in memory | `multiply` after `decomposePar`: every cell of each piece split in eight, one piece at a time ([SCALING.md](SCALING.md)) |
 | The same body somewhere else | `insert`: its own mesh put into the background at another place or angle |
 | `pair-sides` says the sides do not have the same faces | `--same-sides a,b` for both `surface-remesh` and `fill` ([FILLING.md](FILLING.md)) |
