@@ -312,7 +312,7 @@ pub fn mesh(case: &Path, order: &Order, wish: impl Fn(&str, &Surface, &[bool]) -
         let folder = case.join("constant/fill").join(name);
         let (mesh, words) = fill_from(&folder, &shell, front, &ends, &own, false).map_err(|e| format!("{name}: {e}"))?;
         mesh.write_to(&to)?;
-        Ok(format!("{name}: {} cells\n{words}", mesh.n_cells()))
+        Ok(format!("{name}: {} cells\n{}{words}", mesh.n_cells(), super::cut_short(&shell, &own, name)))
     });
     for words in made {
         said += &words?;

@@ -414,6 +414,24 @@ fn stubs(zone: &Zone, levels: &[Vec<V3>], share: &[f64]) -> BTreeSet<u32> {
     out
 }
 
+/// Walls with layers that go on, just as flat, as a solid without any: the wall, the solid, and how long the line between
+/// them is. The layers cannot slide along such a solid, so they run out before they get there.
+pub fn cut_short(surface: &Surface, wish: &Wish) -> Vec<(u32, u32, f64)> {
+    let mut found: BTreeMap<(u32, u32), f64> = BTreeMap::new();
+    for ((a, b), l) in &surface.edges() {
+        let [s, t] = l[..] else { continue };
+        let (s, t) = (s.0 as usize, t.0 as usize);
+        let on = |t: usize| wish.walls[surface.solid[t] as usize].is_some();
+        if on(s) == on(t) || dot(unit(surface.area(s)), unit(surface.area(t))) < 0.866 {
+            continue;
+        }
+        let (wall, other) = if on(s) { (s, t) } else { (t, s) };
+        *found.entry((surface.solid[wall], surface.solid[other])).or_default() +=
+            dist(surface.points[*a as usize], surface.points[*b as usize]);
+    }
+    found.into_iter().map(|((w, o), long)| (w, o, long)).collect()
+}
+
 /// Without layers the surface is the front itself.
 pub fn none(surface: &Surface) -> Front {
     Front {

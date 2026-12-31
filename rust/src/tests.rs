@@ -1861,6 +1861,34 @@ fn walls_that_meet_may_have_any_number_of_layers() {
 }
 
 #[test]
+fn layers_that_run_out_on_a_flat_wall_are_told_of() {
+    // One side of a box in two halves, and layers on one of them
+    let mut s = skin(6);
+    let side = s.solid[0];
+    let own: Vec<usize> = (0..s.triangles.len()).filter(|t| s.solid[*t] == side).collect();
+    let n = unit(s.area(own[0]));
+    let k = (0..3).find(|k| n[*k].abs() < 0.5).unwrap();
+    let at = |s: &Surface, t: usize| s.corners(t).iter().map(|p| p[k]).sum::<f64>();
+    let half = own.iter().map(|t| at(&s, *t)).sum::<f64>() / own.len() as f64;
+    let new = s.names.len() as u32;
+    s.names.push("smooth".into());
+    for t in own {
+        if at(&s, t) > half {
+            s.solid[t] = new;
+        }
+    }
+    let how = Some(layers::How { count: 3, first: 0.004, total: 0.014 });
+    let wish = |smooth| {
+        let walls = (0..=new).map(|i| if i == side || (i == new && smooth) { how } else { None }).collect();
+        layers::Wish { walls, held: vec![false; new as usize + 1] }
+    };
+    let found = layers::cut_short(&s, &wish(false));
+    assert_eq!(found.iter().map(|f| (f.0, f.1)).collect::<Vec<_>>(), vec![(side, new)]);
+    assert!(found[0].2 > 0.0);
+    assert!(layers::cut_short(&s, &wish(true)).is_empty());
+}
+
+#[test]
 fn layers_go_round_sharp_edges() {
     let (s, own) = blade();
     let how = layers::How { count: 5, first: 0.004, total: 0.03 };

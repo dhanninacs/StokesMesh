@@ -24,6 +24,8 @@ in `--symmetry` of type `symmetry`. `--only-surface` writes the surface mesh as 
 
 - **Layers.** `--layers n --first h1` with `--ratio r` or `--thickness t`. They slide along the solids that are not walls,
   so an inlet does not have to be flat. Where there is no room they get thinner, and in the tip of a wedge they run out.
+  Where a wall goes on just as flat as a solid without layers they run out before it, and the last cells on the wall are
+  large: the output says so. Give that solid layers as well, also when the flow slips along it.
 - **Cubes.** `--largest` is their size far from the walls, `--growth` how fast they get there, `--rows` how many other cells
   lie between them and the walls.
 - **The surface.** Tetrahedra and `hexcore` have your triangles on the outside, one for one. Polygons have their corners on
@@ -262,7 +264,8 @@ stokesmesh fill-bodies . --regions water,pipe --length 0.01 --with polyhedra --w
 - **For Fluent** `stokesmesh export . --fluent mesh.msh` writes the whole mesh as one, with the same points and faces on both sides
   of a shared wall. Every body is a cell zone of its own name, fluid or solid (`--solids a,b` says which, otherwise those called
   solid or metal are). A shared wall keeps its name, and Fluent makes it a coupled wall when it reads the file. A patch on several
-  bodies becomes `patch-body` for each. Fluent takes lengths as metres: scale the mesh there if yours are in something else.
+  bodies becomes `patch-body` for each. Fluent takes lengths as metres: scale the mesh there if yours are in something else,
+  with `/mesh/scale 0.001 0.001 0.001` for mm, and look at the extents in `/mesh/check`.
 
 ## The mesh check
 
