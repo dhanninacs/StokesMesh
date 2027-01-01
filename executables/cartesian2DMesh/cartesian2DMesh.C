@@ -31,6 +31,7 @@ Description
 
 #include "argList.H"
 #include "cartesian2DMeshGenerator.H"
+#include "quietThreads.H"
 
 using namespace Foam;
 
@@ -40,6 +41,8 @@ using namespace Foam;
 
 int main(int argc, char *argv[])
 {
+    quietThreads(argv);
+
 #   include "setRootCase.H"
 #   include "createTime.H"
 

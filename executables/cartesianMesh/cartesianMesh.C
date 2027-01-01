@@ -33,6 +33,7 @@ Description
 #include "cartesianMeshGenerator.H"
 
 #include "meshReport.H"
+#include "quietThreads.H"
 
 using namespace Foam;
 
@@ -42,6 +43,8 @@ using namespace Foam;
 
 int main(int argc, char *argv[])
 {
+    quietThreads(argv);
+
 #   include "setRootCase.H"
 #   include "createTime.H"
 

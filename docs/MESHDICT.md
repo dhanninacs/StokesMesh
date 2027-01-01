@@ -139,7 +139,10 @@ The steps are `templateGeneration`, `surfaceTopology`, `surfaceProjection`, `pat
 ## The programs
 
 All take `-case <folder>` and, on several processes, `-parallel`. Threads are set by `OMP_NUM_THREADS`; without it they use
-all cores.
+all cores. The same number of threads gives the same mesh every time; another number gives another mesh, as good.
+
+On Linux, threads that wait for the others sleep, so a mesh is not held up by other programs on the computer. To let them
+spin instead, set `OMP_WAIT_POLICY=active`.
 
 | Program | What it does |
 |---|---|

@@ -39,6 +39,11 @@ jobs:
           python3 tests/make_parts.py parts
           python3 tests/run_parts.py parts work --against tests/expected.json --json results.json
         shell: bash
+      - name: Mesh again and again with the threads held back at random
+        run: |
+          source /opt/openfoam14/etc/bashrc
+          python3 tests/run_repeat.py parts repeat
+        shell: bash
       - name: Mesh over MPI
         run: |
           source /opt/openfoam14/etc/bashrc

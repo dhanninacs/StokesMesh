@@ -37,6 +37,13 @@ that passed `checkMesh` no longer does or its size changed by more than 15 %. `-
 layer, the cells across a gap, the volume of a swept body.
 
 ```bash
+python3 tests/run_repeat.py parts repeat
+```
+
+`run_repeat.py` meshes a part several times while `delays.c` holds random threads back, as another program on the same
+computer would. It fails when two of the meshes differ, or when a mesher's waiting threads keep the processor busy.
+
+```bash
 python3 tests/run_parallel.py parts parallel
 ```
 

@@ -33,6 +33,7 @@ Description
 #include "meshOptimizer.H"
 #include "boundaryLayers.H"
 #include "refineBoundaryLayers.H"
+#include "quietThreads.H"
 
 using namespace Foam;
 
@@ -116,6 +117,8 @@ void layerRefinement(polyMeshGen& mesh, const dictionary& meshDict)
 
 int main(int argc, char *argv[])
 {
+    quietThreads(argv);
+
     argList::validOptions.insert("2DLayers", "bool");
 
 #   include "setRootCase.H"
