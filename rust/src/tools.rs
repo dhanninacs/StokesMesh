@@ -39,6 +39,7 @@ const TRIES: Knob = knob("--tries", "whole number", "none", "while cells miss wh
 const MINUTES: Knob = knob("--minutes", "number", "2", "the longest one such round may take; it stops with what it has by then");
 const AS_MADE: Knob = knob("--as-made", "", "off", "leave the repairs out");
 const GMSH: Knob = knob("--gmsh", "program", "gmsh", "where Gmsh is, if not on the PATH or in a folder gmsh beside this program");
+const FILLER: Knob = knob("--filler", "way", "automatic", "what makes the tetrahedra: gmsh, own (needs no Gmsh), or automatic: Gmsh, and our own where it is missing or fails");
 const ABOUT: Knob = knob("--about", "x,y,z", "0,0,0", "the point that stays where it is");
 const TURN: Knob = knob("--turn", "axis degrees", "not turned", "turned about this axis, 0,0,1 say, through --about");
 const ONLY_IN: Knob = knob("--box", "low high", "everywhere", "only what has its middle in the box between these two corners");
@@ -155,6 +156,7 @@ pub const TOOLS: &[Tool] = &[
             JUMP,
             WOUND,
             PYRAMID,
+            FILLER,
             GMSH,
         ],
     },
@@ -178,6 +180,7 @@ pub const TOOLS: &[Tool] = &[
             JUMP,
             WOUND,
             PYRAMID,
+            FILLER,
             GMSH,
         ],
     },

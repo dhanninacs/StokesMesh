@@ -9,6 +9,7 @@ pub mod layers;
 pub mod own;
 pub mod par;
 pub mod ring;
+pub mod space;
 pub mod tets;
 
 use crate::improve::sides::join_halves;
@@ -41,6 +42,7 @@ pub struct Wish {
     /// Pairs of triangles that make a square carry hexahedra where there are layers.
     pub quads: bool,
     pub gmsh: String,
+    pub filler: space::Filler,
     /// The type each solid's patch gets.
     pub kinds: Vec<String>,
     /// Solids another body is filled from as well: their faces have to come out the same from both sides.
@@ -268,7 +270,7 @@ fn fill_from(folder: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>
         lap = Instant::now();
     };
     let cubes = matches!(wish.with, With::Hexcore | With::PolyHexcore);
-    // Where Gmsh cannot fill the space round the cubes, they get more room, and then there are none
+    // Where nothing can fill the space round the cubes, they get more room, and then there are none
     let more = [Some(wish.core.rows), Some(wish.core.rows + 1.5)];
     let mut square = if cubes { square_box(surface, wish)? } else { None };
     let longest = surface.triangles.iter().flat_map(|t| [0, 1, 2].map(|k| (t[k], t[(k + 1) % 3])));
@@ -337,18 +339,15 @@ fn fill_from(folder: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>
                 time(&mut said, "ground");
             }
         }
-        let (shells, volumes) = volumes(&front)?;
         let mut points = front.points.clone();
         let nudge = core.as_ref().map_or(&[][..], |c| &c.nudge);
-        let made = gmsh::fill(folder, &wish.gmsh, &mut points, &shells, &volumes, nudge, sizes.as_deref());
+        let made = space::fill(folder, (wish.filler, &wish.gmsh), &mut points, &front, nudge, &wish.finer, sizes.as_deref());
         time(&mut said, "filling");
-        // Which way round a cell is depends on where Gmsh had its corners
-        let mut seen = points.clone();
-        for (p, by) in nudge {
-            seen[*p as usize] = add(seen[*p as usize], *by);
-        }
-        match made.and_then(|made| Tets::new(&seen, made, &front.triangles)) {
-            Ok(tets) => break (tets, front, core, points),
+        match made {
+            Ok((tets, told)) => {
+                said += &told;
+                break (tets, front, core, points);
+            }
             Err(e) if tries.len() == 0 => return Err(e),
             Err(e) => said += &format!("  {e}; trying again with {}\n", if tries.len() == 1 { "no cubes" } else { "other cubes" }),
         }

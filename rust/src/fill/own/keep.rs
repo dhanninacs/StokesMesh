@@ -52,8 +52,8 @@ struct Side {
     cell: u32,
 }
 
-/// The cells inside `shell`, with all of its triangles among their faces. New points are added to `at`.
-pub fn inside(at: &mut Vec<P>, cells: &[[u32; 4]], shell: &[[u32; 3]], within: impl Fn([u32; 4]) -> bool + Sync) -> Result<Vec<[u32; 4]>> {
+/// The cells inside `shell`, with all of its triangles among their faces. New points are added to `at`, which lie on `grid`.
+pub fn inside(grid: &Grid, at: &mut Vec<P>, cells: &[[u32; 4]], shell: &[[u32; 3]], within: impl Fn([u32; 4]) -> bool + Sync) -> Result<Vec<[u32; 4]>> {
     let near = neighbours(cells)?;
     let mut number: HashMap<[u32; 3], u32> = HashMap::with_capacity(shell.len());
     for (i, t) in shell.iter().enumerate() {
@@ -132,7 +132,7 @@ pub fn inside(at: &mut Vec<P>, cells: &[[u32; 4]], shell: &[[u32; 3]], within: i
             [0, 0] => within(cells[c]),
             [_, 0] => false,
             [0, _] => true,
-            _ => return Err("the surface does not divide inside from outside".into()),
+            _ => return Err("one piece of the surface lies inside another and faces the same way; see surface-orient".into()),
         };
         part.iter().for_each(|c| keeps[*c as usize] = is);
     }
@@ -155,7 +155,7 @@ pub fn inside(at: &mut Vec<P>, cells: &[[u32; 4]], shell: &[[u32; 3]], within: i
         if sides.is_empty() {
             break;
         }
-        let pockets = apart(&sides);
+        let pockets = apart(&sides, at);
         let old: &Vec<P> = at;
         let done = par::map_each(pockets.len(), |i| {
             let faces: Vec<[u32; 3]> = pockets[i].iter().map(|s| s.corners).collect();
@@ -171,8 +171,8 @@ pub fn inside(at: &mut Vec<P>, cells: &[[u32; 4]], shell: &[[u32; 3]], within: i
                     fresh.extend(pocket.iter().map(|s| [s.corners[0], s.corners[2], s.corners[1], new]));
                 }
                 Filled::No if turn == LARGER => {
-                    let p = at[pocket[0].corners[0] as usize];
-                    return Err(format!("no way found to fill what is round {p:?}"));
+                    let p = grid.back(at[pocket[0].corners[0] as usize].map(|x| x as f64));
+                    return Err(format!("no way found to fill what is round ({:.6} {:.6} {:.6})", p[0], p[1], p[2]));
                 }
                 Filled::No => {
                     // The cells round it go as well
@@ -229,8 +229,10 @@ pub fn inside(at: &mut Vec<P>, cells: &[[u32; 4]], shell: &[[u32; 3]], within: i
     Ok(out)
 }
 
-/// Faces that share edges belong together.
-fn apart(sides: &[Side]) -> Vec<Vec<Side>> {
+/// The pockets one by one. Two faces that meet in an edge belong to the same one if what lies between them is open, so
+/// pockets that only touch in an edge are two.
+fn apart(sides: &[Side], at: &[P]) -> Vec<Vec<Side>> {
+    use crate::vec3::*;
     let mut up: Vec<u32> = (0..sides.len() as u32).collect();
     fn top(up: &mut [u32], mut i: u32) -> u32 {
         while up[i as usize] != i {
@@ -239,18 +241,48 @@ fn apart(sides: &[Side]) -> Vec<Vec<Side>> {
         }
         i
     }
-    let mut edges: Vec<(u32, u32, u32)> = vec![];
+    // The ends, whether the face has them the other way round, the face and its third corner
+    let mut edges: Vec<(u32, u32, bool, u32, u32)> = vec![];
     for (i, s) in sides.iter().enumerate() {
         for k in 0..3 {
-            let (a, b) = (s.corners[k], s.corners[(k + 1) % 3]);
-            edges.push((a.min(b), a.max(b), i as u32));
+            let (a, b, c) = (s.corners[k], s.corners[(k + 1) % 3], s.corners[(k + 2) % 3]);
+            edges.push((a.min(b), a.max(b), a > b, i as u32, c));
         }
     }
     edges.sort_unstable();
     for list in edges.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
-        for e in &list[1..] {
-            let (a, b) = (top(&mut up, list[0].2), top(&mut up, e.2));
+        let mut join = |i: u32, j: u32| {
+            let (a, b) = (top(&mut up, i), top(&mut up, j));
             up[a.max(b) as usize] = a.min(b);
+        };
+        if list.len() == 2 {
+            join(list[0].3, list[1].3);
+            continue;
+        }
+        // Round the edge: each face that has it backwards opens a space that the next one closes
+        let from = at[list[0].0 as usize];
+        let to = |p: u32| [0, 1, 2].map(|k| (at[p as usize][k] - from[k]) as f64);
+        let axis = unit(to(list[0].1));
+        let flat = |p: u32| {
+            let d = to(p);
+            unit(sub(d, mul(axis, dot(d, axis))))
+        };
+        let first = flat(list[0].4);
+        let second = cross(axis, first);
+        let mut round: Vec<(f64, bool, u32)> = list
+            .iter()
+            .map(|e| {
+                let d = flat(e.4);
+                (dot(d, second).atan2(dot(d, first)), e.2, e.3)
+            })
+            .collect();
+        round.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.2.cmp(&b.2)));
+        for (i, f) in round.iter().enumerate() {
+            let next = round[(i + 1) % round.len()];
+            // Two of a kind are too close to call
+            if f.1 || !next.1 {
+                join(f.2, next.2);
+            }
         }
     }
     let mut parts: std::collections::BTreeMap<u32, Vec<Side>> = Default::default();

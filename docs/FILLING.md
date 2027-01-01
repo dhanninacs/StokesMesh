@@ -10,8 +10,7 @@ stokesmesh fill . --surface surface.stl --with poly-hexcore --walls wall,blade -
 checkMesh
 ```
 
-It needs [Gmsh](https://gmsh.info) 4.12 or later on the PATH (`apt install gmsh`), or in a folder `gmsh` further up from
-`stokesmesh` itself, where FoamWin has it. It runs as a program of its own. Solids of the STL become patches. Those in `--walls` are of type `wall`, those
+Solids of the STL become patches. Those in `--walls` are of type `wall`, those
 in `--symmetry` of type `symmetry`. `--only-surface` writes the surface mesh as a mesh of one cell, to look at in ParaView.
 
 | `--with` | Cells |
@@ -41,6 +40,30 @@ in `--symmetry` of type `symmetry`. `--only-surface` writes the surface mesh as 
   Of polyhedra, a cell that others went into and that then fails the mesh check is cut in two again, along edges it has.
   Where faces of the layers stay too skewed, at thin edges mostly, there are no layers at those few points and the whole is
   filled again, up to three times. The log says so, and the best mesh is kept.
+
+## What makes the tetrahedra
+
+The space between the layers, or the cubes, and the surface is filled with tetrahedra, from which the polyhedra are made as
+well. `--filler` says by what:
+
+| `--filler` | |
+|---|---|
+| `automatic` | [Gmsh](https://gmsh.info), and our own way where Gmsh is missing or fails. The log says when |
+| `gmsh` | Gmsh alone, 4.12 or later: on the PATH (`apt install gmsh`), or in a folder `gmsh` further up from `stokesmesh` itself, where FoamWin has it. It runs as a program of its own |
+| `own` | our own way, without Gmsh |
+
+Both leave your triangles as they are. Our own decides every question of which side a point is on in whole numbers, without
+rounding, and the cells have to add up exactly to the space they fill; if they do not there is an error and no mesh. It uses
+all cores, and the mesh is the same for any number of them. It is meant for a surface mesh, with even triangles: the long
+slivers of a raw STL file are for `surface-remesh` first. A box that cubes go up to (`--square`) and that the body stands on
+still needs Gmsh for the ground; without it the cubes stop short of the sides.
+
+How it works: points inside on a graded lattice (Labelle and Shewchuk, *Isosurface stuffing*, 2007), Delaunay tetrahedra in
+blocks side by side (Bowyer 1981; Watson 1981; Funke and Sanders, *Parallel d-D Delaunay triangulations*, 2017) with ties
+broken as by Devillers and Teillaud (*Perturbations for Delaunay and weighted Delaunay 3D triangulations*, 2011), the triangles
+that are not among them put back by filling the small pockets round them anew (Liu, Chen and Chen, *Small polyhedron
+reconnection*, 2007; Marot, Verhetsel and Remacle, *Reviving the search for optimal tetrahedralizations*, 2019), and the worst
+cells made better one by one (Freitag and Ollivier-Gooch, 1997; Klingner and Shewchuk, 2007).
 
 ## Quality targets
 

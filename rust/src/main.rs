@@ -109,7 +109,7 @@ From a surface mesh that stays as it is (Gmsh fills the space; it has to be on t
                                                 them. Give it to surface-remesh first
               [--square g,h]                these make a box square to the axes round it all, which cubes fill right
                                                 up to its sides: fewer and squarer cells in a large open flow
-              [--cores n] [--gmsh program] [--as-made]   all cores unless told; --as-made leaves out the repairs
+              [--cores n] [--filler automatic|gmsh|own] [--gmsh program] [--as-made]   all cores unless told; --as-made leaves out the repairs
                                                 make a.stl with surface-remesh and look at it with surface-check first
   fill-bodies <case> --regions a,b,c --length l [--on solid length ...] [the options of surface-remesh and of fill]
                                                 several bodies that touch, from constant/geometry/body_<name>.stl with solids
@@ -216,7 +216,7 @@ fn words_after(option: &str) -> Option<usize> {
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
         | "--fluent" | "--solids" | "--cgns" | "--non-orthogonality" | "--skewness" | "--pyramid" | "--orthogonal-quality" | "--volume-ratio" | "--flatness" | "--tries" | "--minutes" | "--passes" | "--around"
         | "--hold" | "--within" | "--wall" | "--regions" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--across" | "--clearance" | "--radius" | "--to" | "--first" | "--zones" | "--most" | "--symmetry" | "--cores" | "--mark" | "--flat" | "--weights" | "--rounds" | "--small" | "--same-sides"
-        | "--with" | "--bare" | "--cover" | "--gmsh" | "--growth" | "--largest" | "--near" | "--merge" | "--holes" | "--pieces" | "--levels" | "--labels" => 1,
+        | "--with" | "--filler" | "--bare" | "--cover" | "--gmsh" | "--growth" | "--largest" | "--near" | "--merge" | "--holes" | "--pieces" | "--levels" | "--labels" => 1,
         _ => return None,
     })
 }
@@ -470,7 +470,8 @@ fn how_to_fill(body: &str, surface: &surface::Surface, shared: &[bool], args: &A
     let finer = if body.is_empty() { finer(args, surface)? } else { Default::default() };
     let repair = if args.has("--as-made") { None } else { Some(limits(args)?) };
     let gmsh = args.get("--gmsh").unwrap_or("gmsh").into();
-    let wish = fill::Wish { with, layers, quads, gmsh, kinds, shared: shared.to_vec(), core, finer, square, repair, same: None };
+    let filler = fill::space::Filler::named(args.get("--filler"))?;
+    let wish = fill::Wish { with, layers, quads, gmsh, filler, kinds, shared: shared.to_vec(), core, finer, square, repair, same: None };
     if args.has("--strict") {
         let short = fill::cut_short(surface, &wish, body);
         if !short.is_empty() {
@@ -1032,6 +1033,7 @@ fn run() -> Result<()> {
                 zone: args.get("--zone"),
                 room: args.number("--room", 1.0)?.max(0.3),
                 gmsh: args.get("--gmsh").unwrap_or("gmsh"),
+                filler: fill::space::Filler::named(args.get("--filler"))?,
             };
             let (new, said) = insert::insert(&at, &mesh, &body, &wish)?;
             print!("{said}");

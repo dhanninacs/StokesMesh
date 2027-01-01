@@ -8,6 +8,8 @@ use crate::vec3::*;
 
 /// The finest cubes are this many halvings of the whole.
 const DEEPEST: u32 = 20;
+/// A cube's side for edges of length one: those of the lattice are 1 and 0.87 of it, and there are more of the short.
+const CUBE: f64 = 1.1;
 /// No point nearer to the surface than this share of the edges there: a little less than the height of an even one.
 const NEAR: f64 = 0.64;
 
@@ -37,7 +39,12 @@ pub fn edges(surface: &Surface) -> Vec<f64> {
 
 pub fn points(surface: &Surface, tree: &Tree, sizes: &Sizes) -> Vec<V3> {
     let (low, high) = bounds(surface.triangles.iter().flatten().map(|p| surface.points[*p as usize]));
-    let whole = 1.0001 * (0..3).map(|k| high[k] - low[k]).fold(0.0, f64::max);
+    let long = 1.0001 * (0..3).map(|k| high[k] - low[k]).fold(0.0, f64::max);
+    // Halved a number of times it is right for the surface's usual edges
+    let mut usual: Vec<f64> = surface.triangles.iter().map(|t| sizes.at[t[0] as usize]).collect();
+    let middle = usual.len() / 2;
+    let usual = CUBE * *usual.select_nth_unstable_by(middle, f64::total_cmp).1;
+    let whole = usual * 2f64.powi((long / usual).log2().ceil() as i32);
     let start = [0, 1, 2].map(|k| 0.5 * (low[k] + high[k] - whole));
     let place = |p: [u32; 3], unit: f64| [0, 1, 2].map(|k| start[k] + unit * p[k] as f64);
     // The nearest of the surface, how long its edges are and how far it is
@@ -64,7 +71,7 @@ pub fn points(surface: &Surface, tree: &Tree, sizes: &Sizes) -> Vec<V3> {
             }
             let size = (long + sizes.growth * (away - round).max(0.0)).min(sizes.most).min((sizes.finer)(middle, round));
             let half = |j: u32| [at[0] * 2 + (j & 1), at[1] * 2 + (j >> 1 & 1), at[2] * 2 + (j >> 2)];
-            if side > 1.5 * size && level + 1 < DEEPEST {
+            if side > 1.4 * CUBE * size && level + 1 < DEEPEST {
                 return ((0..8).map(|j| (half(j), inside)).collect(), vec![]);
             }
             let mut out: Vec<([u32; 3], bool)> = (0..8u32).map(|j| ([at[0] + (j & 1), at[1] + (j >> 1 & 1), at[2] + (j >> 2)].map(|x| x * up), inside)).collect();
