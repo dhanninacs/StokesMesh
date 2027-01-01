@@ -62,7 +62,6 @@ void meshSurfaceMapper::preMapVertices
     const vectorField& faceCentres = surfaceEngine_.faceCentres();
     const VRWGraph& pointFaces = surfaceEngine_.pointFaces();
     const VRWGraph& pointInFace = surfaceEngine_.pointInFaces();
-    const labelList& bp = surfaceEngine_.bp();
     const faceList::subList& bFaces = surfaceEngine_.boundaryFaces();
 
     const triSurf& surf = meshOctree_.surface();
@@ -89,7 +88,7 @@ void meshSurfaceMapper::preMapVertices
     for(label iterI=0;iterI<nIterations;++iterI)
     {
         //- find patches in the vicinity of a boundary face
-        List<DynList<label> > boundaryPointPatches(boundaryPoints.size());
+        labelList nearestPatch(bFaces.size(), -1);
         # ifdef USE_OMP
         # pragma omp parallel for schedule(dynamic, 50)
         # endif
@@ -139,9 +138,25 @@ void meshSurfaceMapper::preMapVertices
                 }
             }
 
-            if( bestPatch >= 0 )
-                forAll(bf, pI)
-                    boundaryPointPatches[bp[bf[pI]]].appendIfNotIn(bestPatch);
+            nearestPatch[bfI] = bestPatch;
+        }
+
+        //- every point gathers the patches of its own faces. Faces must not
+        //- hand them out: two faces of a point can be at different threads,
+        //- and the mesh then depends on which of them comes first
+        List<DynList<label> > boundaryPointPatches(boundaryPoints.size());
+        # ifdef USE_OMP
+        # pragma omp parallel for schedule(dynamic, 50)
+        # endif
+        forAll(pointFaces, bpI)
+        {
+            forAllRow(pointFaces, bpI, pfI)
+            {
+                const label patchI = nearestPatch[pointFaces(bpI, pfI)];
+
+                if( patchI >= 0 )
+                    boundaryPointPatches[bpI].appendIfNotIn(patchI);
+            }
         }
 
         //- use the shrinking laplace first
