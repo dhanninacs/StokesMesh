@@ -655,7 +655,11 @@ pub fn grow_without(surface: &Surface, wish: &Wish, same: Option<(u32, u32)>, ba
                     let q = zone.triangles[*t as usize].map(|c| wall[c as usize]);
                     [[dist(q[0], q[1]), 0.0, 0.0], [dist(q[1], q[2]), 0.0, 0.0], [dist(q[2], q[0]), 0.0, 0.0]]
                 }))[0];
-                let room = if on(t as usize) { (0.5 * (gap - 0.5 * length)).min(0.35 * gap) } else { gap - 0.5 * length };
+                let room = if on(t as usize) { (0.5 * (gap - 0.5 * length)).min(0.35 * gap) } else {
+                    // Some room in any case: in an even slot the lengths of the triangles alone would say here yes and
+                    // there no, and a wall point without layers among others with ten is a cell of fifty faces
+                    (gap - 0.5 * length).max(if gap > 0.25 * length { 0.35 * gap } else { 0.0 })
+                };
                 let share = room.max(0.0) * least / total[c];
                 if share < 0.05 { 0.0 } else { share.min(1.0) }
             }

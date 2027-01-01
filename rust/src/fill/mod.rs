@@ -375,6 +375,9 @@ fn fill_from(folder: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>
             *said += &format!("  {} cells joined with a neighbour or divided\n", done.changed);
         }
     };
+    // Now, and not with the rest at the end: repairs can take most of the time, and nothing else shows that it goes on
+    let body = folder.file_name().filter(|n| *n != "fill").map_or(String::new(), |n| format!("{}: ", n.to_string_lossy()));
+    let begin = |mesh: &Mesh| println!("{body}{} cells after {:.1} s, now the repairs", mesh.n_cells(), start.elapsed().as_secs_f64());
     if matches!(wish.with, With::Polyhedra | With::PolyHexcore) {
         let (may, above) = may_be_plain(&front, points.len(), wish);
         let (old, mut plain) = (points.len(), vec![false; points.len()]);
@@ -391,6 +394,7 @@ fn fill_from(folder: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>
             said += &format!("  {halves} faces joined with their other half\n");
             time(&mut said, "putting together");
             let Some(limits) = wish.repair else { break mesh };
+            begin(&mesh);
             // Polyhedra have small faces that are as they should be
             let mut done = repair(&mesh, Limits { pyramid: 1e-3 * limits.pyramid, once, ..limits }, 12, held);
             if done.changed > 0 {
@@ -429,6 +433,7 @@ fn fill_from(folder: &Path, surface: &Surface, grown: Front, cut: &HashSet<Edge>
     time(&mut said, "putting together");
     let mesh = match wish.repair {
         Some(limits) => {
+            begin(&mesh);
             let mut done = improve(&mesh, limits, 12, held);
             let mut renewed = 0;
             if let Some((mesh, many)) = renew_flat(&done.mesh, limits) {
