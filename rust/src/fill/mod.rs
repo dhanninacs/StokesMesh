@@ -6,6 +6,7 @@ pub mod core;
 pub mod dual;
 pub mod gmsh;
 pub mod layers;
+pub mod own;
 pub mod par;
 pub mod ring;
 pub mod tets;
