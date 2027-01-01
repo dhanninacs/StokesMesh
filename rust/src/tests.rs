@@ -2457,3 +2457,58 @@ fn a_cell_far_to_the_side_of_its_face_is_cut_in_two() {
     assert!((volume(&done.mesh) - volume(&mesh)).abs() < 1e-9 * volume(&mesh));
     assert!(done.stuck.is_empty() && done.folded == 0);
 }
+
+/// Every other triangle of two touching blocks is written the wrong way round: no fold, and the same mesh as without.
+#[test]
+fn bodies_with_mixed_up_triangles_are_filled() {
+    let case = std::env::temp_dir().join(format!("stokesmesh-mixed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&case);
+    std::fs::create_dir_all(case.join("constant/geometry")).unwrap();
+    let block = |up: f64, wall: &str| {
+        let mut s = skin(4);
+        s.names = vec!["sides".into(), wall.into()];
+        for t in 0..s.triangles.len() {
+            let z = mean(s.corners(t))[2];
+            s.solid[t] = u32::from((z - (1.0 - up)).abs() < 1e-9);
+        }
+        s.points.iter_mut().for_each(|p| p[2] += up);
+        s
+    };
+    let bodies = [("low", block(0.0, "low_to_high")), ("high", block(1.0, "high_to_low"))];
+    for (name, body) in &bodies {
+        let mut mixed = body.clone();
+        for t in (0..mixed.triangles.len()).step_by(2) {
+            mixed.triangles[t].swap(1, 2);
+        }
+        assert!(surface::check(&mixed).turned_edges > 0);
+        assert_eq!(crate::skin::folds(&mixed).len(), 0, "{name}");
+        assert!(fill::closed(&mixed).unwrap_err().contains("different ways"));
+        mixed.write(&case.join(format!("constant/geometry/body_{name}.stl"))).unwrap();
+    }
+    let order = |names: Vec<&'static str>| fill::bodies::Order {
+        names,
+        triangles: crate::remesh::Wish {
+            length: 0.25, angle: 30.0, turn: 0.0, shortest: 0.025, gap: 0.25, across: 0.0, across_on: None, passes: 2, on: vec![],
+            growth: 0.3, finer: Default::default(), same: None,
+        },
+        on: vec![],
+        finer: vec![],
+        only_surface: true,
+        known: vec![],
+    };
+    let wish = |_: &str, s: &Surface, _: &[bool]| Ok(fill::Wish {
+        with: fill::With::Tetrahedra, layers: None, quads: false, gmsh: "gmsh".into(), filler: fill::space::Filler::Own,
+        kinds: vec!["wall".into(); s.names.len()], shared: vec![false; s.names.len()],
+        core: fill::core::Wish { largest: 0.25, growth: 0.3, rows: 1.0 }, finer: Default::default(), square: vec![], repair: None, same: None,
+    });
+    let said = fill::bodies::mesh(&case, &order(vec!["low", "high"]), wish).unwrap();
+    assert!(said.contains("low: ") && said.contains("turned round") && !said.contains("folded"), "{said}");
+    // A hole is said with the name of its body
+    let mut torn = bodies[1].1.clone();
+    torn.triangles.pop();
+    torn.solid.pop();
+    torn.write(&case.join("constant/geometry/body_high.stl")).unwrap();
+    let why = fill::bodies::mesh(&case, &order(vec!["low", "high"]), wish).unwrap_err();
+    assert!(why.contains("high is not closed"), "{why}");
+    std::fs::remove_dir_all(&case).unwrap();
+}

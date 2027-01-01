@@ -8,14 +8,16 @@ use std::collections::{BTreeMap, BTreeSet};
 /// Two triangles at an edge with less than six degrees between them: no volume mesh gets in there.
 const FOLD: f64 = -0.995;
 
+/// It goes by where they lie, not by which way each of them faces: two that face different ways in a flat wall are no fold.
 pub fn folds(surface: &Surface) -> Vec<(u32, u32)> {
     surface
         .sides()
         .chunk_by(same_edge)
         .filter_map(|l| match l[..] {
-            [(_, _, s, _), (_, _, t, _)] => {
+            [(_, _, s, x), (_, _, t, y)] => {
                 let n = [s, t].map(|t| unit(surface.area(t as usize)));
-                (dot(n[0], n[1]) < FOLD).then_some((s, t))
+                let turn = if x == y { -1.0 } else { 1.0 };
+                (turn * dot(n[0], n[1]) < FOLD).then_some((s, t))
             }
             _ => None,
         })

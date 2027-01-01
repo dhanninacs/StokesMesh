@@ -199,12 +199,26 @@ pub fn cut_short(surface: &Surface, wish: &Wish, body: &str) -> String {
         .collect()
 }
 
-/// What is left to fill once the layers are there.
-pub fn grow(surface: &Surface, wish: &Wish) -> Result<Front> {
-    let open = surface.sides().chunk_by(same_edge).filter(|e| e.len() == 1).count();
+/// Whether every edge has a triangle on both sides that faces the same way, or why there is nothing to fill.
+pub fn closed(surface: &Surface) -> Result<()> {
+    let sides = surface.sides();
+    let (mut open, mut turned) = (0, 0);
+    for e in sides.chunk_by(same_edge) {
+        open += usize::from(e.len() == 1);
+        turned += usize::from(e.len() == 2 && e[0].3 == e[1].3);
+    }
     if open > 0 {
         return Err(format!("The surface mesh is not closed: {open} open edges. See surface-check and surface-wrap"));
     }
+    if turned > 0 {
+        return Err(format!("Neighbouring triangles of the surface mesh face different ways at {turned} edges. surface-orient turns them"));
+    }
+    Ok(())
+}
+
+/// What is left to fill once the layers are there.
+pub fn grow(surface: &Surface, wish: &Wish) -> Result<Front> {
+    closed(surface)?;
     for (what, list) in [("pass through", crossing(surface)), ("lie folded onto", folds(surface))] {
         if let Some((t, _)) = list.first() {
             let p = mean(surface.corners(*t as usize));
