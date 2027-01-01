@@ -255,9 +255,16 @@ pub fn mesh(case: &Path, order: &Order, wish: impl Fn(&str, &Surface, &[bool]) -
         return Err("Sharing walls takes two bodies or more".into());
     }
     let mut bodies = vec![];
+    let mut turned = String::new();
     for name in &order.names {
         couple::region(case, name)?;
-        bodies.push(Surface::read(&case.join(format!("constant/geometry/body_{name}.stl")))?);
+        let mut body = Surface::read(&case.join(format!("constant/geometry/body_{name}.stl")))?;
+        // Neighbours that face different ways look like a fold, and layers would grow out of the body
+        let n = orient(&mut body);
+        if n > 0 {
+            turned += &format!("{name}: {n} triangles faced the wrong way and were turned round\n");
+        }
+        bodies.push(body);
     }
     let mut joined = join(&order.names, &bodies, 0.1 * order.triangles.length)?;
     // The other side's name of a shared wall is as good as this side's
@@ -288,7 +295,7 @@ pub fn mesh(case: &Path, order: &Order, wish: impl Fn(&str, &Surface, &[bool]) -
     // To be looked at: every wall by the names it has
     let names = joined.sheets.iter().map(|s| format!("{}_{}", order.names[s.body], s.name)).collect();
     Surface { names, ..joined.surface.clone() }.write(&case.join("constant/geometry/filled.stl"))?;
-    let mut said = format!("One surface mesh of {} triangles for {} bodies\n", joined.surface.triangles.len(), order.names.len());
+    let mut said = turned + &format!("One surface mesh of {} triangles for {} bodies\n", joined.surface.triangles.len(), order.names.len());
     if folds > 0 {
         said += &format!("{folds} pairs of triangles are folded onto each other\n");
     }
