@@ -2512,3 +2512,20 @@ fn bodies_with_mixed_up_triangles_are_filled() {
     assert!(why.contains("high is not closed"), "{why}");
     std::fs::remove_dir_all(&case).unwrap();
 }
+
+/// A wall with an opening close opposite, half a triangle away: the lengths of the triangles alone must not say that some
+/// points have layers and others next to them none.
+#[test]
+fn a_narrow_slot_has_layers_at_every_point_of_its_wall() {
+    let mut s = skin(1);
+    let low: Vec<bool> = (0..s.triangles.len()).map(|t| mean(s.corners(t))[1] < 1e-9).collect();
+    s.names = vec!["open".into(), "wall".into()];
+    s.solid = low.iter().map(|l| u32::from(*l)).collect();
+    s.points.iter_mut().for_each(|p| *p = [4.0 * p[0], 0.1 * p[1], 3.0 * p[2]]);
+    let fine = remesh::remesh(&s, &wish(0.18)).unwrap();
+    let how = fill::layers::How { count: 10, first: 0.0037, total: 0.0751 };
+    let layers = fill::layers::Wish { walls: vec![None, Some(how)], held: vec![false; 2] };
+    let front = fill::layers::grow(&fine, &layers, None).unwrap();
+    let share = front.layers.unwrap().share;
+    assert!(share.len() > 300 && share.iter().all(|x| *x > 0.3), "{} of {} are bare, the least {:.3}", share.iter().filter(|x| **x <= 0.0).count(), share.len(), share.iter().copied().fold(1.0, f64::min));
+}
