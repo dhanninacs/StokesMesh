@@ -30,6 +30,7 @@ Description
 #include "argList.H"
 #include "polyMeshGenModifier.H"
 #include "meshOptimizer.H"
+#include "quietThreads.H"
 
 using namespace Foam;
 
@@ -37,6 +38,8 @@ using namespace Foam;
 
 int main(int argc, char *argv[])
 {
+    quietThreads(argv);
+
     argList::validArgs.clear();
 
     argList::validOptions.insert("nLoops", "int");
