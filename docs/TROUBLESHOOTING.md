@@ -26,7 +26,8 @@ those three do not know.
 | `Layers need --first above zero` | | `--first h` with every `--layers` |
 | `layers cannot grow there` | Walls meet in a point or fold | Leave the smallest solid there out of the layers with `--bare` |
 | `Gmsh did not fill the volume` | Almost always a crossing or a sliver | `surface-check` the surface mesh; `surface-pinch` it; smaller `--length` there |
-| Gmsh is not found | | FoamWin has it. On Linux `apt install gmsh`, version 4.12 or later |
+| `filled our own way instead` | Gmsh is missing or failed, and the mesh was made without it | Nothing, if the check is well. For Gmsh: FoamWin has it; on Linux `apt install gmsh`, version 4.12 or later |
+| `no way found to fill what is round (x y z)` | Long slivers or a gap much narrower than its triangles at that place | `surface-remesh` the surface, with a smaller `--length` there |
 | Far more cells than you thought | The size at the walls goes too far inside | A larger `--growth`, or `--largest`; `poly-hexcore` instead of `tetrahedra` |
 | It takes very long, or no memory is left | | It takes about 1 GB for a million cells. With less, use longer edges, then [split the cells piece by piece](SCALING.md) |
 

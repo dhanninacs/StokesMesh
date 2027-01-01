@@ -52,7 +52,7 @@ source /opt/openfoam14/etc/bashrc
 ./Allwmake
 ```
 
-With [Rust](https://rustup.rs) installed, `Allwmake` also builds [stokesmesh](rust). Its `fill` needs [Gmsh](https://gmsh.info).
+With [Rust](https://rustup.rs) installed, `Allwmake` also builds [stokesmesh](rust). Its `fill` uses [Gmsh](https://gmsh.info) where it is installed, and a way of its own otherwise.
 
 Then, in a case with a closed surface and a `system/meshDict` like those in [tutorials](tutorials):
 

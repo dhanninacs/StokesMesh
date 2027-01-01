@@ -295,6 +295,7 @@ stokesmesh fill . --surface even.stl --with poly-hexcore --walls wall,blade --la
 | `--volume-ratio` | number | 50 | neighbours whose volumes differ more are repaired; flow solvers ask for 100 at most |
 | `--flatness` | number | 0.8 | net area of a face over that of its surface; faces that wind up and down further than this are repaired, 0 leaves them |
 | `--pyramid` | number | 0.01 | the smallest pyramid from a cell's middle to a face, as a share of the cell |
+| `--filler` | way | automatic | what makes the tetrahedra: gmsh, own (needs no Gmsh), or automatic: Gmsh, and our own where it is missing or fails |
 | `--gmsh` | program | gmsh | where Gmsh is, if not on the PATH or in a folder gmsh beside this program |
 
 ### fill-bodies
@@ -469,6 +470,7 @@ stokesmesh insert . --mesh ../valve --outer shell --by 0.4,0,0 --turn 0,0,1 30 -
 | `--volume-ratio` | number | 50 | neighbours whose volumes differ more are repaired; flow solvers ask for 100 at most |
 | `--flatness` | number | 0.8 | net area of a face over that of its surface; faces that wind up and down further than this are repaired, 0 leaves them |
 | `--pyramid` | number | 0.01 | the smallest pyramid from a cell's middle to a face, as a share of the cell |
+| `--filler` | way | automatic | what makes the tetrahedra: gmsh, own (needs no Gmsh), or automatic: Gmsh, and our own where it is missing or fails |
 | `--gmsh` | program | gmsh | where Gmsh is, if not on the PATH or in a folder gmsh beside this program |
 
 ### extrude

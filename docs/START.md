@@ -6,7 +6,7 @@ repository; the commands are the same for your own.
 ## Install
 
 **Windows:** install [FoamWin](https://github.com/dhanninacs/foamWin/releases/latest) and open its shell from the Start menu.
-Everything is in it. **Linux:** with OpenFOAM 14, [Rust](https://rustup.rs) and [Gmsh](https://gmsh.info) installed:
+Everything is in it. **Linux:** with OpenFOAM 14, [Rust](https://rustup.rs) installed, and [Gmsh](https://gmsh.info) if you like:
 
 ```bash
 git clone https://github.com/dhanninacs/StokesMesh && cd StokesMesh

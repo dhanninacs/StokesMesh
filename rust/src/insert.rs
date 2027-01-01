@@ -8,8 +8,8 @@
 
 use crate::fill::assemble::{Parts, PATCH};
 use crate::fill::layers::{From, Front};
-use crate::fill::tets::{Tets, FACE};
-use crate::fill::{core, gmsh, par, volumes};
+use crate::fill::tets::FACE;
+use crate::fill::{core, par, space};
 use crate::mesh::*;
 use crate::surface::*;
 use crate::vec3::*;
@@ -24,6 +24,7 @@ pub struct Wish<'a> {
     /// Cells of room between the two.
     pub room: f64,
     pub gmsh: &'a str,
+    pub filler: space::Filler,
 }
 
 /// Faces on the side of the opening, pointing out of their cells and into it, and the cell behind each.
@@ -40,13 +41,14 @@ pub fn insert(case: &Path, around: &Mesh, body: &Mesh, wish: &Wish) -> Result<(M
     }
     let outside = outline(body, patch)?;
     let mut said = String::new();
-    // Where Gmsh cannot fill the opening it gets more room
+    // Where the opening cannot be filled it gets more room
     let mut last = String::new();
     for room in [wish.room, wish.room + 0.6, wish.room + 1.2] {
         let gone = opening(around, &outside, room)?;
         let count = gone.iter().filter(|g| **g).count();
         match put(case, around, body, outer, &gone, wish) {
-            Ok((mesh, tets)) => {
+            Ok((mesh, tets, told)) => {
+                said += &told;
                 said += &format!("{count} cells taken out, {} put in, {tets} between them\n", body.n_cells());
                 return Ok((mesh, said));
             }
@@ -181,7 +183,7 @@ fn opening(mesh: &Mesh, outside: &Surface, room: f64) -> Result<Vec<bool>> {
     Err("The opening has no plain outside: the background is too coarse there, or too uneven".into())
 }
 
-fn put(case: &Path, around: &Mesh, body: &Mesh, outer: usize, gone: &[bool], wish: &Wish) -> Result<(Mesh, usize)> {
+fn put(case: &Path, around: &Mesh, body: &Mesh, outer: usize, gone: &[bool], wish: &Wish) -> Result<(Mesh, usize, String)> {
     let mut number = vec![u32::MAX; gone.len()];
     let mut n = 0;
     for c in (0..gone.len()).filter(|c| !gone[*c]) {
@@ -251,13 +253,8 @@ fn put(case: &Path, around: &Mesh, body: &Mesh, outer: usize, gone: &[bool], wis
     let (triangles, behind, nudge) = triangles(&skin, &points);
     let from = behind.iter().map(|c| From::Core(*c)).collect();
     let front = Front { points: points.clone(), triangles, from, ..Front::empty() };
-    let (shells, volumes) = volumes(&front)?;
-    let made = gmsh::fill(&case.join("constant/fill"), wish.gmsh, &mut points, &shells, &volumes, &nudge, None)?;
-    let mut seen = points.clone();
-    for (p, by) in &nudge {
-        seen[*p as usize] = add(seen[*p as usize], *by);
-    }
-    let tets = Tets::new(&seen, made, &front.triangles)?;
+    let folder = case.join("constant/fill");
+    let (tets, told) = space::fill(&folder, (wish.filler, wish.gmsh), &mut points, &front, &nudge, &Default::default(), None)?;
     for (i, corners) in tets.corners.iter().enumerate() {
         for k in 0..4 {
             let f = FACE[k].map(|c| corners[c]);
@@ -287,7 +284,7 @@ fn put(case: &Path, around: &Mesh, body: &Mesh, outer: usize, gone: &[bool], wis
         list.dedup();
     }
     mesh.cell_zones = zones;
-    Ok((mesh, tets.corners.len()))
+    Ok((mesh, tets.corners.len(), told))
 }
 
 /// The skin in triangles that point out of the opening, the cell behind each, and tiny moves of its points into the
