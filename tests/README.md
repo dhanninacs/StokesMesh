@@ -41,7 +41,7 @@ python3 tests/run_repeat.py parts repeat
 ```
 
 `run_repeat.py` meshes a part several times while `delays.c` holds random threads back, as another program on the same
-computer would. It fails when two of the meshes differ, or when a mesher's waiting threads keep the processor busy.
+computer would. It fails when two of the meshes differ, or when a mesher's waiting threads hold the processor for long.
 
 ```bash
 python3 tests/run_parallel.py parts parallel

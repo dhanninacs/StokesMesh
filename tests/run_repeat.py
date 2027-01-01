@@ -4,7 +4,7 @@
     python3 run_repeat.py <parts folder> <work folder> [names ...] [--runs N] [--threads N]
 
 The names are the cases of run_parts.py; without any, one of each mesher, and the one that used to differ. Also checks that
-the meshers' waiting threads sleep, unless the person running them has set how they wait. Linux and GNU's OpenMP only.
+the meshers' waiting threads soon sleep, unless the person running them has set how they wait. Linux and GNU's OpenMP only.
 """
 
 import argparse
@@ -53,10 +53,10 @@ def mesh(mesher, case, env):
 
 
 def how_it_waits(mesher, case, env):
-    """OMP_WAIT_POLICY as the runtime of the program that meshes has read it, the last time it was loaded."""
-    done = subprocess.run([mesher, "-help"], cwd=case, env=dict(env, OMP_DISPLAY_ENV="true"), stdout=subprocess.DEVNULL,
+    """How often a waiting thread spins, as the runtime has read it the last time the program was loaded."""
+    done = subprocess.run([mesher, "-help"], cwd=case, env=dict(env, OMP_DISPLAY_ENV="verbose"), stdout=subprocess.DEVNULL,
                           stderr=subprocess.PIPE, text=True)
-    return re.findall(r"OMP_WAIT_POLICY = '(\w+)'", done.stderr)[-1]
+    return re.findall(r"GOMP_SPINCOUNT = '(\w+)'", done.stderr)[-1]
 
 
 def main():
@@ -85,9 +85,9 @@ def main():
         if not same:
             failed.append(name)
 
-        quiet, asked = how_it_waits(mesher, case, plain), how_it_waits(mesher, case, dict(plain, OMP_WAIT_POLICY="active"))
-        if (quiet, asked) != ("PASSIVE", "ACTIVE"):
-            print(f"FAIL {mesher}: its threads wait {quiet}, and {asked} when asked for ACTIVE")
+        usual, asked = how_it_waits(mesher, case, plain), how_it_waits(mesher, case, dict(plain, GOMP_SPINCOUNT="77"))
+        if (usual, asked) != ("3000", "77"):
+            print(f"FAIL {mesher}: its threads spin {usual} times, and {asked} when asked for 77")
             failed.append(mesher)
     sys.exit(f"failed: {', '.join(failed)}" if failed else 0)
 
