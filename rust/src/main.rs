@@ -186,6 +186,7 @@ Surfaces (STL files instead of a case)
   surface-remesh  a.stl -o b.stl --length l [--angle 30] [--bend degrees [--shortest s]] [--passes 6]
                   [--on solid length ...] [--growth 0.3]   other lengths on some solids, growing from where they meet the rest
                   [--finer place size ...]     shorter edges in the places that fill has
+                  [--across n]                 at least n triangles across a narrow face between two sharp edges, as the edge of a thin part
                   [--clearance 0.25]           shorter edges where a curved wall is close to another, so that flat triangles
                                                 cut off no more than this share of the room between them; 0 for none
                   [--same-sides a,b]           side b becomes side a turned or moved, triangle for triangle
@@ -214,7 +215,7 @@ fn words_after(option: &str) -> Option<usize> {
         | "--about" | "--by" | "--mirror" | "--count" | "--tolerance" | "--thickness" | "--ratio" | "--along"
         | "--angle" | "--name" | "--into" | "--point" | "--normal" | "--zone" | "--patches" | "--type" | "--su2"
         | "--fluent" | "--solids" | "--cgns" | "--non-orthogonality" | "--skewness" | "--pyramid" | "--orthogonal-quality" | "--volume-ratio" | "--flatness" | "--tries" | "--minutes" | "--passes" | "--around"
-        | "--hold" | "--within" | "--wall" | "--regions" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--clearance" | "--radius" | "--to" | "--first" | "--zones" | "--most" | "--symmetry" | "--cores" | "--mark" | "--flat" | "--weights" | "--rounds" | "--small" | "--same-sides"
+        | "--hold" | "--within" | "--wall" | "--regions" | "--direction" | "--surface" | "--size" | "--gap" | "--inside" | "--length" | "--bend" | "--shortest" | "--across" | "--clearance" | "--radius" | "--to" | "--first" | "--zones" | "--most" | "--symmetry" | "--cores" | "--mark" | "--flat" | "--weights" | "--rounds" | "--small" | "--same-sides"
         | "--with" | "--bare" | "--cover" | "--gmsh" | "--growth" | "--largest" | "--near" | "--merge" | "--holes" | "--pieces" | "--levels" | "--labels" => 1,
         _ => return None,
     })
@@ -616,6 +617,8 @@ fn fill_bodies(case: &Path, args: &Args) -> Result<()> {
             turn: args.number("--bend", 0.0)?,
             shortest: args.number("--shortest", 0.1 * length)?,
             gap: args.number("--clearance", 0.25)?,
+            across: args.number("--across", 0.0)?,
+            across_on: None,
             passes: args.count("--passes", 6)?,
             on: vec![],
             growth: args.number("--growth", 0.3)?,
@@ -1413,6 +1416,8 @@ fn on_surface(command: &str, args: &Args) -> Result<()> {
                 turn: args.number("--bend", 0.0)?,
                 shortest: args.number("--shortest", 0.1 * length)?,
                 gap: args.number("--clearance", 0.25)?,
+                across: args.number("--across", 0.0)?,
+                across_on: None,
                 passes: args.count("--passes", 6)?,
                 on: args
                     .pairs("--on")
@@ -1426,8 +1431,8 @@ fn on_surface(command: &str, args: &Args) -> Result<()> {
                 finer: finer(args, &s)?,
                 same: same_sides(args, &s)?,
             };
-            if args.has("--quads") && (!wish.on.is_empty() || wish.turn > 0.0 || !wish.finer.is_empty() || wish.same.is_some()) {
-                return Err("Squares have one --length everywhere: leave --on, --finer, --bend and --same-sides out".into());
+            if args.has("--quads") && (!wish.on.is_empty() || wish.turn > 0.0 || wish.across > 0.0 || !wish.finer.is_empty() || wish.same.is_some()) {
+                return Err("Squares have one --length everywhere: leave --on, --finer, --bend, --across and --same-sides out".into());
             }
             let even = if args.has("--quads") { quads::squares(&s, &wish) } else { remesh::remesh(&s, &wish)? };
             let (new, left) = skin::unfold(&even);

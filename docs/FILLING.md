@@ -119,6 +119,15 @@ go over from one wall's to the other's, until each wall has its own. A wall with
 them from the seventeenth point on. A layer that ends is a wedge beside a whole cell: with very thin layers the faces between
 those two can be slanted, so let the numbers differ by no more than you need.
 
+## Narrow faces
+
+The edge of a thin part is often a narrow flat face between two sharp edges. With one length everywhere it gets one
+triangle from edge to edge, and the flow that meets it has a single value for all of it: the pressure on it can
+come out too high. `--across 3` for `surface-remesh` and `fill-bodies` finds such faces by
+itself, measures straight across them, and makes the triangles there short enough for three side by side. The length grows
+away from them by `--growth`. `--shortest` holds. With `fill-bodies` only the walls between bodies count. To see whether three
+are enough, compare with a mesh that has five.
+
 ## Walls close together
 
 A flat triangle cuts off a little of a curved wall. Where another wall is closer than that, as a shaft in its bearing, the

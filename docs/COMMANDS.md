@@ -809,7 +809,8 @@ stokesmesh surface-remesh part.stl -o even.stl --length 0.01 --on blade 0.004
 | `--finer` | place size, repeated | none | cells no larger than size in a box, ball, cylinder or cone, or near a solid: a wake behind a body. Give surface-remesh the same |
 | `--growth` | number | 0.3 | how fast lengths grow away from a finer solid; smaller is smoother and makes more cells |
 | `--bend` | degrees | off | triangles get shorter where the surface turns by more than this along one |
-| `--shortest` | length | a tenth of --length | no edge is made shorter by --bend or --clearance |
+| `--shortest` | length | a tenth of --length | no edge is made shorter by --bend, --clearance or --across |
+| `--across` | number | off | at least so many triangles across a narrow flat face between two sharp edges, such as the edge of a thin part; 3 or 4 where flow meets it |
 | `--clearance` | number | 0.25 | how much of the room between two close walls a flat triangle on a curved one may cut off: triangles there get shorter until it is so; 0 leaves them long |
 | `--same-sides` | a,b | none | the two sides of one passage of many, each the other turned or moved: the same triangles on both, for a periodic pair |
 | `--quads` |  | off | triangles in pairs as squares, for fill --with hexahedra; one length everywhere |

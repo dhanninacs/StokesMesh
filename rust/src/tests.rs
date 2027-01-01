@@ -818,7 +818,7 @@ fn a_sheet_gets_a_thickness() {
 #[test]
 fn triangles_are_made_even() {
     let s = skin(1);
-    let wish = remesh::Wish { length: 0.12, angle: 30.0, turn: 0.0, shortest: 0.01, gap: 0.25, passes: 6, on: vec![], growth: 0.3, finer: Default::default(), same: None };
+    let wish = remesh::Wish { length: 0.12, angle: 30.0, turn: 0.0, shortest: 0.01, gap: 0.25, across: 0.0, across_on: None, passes: 6, on: vec![], growth: 0.3, finer: Default::default(), same: None };
     let r = remesh::remesh(&s, &wish).unwrap();
     closed(&r);
     assert!((r.volume() - 1.0).abs() < 1e-9, "volume {}", r.volume());
@@ -1282,7 +1282,7 @@ fn binary_faces_written_one_by_one_are_read() {
 }
 
 fn wish(length: f64) -> remesh::Wish {
-    remesh::Wish { length, angle: 30.0, turn: 0.0, shortest: 0.1 * length, gap: 0.25, passes: 5, on: vec![], growth: 0.3, finer: Default::default(), same: None }
+    remesh::Wish { length, angle: 30.0, turn: 0.0, shortest: 0.1 * length, gap: 0.25, across: 0.0, across_on: None, passes: 5, on: vec![], growth: 0.3, finer: Default::default(), same: None }
 }
 
 /// Six tetrahedra in each cube of a grid, all the same way round, and the outside of it all.
@@ -1942,6 +1942,31 @@ fn strict_stops_where_layers_run_out_on_a_flat_wall() {
 }
 
 #[test]
+fn narrow_faces_get_triangles_side_by_side() {
+    // A plate one wide and 0.06 thick, with triangles of 0.2
+    let mut s = skin(4);
+    s.points.iter_mut().for_each(|p| p[2] *= 0.06);
+    let made = |across: f64, on: Option<Vec<bool>>| {
+        remesh::remesh(&s, &remesh::Wish { across, across_on: on, shortest: 0.001, ..wish(0.2) }).unwrap()
+    };
+    // The mean area of the triangles on the narrow sides, as the length of an even one, and how many the wide ones have
+    let look = |m: &Surface| {
+        let narrow = |t: &usize| unit(m.area(*t))[2].abs() < 0.5;
+        let (own, wide): (Vec<usize>, Vec<usize>) = (0..m.triangles.len()).partition(narrow);
+        let area = own.iter().map(|t| norm(m.area(*t))).sum::<f64>() / own.len() as f64;
+        ((area * 2.31).sqrt(), wide.len())
+    };
+    let (before, after) = (look(&made(0.0, None)), look(&made(3.0, None)));
+    assert!(before.0 > 0.05 && (0.012..0.028).contains(&after.0), "{before:?} {after:?}");
+    // It grows away from there, so the middle of the plate is not that fine all over
+    assert!((after.1 as f64) < 0.5 * 2.0 / (0.433 * 0.02 * 0.02), "{after:?}");
+    assert_eq!(look(&made(3.0, Some(vec![false; s.names.len()]))), before);
+    // Nothing is narrow on a cube, and what two edges make in a corner is no width
+    let cube = |across: f64| remesh::remesh(&skin(4), &remesh::Wish { across, ..wish(0.2) }).unwrap().triangles.len();
+    assert_eq!(cube(0.0), cube(3.0));
+}
+
+#[test]
 fn layers_go_round_sharp_edges() {
     let (s, own) = blade();
     let how = layers::How { count: 5, first: 0.004, total: 0.03 };
@@ -2164,7 +2189,7 @@ fn longer_edges_on_an_opening_grow_from_its_rim() {
     }
     for long in [2e-3, 3e-3, 6e-3] {
         let on = vec![(1, long), (2, long)];
-        let wish = remesh::Wish { length: 1e-3, angle: 30.0, turn: 0.0, shortest: 1e-4, gap: 0.25, passes: 6, on, growth: 0.3, finer: Default::default(), same: None };
+        let wish = remesh::Wish { length: 1e-3, angle: 30.0, turn: 0.0, shortest: 1e-4, gap: 0.25, across: 0.0, across_on: None, passes: 6, on, growth: 0.3, finer: Default::default(), same: None };
         let new = remesh::remesh(&s, &wish).unwrap();
         assert!(new.edges().values().all(|l| l.len() == 2));
         for t in (0..new.triangles.len()).filter(|t| new.solid[*t] == 0) {
