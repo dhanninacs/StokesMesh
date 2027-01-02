@@ -1195,10 +1195,10 @@ def walls_that_nearly_touch(b):
     """Two balls a fiftieth of a cell apart, and a shaft whose bearing is closer than a flat triangle's curve is deep."""
     room, _ = box((-1.2, -1, -0.503), (2.6, 1, 1))
     balls = {f"ball{k}": inside_out(ball(np.array([1.002 * k, 0, 0]), 0.5, 24)) for k in (0, 1)}
-    write(b.parts / "balls.stl", room | balls)
+    write(b.parts / "touching_balls.stl", room | balls)
     for way in ("tetrahedra", "poly-hexcore"):
         words = ("--with", way, "--walls", "ball0,ball1,low_z", "--layers", 4, "--first", 0.008)
-        r = filled(b, f"fill_balls_{way}", "balls", 0.1, *words)
+        r = filled(b, f"fill_balls_{way}", "touching_balls", 0.1, *words)
         # Repairs at the contact keep to the balls, instead of cutting across them
         close(r["volume"], r["surface"]["volume"], 4e-4)
 
