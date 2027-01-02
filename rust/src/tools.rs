@@ -648,8 +648,8 @@ pub const TOOLS: &[Tool] = &[
         knobs: &[
             knob("--su2", "file", "off", "for SU2"),
             knob("--fluent", "file", "off", "as an ASCII .msh file: every cell zone by its name, and coupled walls round the solid ones"),
-            knob("--solids", "a,b", "those called solid or metal", "cell zones that are solid, for --fluent"),
-            knob("--cgns", "file", "off", "as CGNS, for ParaView and others"),
+            knob("--solids", "a,b", "those called solid or metal", "cell zones that are solid, for --fluent and --cgns"),
+            knob("--cgns", "file", "off", "as CGNS, for ParaView and others: every cell zone by its name"),
         ],
     },
 ];

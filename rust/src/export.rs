@@ -81,6 +81,18 @@ fn solid_by_name(name: &str) -> bool {
     name.split(|c: char| !c.is_alphabetic()).any(|w| w == "solid" || w == "metal")
 }
 
+/// Whether a cell zone is solid: one of those named, or where none are, by its name.
+fn is_solid(name: &str, solids: Option<&[&str]>) -> bool {
+    solids.map_or_else(|| solid_by_name(name), |s| s.contains(&name))
+}
+
+fn known_zones(mesh: &Mesh, solids: Option<&[&str]>) -> Result<()> {
+    let held = |name: &str| mesh.cell_zones.get(name).is_some_and(|cells| !cells.is_empty());
+    let Some(wrong) = solids.into_iter().flatten().find(|s| !held(s)) else { return Ok(()) };
+    let names: Vec<&str> = mesh.cell_zones.iter().filter(|z| !z.1.is_empty()).map(|z| z.0.as_str()).collect();
+    Err(format!("no cell zone is called {wrong}; there are: {}", names.join(", ")))
+}
+
 /// Fluent's ASCII mesh format. Polyhedra are allowed. Every cell zone becomes one of Fluent's, fluid or solid, and the
 /// faces between a solid and another zone a wall with a cell on both sides, which Fluent couples when it reads the file.
 /// A patch on several zones is written once for each, as Fluent wants it. `solids` names the solid zones; without it
@@ -89,9 +101,7 @@ pub fn fluent(mesh: &Mesh, solids: Option<&[&str]>) -> Result<String> {
     let (np, nf, nc) = (mesh.points.len(), mesh.faces.len(), mesh.n_cells());
     // The bodies: each cell's, and those in none as one more
     let mut names: Vec<&str> = mesh.cell_zones.iter().filter(|z| !z.1.is_empty()).map(|z| z.0.as_str()).collect();
-    if let Some(wrong) = solids.into_iter().flatten().find(|s| !names.contains(*s)) {
-        return Err(format!("no cell zone is called {wrong}; there are: {}", names.join(", ")));
-    }
+    known_zones(mesh, solids)?;
     let none = names.len();
     let mut body = vec![none; nc];
     for (i, name) in names.iter().enumerate() {
@@ -104,7 +114,7 @@ pub fn fluent(mesh: &Mesh, solids: Option<&[&str]>) -> Result<String> {
     if body.contains(&none) {
         names.push(if names.contains(&"fluid") { "rest" } else { "fluid" });
     }
-    let solid: Vec<bool> = names.iter().map(|n| solids.map_or_else(|| solid_by_name(n), |s| s.contains(n))).collect();
+    let solid: Vec<bool> = names.iter().map(|n| is_solid(n, solids)).collect();
 
     // Fluent has the cells of a zone in one run
     let mut order: Vec<u32> = (0..nc as u32).collect();
@@ -218,8 +228,11 @@ pub fn fluent(mesh: &Mesh, solids: Option<&[&str]>) -> Result<String> {
     Ok(s)
 }
 
-/// A CGNS file with polyhedral cells, which every CGNS reader since version 4 knows.
-pub fn cgns_file(mesh: &Mesh) -> Result<Vec<u8>> {
+/// A CGNS file with polyhedral cells, which every CGNS reader since version 4 knows. The cells of every body are a
+/// `ZoneSubRegion_t` with its name: one zone keeps the faces between two bodies, which zones of their own would double.
+/// The format has no word for a solid, so a `Descriptor_t` called `Kind` says `solid` or `fluid`, chosen as for Fluent.
+pub fn cgns_file(mesh: &Mesh, solids: Option<&[&str]>) -> Result<Vec<u8>> {
+    known_zones(mesh, solids)?;
     let (np, nf, nc) = (mesh.points.len() as i32, mesh.faces.len() as i32, mesh.n_cells() as i32);
     let list = |v: Vec<i32>| {
         let n = v.len();
@@ -261,7 +274,15 @@ pub fn cgns_file(mesh: &Mesh) -> Result<Vec<u8>> {
             ])
         })
         .collect();
-    let zone = Node::new("Zone", "Zone_t", Data::I32(vec![np, nc, 0], vec![3, 1])).with(vec![
+    let bodies = mesh.cell_zones.iter().filter(|z| !z.1.is_empty()).map(|(name, cells)| {
+        let held = Data::I32(cells.iter().map(|c| nf + 1 + *c as i32).collect(), vec![1, cells.len()]);
+        Node::new(name.as_str(), "ZoneSubRegion_t", list(vec![3])).with(vec![
+            Node::new("PointList", "IndexArray_t", held),
+            Node::new("GridLocation", "GridLocation_t", Data::Text("CellCenter".into())),
+            Node::new("Kind", "Descriptor_t", Data::Text(if is_solid(name, solids) { "solid" } else { "fluid" }.into())),
+        ])
+    });
+    let mut zone = Node::new("Zone", "Zone_t", Data::I32(vec![np, nc, 0], vec![3, 1])).with(vec![
         Node::new("ZoneType", "ZoneType_t", Data::Text("Unstructured".into())),
         Node::new("GridCoordinates", "GridCoordinates_t", Data::None).with(vec![
             Node::new("CoordinateX", "DataArray_t", axis(0)),
@@ -281,6 +302,18 @@ pub fn cgns_file(mesh: &Mesh) -> Result<Vec<u8>> {
         ]),
         Node::new("ZoneBC", "ZoneBC_t", Data::None).with(bcs),
     ]);
+    for mut body in bodies.collect::<Vec<_>>() {
+        // A name holds 32 letters, and may not be that of another part of the zone
+        let whole: Vec<char> = body.name.chars().collect();
+        body.name = whole.iter().take(32).collect();
+        for n in 2.. {
+            if zone.children.iter().all(|c| c.name != body.name) {
+                break;
+            }
+            body.name = whole.iter().take(28).collect::<String>() + &format!("_{n}");
+        }
+        zone.children.push(body);
+    }
     cgns(&[
         Node::new("CGNSLibraryVersion", "CGNSLibraryVersion_t", Data::F32(vec![4.0])),
         Node::new("Base", "CGNSBase_t", list(vec![3, 3])).with(vec![zone]),
@@ -327,6 +360,28 @@ mod tests {
         let faces: Vec<&str> = text.lines().skip(at + 1).take_while(|l| !l.starts_with(')')).collect();
         assert_eq!(faces.len(), 16);
         assert!(faces.iter().all(|f| !f.ends_with(" 0")));
+    }
+
+    #[test]
+    fn cgns_gets_the_cells_of_every_body() {
+        let count = |file: &[u8], word: &str| file.windows(word.len()).filter(|w| *w == word.as_bytes()).count();
+        let mut m = two_bodies();
+        let file = cgns_file(&m, None).unwrap();
+        assert_eq!(count(&file, "ZoneSubRegion_t"), 2);
+        assert_eq!((count(&file, "solid"), count(&file, "fluid")), (1, 1));
+        assert_eq!(count(&cgns_file(&m, Some(&["water", "fin-metal"])).unwrap(), "solid"), 2);
+        assert!(cgns_file(&m, Some(&["ice"])).unwrap_err().contains("ice"));
+        assert!(count(&file, "fin-metal") > 0 && count(&file, "water") > 0);
+        // A body called like a part of the zone, and two whose first 32 letters are one
+        let cells = m.cell_zones.remove("water").unwrap();
+        for name in ["Cells", "a_body_with_a_name_longer_than_32_x", "a_body_with_a_name_longer_than_32_y"] {
+            m.cell_zones.insert(name.into(), cells.clone());
+        }
+        let file = cgns_file(&m, None).unwrap();
+        assert_eq!(count(&file, "ZoneSubRegion_t"), 4);
+        assert!(count(&file, "Cells_2") > 0 && count(&file, "a_body_with_a_name_longer_th_2") > 0);
+        m.cell_zones.clear();
+        assert_eq!(count(&cgns_file(&m, None).unwrap(), "ZoneSubRegion_t"), 0);
     }
 
     #[test]

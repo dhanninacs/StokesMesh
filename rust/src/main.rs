@@ -197,7 +197,7 @@ Surfaces (STL files instead of a case)
   surface-thicken a.stl -o b.stl --thickness t
 
 Files
-  export      [--su2 file] [--fluent file [--solids a,b]] [--cgns file]
+  export      [--su2 file] [--fluent file] [--cgns file] [--solids a,b]
 ";
 
 struct Args {
@@ -1215,12 +1215,12 @@ fn run() -> Result<()> {
             if let Some(path) = args.get("--su2") {
                 save(path, export::su2(&mesh)?.as_bytes())?;
             }
+            let solids: Option<Vec<&str>> = args.get("--solids").map(|s| s.split(',').collect());
             if let Some(path) = args.get("--fluent") {
-                let solids: Option<Vec<&str>> = args.get("--solids").map(|s| s.split(',').collect());
                 save(path, export::fluent(&mesh, solids.as_deref())?.as_bytes())?;
             }
             if let Some(path) = args.get("--cgns") {
-                save(path, &export::cgns_file(&mesh)?)?;
+                save(path, &export::cgns_file(&mesh, solids.as_deref())?)?;
             }
             if !["--su2", "--fluent", "--cgns"].iter().any(|x| args.has(x)) {
                 return Err("Say what to write: --su2, --fluent or --cgns, each with a file name".into());
