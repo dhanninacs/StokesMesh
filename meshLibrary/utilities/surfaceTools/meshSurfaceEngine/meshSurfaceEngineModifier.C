@@ -235,6 +235,350 @@ bool meshSurfaceEngineModifier::candidatePreservesPositiveCellVolumes
 }
 
 
+label meshSurfaceEngineModifier::topOfLayer(const label bpI) const
+{
+    const polyMeshGen& mesh = surfaceEngine_.mesh_;
+    const faceListPMG& faces = mesh.faces();
+    const faceList::subList& bFaces = surfaceEngine_.boundaryFaces();
+    const labelList& owners = surfaceEngine_.faceOwners();
+    const VRWGraph& pointFaces = surfaceEngine_.pointFaces();
+    const label pointI = surfaceEngine_.boundaryPoints()[bpI];
+
+    label topI(-1);
+    forAllRow(pointFaces, bpI, pfI)
+    {
+        const face& f = bFaces[pointFaces(bpI, pfI)];
+        const cell& c = mesh.cells()[owners[pointFaces(bpI, pfI)]];
+        if( c.size() != f.size() + 2 )
+            return -1;
+
+        forAll(c, fI)
+        {
+            const face& side = faces[c[fI]];
+            const label pos = side.which(pointI);
+            if( pos < 0 )
+                continue;
+
+            const label ends[2] = {side.nextLabel(pos), side.prevLabel(pos)};
+            for(label i=0;i<2;++i)
+            {
+                if( f.which(ends[i]) >= 0 )
+                    continue;
+                if( side.size() != 4 || (topI >= 0 && topI != ends[i]) )
+                    return -1;
+                topI = ends[i];
+            }
+        }
+    }
+
+    return
+        topI >= 0 && surfaceEngine_.bp()[topI] < 0 ? topI : label(-1);
+}
+
+void meshSurfaceEngineModifier::moveInnerVertex
+(
+    const label pointI,
+    const point& newP
+)
+{
+    const_cast<pointFieldPMG&>(surfaceEngine_.mesh_.points())[pointI] = newP;
+}
+
+bool meshSurfaceEngineModifier::candidateKeepsFacesGood
+(
+    const label bpI,
+    const point& candidate,
+    const label topI,
+    const point& top
+) const
+{
+    const polyMeshGen& mesh = surfaceEngine_.mesh_;
+    const pointFieldPMG& points = mesh.points();
+    const faceListPMG& faces = mesh.faces();
+    const labelList& owner = mesh.owner();
+    const labelList& neighbour = mesh.neighbour();
+    const label movedI = surfaceEngine_.boundaryPoints()[bpI];
+    const VRWGraph& pointCells = mesh.addressingData().pointCells();
+    const point origin = points[movedI];
+
+    //- areas and centres as the mesh check has them, from the point's place
+    struct shape { vector area, centre; };
+    struct body { scalar volume; vector centre; };
+
+    const auto at = [&](const label pI, const bool moved) -> vector
+    {
+        if( moved && pI == movedI )
+            return candidate - origin;
+        return (moved && pI == topI ? top : points[pI]) - origin;
+    };
+
+    const auto cornersOf = [&](const face& f, const bool moved)
+    {
+        DynList<vector> corners;
+        forAll(f, pI)
+            corners.append(at(f[pI], moved));
+        return corners;
+    };
+
+    const auto shapeOf = [&](const DynList<vector>& corners)
+    {
+        vector middle(vector::zero);
+        forAll(corners, pI)
+            middle += corners[pI];
+        middle /= corners.size();
+
+        shape s;
+        s.area = s.centre = vector::zero;
+        scalar size(0.0);
+        forAll(corners, pI)
+        {
+            const vector& p = corners[pI];
+            const vector& q = corners[(pI + 1) % corners.size()];
+            const vector n = 0.5 * ((q - p) ^ (middle - p));
+            s.area += n;
+            size += mag(n);
+            s.centre += mag(n) * (p + q + middle) / 3.0;
+        }
+        s.centre = size > VSMALL ? s.centre / size : middle;
+        return s;
+    };
+
+    const auto bodyOf = [&](const label cellI, const bool moved)
+    {
+        const cell& c = mesh.cells()[cellI];
+        body b;
+        b.volume = 0.0;
+        b.centre = vector::zero;
+        const vector base = at(faces[c[0]][0], moved);
+        forAll(c, fI)
+        {
+            const shape s = shapeOf(cornersOf(faces[c[fI]], moved));
+            const scalar pyramid =
+                (owner[c[fI]] == cellI ? 1.0 : -1.0)
+              * (s.area & (s.centre - base)) / 3.0;
+            b.volume += pyramid;
+            b.centre += pyramid * (0.75 * s.centre + 0.25 * base);
+        }
+        if( b.volume > VSMALL )
+            b.centre /= b.volume;
+        return b;
+    };
+
+    //- how bad a face between two cells is, or one on the boundary: above one
+    //- when turned over, too far from square to the line between its cells, or
+    //- too far off that line
+    const auto judge = [&]
+    (
+        const DynList<vector>& corners,
+        const body& own,
+        const body* nei
+    )
+    {
+        const shape s = shapeOf(corners);
+        const scalar size = mag(s.area);
+        if( own.volume < VSMALL || size < VSMALL )
+            return GREAT;
+
+        const vector n = s.area / size;
+        const vector out = s.centre - own.centre;
+        scalar least = size * (n & out) / 3.0 / own.volume;
+        vector d = (n & out) * n;
+        scalar worst(0.0);
+
+        if( nei )
+        {
+            if( nei->volume < VSMALL )
+                return GREAT;
+            least =
+                Foam::min
+                (
+                    least,
+                    size * (n & (nei->centre - s.centre)) / 3.0 / nei->volume
+                );
+            d = nei->centre - own.centre;
+            //- 65 degrees
+            worst = 0.4226 * mag(d) / Foam::max(n & d, 1e-6 * mag(d));
+        }
+        if( least < VSMALL || (n & d) < VSMALL )
+            return GREAT;
+        worst = Foam::max(worst, 0.005 / least);
+
+        const vector off = out - ((n & out) / (n & d)) * d;
+        const vector offHat = off / (mag(off) + VSMALL);
+        scalar width = 0.2 * mag(d);
+        forAll(corners, pI)
+            width =
+                Foam::max(width, mag(offHat & (corners[pI] - s.centre)));
+
+        return Foam::max(worst, mag(off) / (3.5 * width + VSMALL));
+    };
+
+    //- the wall face a layer cell stands on, -1 for any other cell
+    const auto wallOf = [&](const label cellI)
+    {
+        const cell& c = mesh.cells()[cellI];
+        forAll(c, fI)
+        {
+            const face& f = faces[c[fI]];
+            if( neighbour[c[fI]] >= 0 || c.size() != f.size() + 2 )
+                continue;
+            label nSides(0);
+            forAll(c, sI)
+            {
+                const face& side = faces[c[sI]];
+                label nOn(0);
+                forAll(side, pI)
+                    nOn += f.which(side[pI]) >= 0 ? 1 : 0;
+                nSides += c[sI] != c[fI] && side.size() == 4 && nOn == 2;
+            }
+            if( nSides == f.size() )
+                return c[fI];
+        }
+        return label(-1);
+    };
+
+    //- the other end of the edge of a layer cell that stands on a wall point
+    const auto topOver = [&](const label cellI, const face& f, const label pI)
+    {
+        const cell& c = mesh.cells()[cellI];
+        forAll(c, fI)
+        {
+            const face& side = faces[c[fI]];
+            const label pos = side.which(pI);
+            if( pos < 0 )
+                continue;
+            if( f.which(side.nextLabel(pos)) < 0 )
+                return side.nextLabel(pos);
+            if( f.which(side.prevLabel(pos)) < 0 )
+                return side.prevLabel(pos);
+        }
+        return pI;
+    };
+
+    //- the part of a layer cell between two shares of its height
+    const auto sliceOf = [&]
+    (
+        const label cellI,
+        const label wallI,
+        const scalar low,
+        const scalar high,
+        const bool moved
+    )
+    {
+        const face& f = faces[wallI];
+        DynList<vector> corners;
+        vector up(vector::zero);
+        forAll(f, pI)
+        {
+            const vector p = at(f[pI], moved);
+            corners.append(p);
+            up += at(topOver(cellI, f, f[pI]), moved) - p;
+        }
+        up /= f.size();
+        const shape s = shapeOf(corners);
+        body b;
+        b.volume = -(high - low) * (s.area & up);
+        b.centre = s.centre + 0.5 * (low + high) * up;
+        return b;
+    };
+
+    //- Layer cells are cut into thin slices later, which can turn over or skew
+    //- where the whole cell is still fine: look at the lowest and highest one
+    const auto badnessOfSlices = [&](const label faceI, const bool moved)
+    {
+        const face& f = faces[faceI];
+        const label wallI = wallOf(owner[faceI]);
+
+        if( neighbour[faceI] < 0 )
+        {
+            if( wallI != faceI )
+                return scalar(0);
+
+            //- the sides against the wall
+            const shape s = shapeOf(cornersOf(f, moved));
+            scalar least(1.0);
+            forAll(f, pI)
+            {
+                const vector up =
+                    at(topOver(owner[faceI], f, f[pI]), moved)
+                  - at(f[pI], moved);
+                least =
+                    Foam::min
+                    (
+                        least, -(s.area & up) / (mag(s.area) * mag(up) + VSMALL)
+                    );
+            }
+            return least < VSMALL ? GREAT : 0.4226 / least;
+        }
+
+        const label otherI = wallOf(neighbour[faceI]);
+        if( f.size() != 4 || wallI < 0 || otherI < 0 )
+            return scalar(0);
+
+        scalar worst(0.0);
+        const scalar shares[2][2] = {{0.0, 0.1}, {0.8, 1.0}};
+        for(label i=0;i<2;++i)
+        {
+            const scalar low = shares[i][0], high = shares[i][1];
+            DynList<vector> corners;
+            forAll(f, pI)
+            {
+                const bool onWall = faces[wallI].which(f[pI]) >= 0;
+                //- the end of the same column
+                const label next = f.nextLabel(pI), prev = f.prevLabel(pI);
+                const label endI =
+                    (faces[wallI].which(next) >= 0) != onWall ? next : prev;
+                const vector foot = at(onWall ? f[pI] : endI, moved);
+                const vector head = at(onWall ? endI : f[pI], moved);
+                corners.append(foot + (onWall ? low : high) * (head - foot));
+            }
+            const body own = sliceOf(owner[faceI], wallI, low, high, moved);
+            const body nei =
+                sliceOf(neighbour[faceI], otherI, low, high, moved);
+            worst = Foam::max(worst, judge(corners, own, &nei));
+        }
+        return worst;
+    };
+
+    const auto badness = [&](const label faceI, const bool moved)
+    {
+        const body own = bodyOf(owner[faceI], moved);
+        const scalar slices = badnessOfSlices(faceI, moved);
+        const DynList<vector> corners = cornersOf(faces[faceI], moved);
+        if( neighbour[faceI] < 0 )
+            return Foam::max(slices, judge(corners, own, NULL));
+
+        const body nei = bodyOf(neighbour[faceI], moved);
+        return Foam::max(slices, judge(corners, own, &nei));
+    };
+
+    DynList<label, 64> around;
+    forAllRow(pointCells, movedI, i)
+    {
+        const cell& c = mesh.cells()[pointCells(movedI, i)];
+        forAll(c, fI)
+            around.appendIfNotIn(c[fI]);
+    }
+    if( topI >= 0 )
+    {
+        forAllRow(pointCells, topI, i)
+        {
+            const cell& c = mesh.cells()[pointCells(topI, i)];
+            forAll(c, fI)
+                around.appendIfNotIn(c[fI]);
+        }
+    }
+
+    forAll(around, i)
+    {
+        const scalar after = badness(around[i], true);
+        if( after > 1.0 && after >= badness(around[i], false) )
+            return false;
+    }
+
+    return true;
+}
+
 void meshSurfaceEngineModifier::moveBoundaryVertexNoUpdate
 (
     const label bpI,

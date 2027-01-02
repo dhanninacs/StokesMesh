@@ -53,7 +53,9 @@ namespace Foam
 
 // Forward declarations
 class meshOctree;
+class polyMeshGen;
 class meshSurfaceEngine;
+class meshSurfaceEngineModifier;
 class meshSurfacePartitioner;
 class triSurfacePartitioner;
 class sourceFeatureGraph;
@@ -265,6 +267,16 @@ class meshSurfaceMapper
         //- Disallow default bitwise assignment
         void operator=(const meshSurfaceMapper&);
 
+        //- Move a boundary point and the top of the layer cells on it, unless
+        //- that spoils a face
+        bool moveColumn
+        (
+            meshSurfaceEngineModifier& modifier,
+            const label bpI,
+            const label topI,
+            const point& candidate
+        ) const;
+
 public:
 
     // Constructors
@@ -466,8 +478,21 @@ public:
         //- the edge or corner they belong to where they have one. A point goes
         //- as far as its cells allow, so calling this in turns with a volume
         //- smoother gets it there. Returns the number still away, by more
-        //- than the given share of the edges around it.
-        label approachSurface(const scalar tolerance = 0.02);
+        //- than the given share of the edges around it. For a finished mesh,
+        //- keepFaces also refuses a move that would spoil a face.
+        label approachSurface
+        (
+            const scalar tolerance = 0.02,
+            const bool keepFaces = false
+        );
+
+        //- The boundary points that lie on a sharp edge of the surface. Once
+        //- there, a smoother that knows no patches yet would pull them off.
+        void pointsOnSharpEdges(labelLongList& onEdge) const;
+
+        //- The smoothers of a finished mesh do not know the surface and pull
+        //- points off it. Bring them back as far as the faces allow.
+        static void returnToSurface(polyMeshGen& mesh, const meshOctree& octree);
 };
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //

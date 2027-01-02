@@ -1467,7 +1467,47 @@ void meshSurfaceMapper::mapVerticesOntoSurfacePatches
 
 // * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * //
 
-label meshSurfaceMapper::approachSurface(const scalar tolerance)
+bool meshSurfaceMapper::moveColumn
+(
+    meshSurfaceEngineModifier& modifier,
+    const label bpI,
+    const label topI,
+    const point& candidate
+) const
+{
+    const pointFieldPMG& points = surfaceEngine_.points();
+    const point p = points[surfaceEngine_.boundaryPoints()[bpI]];
+    const point top = points[topI];
+
+    //- the normals point out of the mesh
+    vector up = -surfaceEngine_.pointNormals()[bpI];
+    up *= mag(top - p) / (mag(up) + VSMALL);
+
+    //- where the top may go: along with the wall point, nowhere, or towards
+    //- straight above it
+    const point along = top + candidate - p;
+    const point above = candidate + up;
+    const point tops[5] =
+        {along, top, 0.5 * (along + above), above, candidate + 0.5 * up};
+
+    for(label i=0;i<5;++i)
+    {
+        if( modifier.candidateKeepsFacesGood(bpI, candidate, topI, tops[i]) )
+        {
+            modifier.moveInnerVertex(topI, tops[i]);
+            modifier.moveBoundaryVertexNoUpdate(bpI, candidate);
+            return true;
+        }
+    }
+
+    return false;
+}
+
+label meshSurfaceMapper::approachSurface
+(
+    const scalar tolerance,
+    const bool keepFaces
+)
 {
     const labelList& bPoints = surfaceEngine_.boundaryPoints();
     const pointFieldPMG& points = surfaceEngine_.points();
@@ -1524,17 +1564,32 @@ label meshSurfaceMapper::approachSurface(const scalar tolerance)
 
         ++nAway;
 
+        const label topI = keepFaces ? modifier.topOfLayer(bpI) : -1;
+
         for(scalar share=1.0;share>0.05;share*=0.5)
         {
             bool touchesBad;
             scalar ratio;
             const point candidate = p + share * (target - p);
+            if( topI >= 0 )
+            {
+                if( moveColumn(modifier, bpI, topI, candidate) )
+                {
+                    moved.append(bpI);
+                    break;
+                }
+                continue;
+            }
             if
             (
                 modifier.candidatePreservesPositiveCellVolumes
                 (
                     bpI, candidate, touchesBad, ratio
                 ) && (ratio > 0.1 || share < 0.1)
+             && (
+                    !keepFaces
+                 || modifier.candidateKeepsFacesGood(bpI, candidate)
+                )
             )
             {
                 modifier.moveBoundaryVertexNoUpdate(bpI, candidate);
@@ -1547,6 +1602,62 @@ label meshSurfaceMapper::approachSurface(const scalar tolerance)
     updateGeometryOnAll(moved);
 
     return returnReduce(nAway, sumOp<label>());
+}
+
+void meshSurfaceMapper::pointsOnSharpEdges(labelLongList& onEdge) const
+{
+    const labelList& bPoints = surfaceEngine_.boundaryPoints();
+    const pointFieldPMG& points = surfaceEngine_.points();
+    const scalar near = 1e-6 * mag(meshOctree_.rootBox().span());
+
+    boolList found(bPoints.size(), false);
+    DynList<label> edges;
+    # ifdef USE_OMP
+    # pragma omp parallel for schedule(dynamic, 100) private(edges)
+    # endif
+    forAll(bPoints, bpI)
+    {
+        const point& p = points[bPoints[bpI]];
+        const vector size(near, near, near);
+
+        meshOctree_.findEdgesInBox(boundBox(p - size, p + size), edges);
+        found[bpI] = edges.size() > 0;
+    }
+
+    onEdge.clear();
+    forAll(found, bpI)
+        if( found[bpI] )
+            onEdge.append(bpI);
+}
+
+void meshSurfaceMapper::returnToSurface
+(
+    polyMeshGen& mesh,
+    const meshOctree& octree
+)
+{
+    if( Pstream::parRun() )
+        return;
+
+    const meshSurfaceEngine mse(mesh);
+    meshSurfaceMapper mapper(mse, octree);
+
+    label nBefore(-1), nAway(labelMax);
+    for(label i=0;i<20;++i)
+    {
+        const label n = mapper.approachSurface(0.02, true);
+        if( nBefore < 0 )
+            nBefore = n;
+        if( n == 0 || n >= nAway )
+        {
+            nAway = Foam::min(n, nAway);
+            break;
+        }
+        nAway = n;
+    }
+
+    Info << "Points away from the surface: " << nBefore
+        << " after smoothing, " << nAway << " in the end" << endl;
 }
 
 void meshSurfaceMapper::repairRejectedPoints()

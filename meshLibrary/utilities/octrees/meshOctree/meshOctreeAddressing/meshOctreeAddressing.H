@@ -159,6 +159,10 @@ class meshOctreeAddressing
         
         //- assemble boxTypePtr_ list
         void findUsedBoxes() const;
+
+        //- leave out the boxes a wall crosses where the solid behind it is
+        //- too thin to hold a box of its own, which would lose the solid
+        void leaveOutThinSolids(List<direction>& boxType) const;
         
         //- calculate nodeTypePtr_
         void calculateNodeType() const;

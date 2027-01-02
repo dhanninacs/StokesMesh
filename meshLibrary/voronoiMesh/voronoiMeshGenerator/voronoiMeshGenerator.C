@@ -180,8 +180,6 @@ void voronoiMeshGenerator::optimiseFinalMesh()
         surfOpt.optimizeSurface();
     }
 
-    deleteDemandDrivenData(octreePtr_);
-
     //- final optimisation
     meshOptimizer optimizer(mesh_);
     if( enforceConstraints )
@@ -191,6 +189,10 @@ void voronoiMeshGenerator::optimiseFinalMesh()
     optimizer.optimizeLowQualityFaces();
     optimizer.optimizeBoundaryLayer(false);
     optimizer.untangleMeshFV();
+
+    meshSurfaceMapper::returnToSurface(mesh_, *octreePtr_);
+
+    deleteDemandDrivenData(octreePtr_);
 
     mesh_.clearAddressingData();
 

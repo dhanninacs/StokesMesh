@@ -98,6 +98,24 @@ public:
             scalar& minPositiveRatio
         ) const;
 
+        //- the point of the mesh at the other end of the layer cells that
+        //- stand on a boundary point, -1 where there are none
+        label topOfLayer(const label bpI) const;
+
+        //- would a move leave every face of the point's cells within the
+        //- limits of the mesh check, or better than it is now. The top of
+        //- its layer cells moves as well if it is given
+        bool candidateKeepsFacesGood
+        (
+            const label bpI,
+            const point& candidate,
+            const label topI = -1,
+            const point& top = point::zero
+        ) const;
+
+        //- move a point that is not on the boundary
+        void moveInnerVertex(const label pointI, const point& newP);
+
         //- relocate the selected boundary vertex
         void moveBoundaryVertexNoUpdate(const label bpI, const point& newP);
         

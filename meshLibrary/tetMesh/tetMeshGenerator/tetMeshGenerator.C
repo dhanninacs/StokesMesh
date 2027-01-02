@@ -94,8 +94,12 @@ void tetMeshGenerator::mapMeshToSurface()
         mapper.preMapVertices(fitting.passes, fitting.step, fitting.largestMove);
     mapper.mapVerticesOntoSurface();
 
-    //- untangle surface faces
-    meshSurfaceOptimizer(*msePtr, *octreePtr_).untangleSurface();
+    //- untangle surface faces, away from the edges
+    labelLongList onEdge;
+    mapper.pointsOnSharpEdges(onEdge);
+    meshSurfaceOptimizer optimizer(*msePtr, *octreePtr_);
+    optimizer.lockBoundaryPoints(onEdge);
+    optimizer.untangleSurface();
 
     deleteDemandDrivenData(msePtr);
 }
@@ -168,6 +172,8 @@ void tetMeshGenerator::optimiseFinalMesh()
     optimizer.optimizeLowQualityFaces();
     optimizer.optimizeBoundaryLayer(false);
     optimizer.untangleMeshFV();
+
+    meshSurfaceMapper::returnToSurface(mesh_, *octreePtr_);
 
     deleteDemandDrivenData(octreePtr_);
 

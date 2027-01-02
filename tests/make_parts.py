@@ -528,6 +528,20 @@ def main(folder):
     add("shell_and_tube", *box((-1.0, -1.0, low), (1.0, 1.0, low + 3.0)))
     for name, faces in touching().items():
         add(name, faces)
+    # A box round a plate and round a blade with a sharp edge, both thinner than the cells, and
+    # round a block
+    outer = [t for f in box((-0.7, -0.7, -0.7), (0.7, 0.7, 0.7))[0].values() for t in f]
+    thin = [(-0.4, -0.025), (0.4, -0.025), (0.4, 0.025), (-0.4, 0.025)]
+    sharp = [(-0.4, -0.06), (0.4, 0.0), (-0.4, 0.06)]
+    block = [(-0.4, -0.3), (0.4, -0.3), (0.4, 0.3), (-0.4, 0.3)]
+    for name, outline in (("plate", thin), ("blade", sharp), ("block", block)):
+        inner, corners = prism(outline, [(0, i, i + 1) for i in range(1, len(outline) - 1)], 0.6)
+        shift = np.array([0, 0, -0.3])
+        walls = inside_out([rotate(np.array(t) + shift) for f in inner.values() for t in f])
+        add(f"{name}_in_box", {"outer": outer, "thin": walls}, rotate(np.array(corners) + shift))
+        t = np.array(walls)
+        area = np.linalg.norm(np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]), axis=1).sum() / 2
+        facts[f"{name}_in_box"]["area"] = float(area)
     (folder / "parts.json").write_text(json.dumps(facts, indent=1))
     for name, f in facts.items():
         print(name, "volume %.6f" % f["volume"], len(f["corners"]), "corners")

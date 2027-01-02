@@ -32,6 +32,7 @@ Description
 #include "meshOctree.H"
 #include "labelLongList.H"
 #include "triSurf.H"
+#include "surfaceRays.H"
 
 # ifdef USE_OMP
 #include <omp.h>
@@ -437,6 +438,119 @@ void meshOctreeAddressing::createNodeLeaves() const
     }
 }
 
+void meshOctreeAddressing::leaveOutThinSolids(List<direction>& boxType) const
+{
+    const triSurf& surface = octree_.surface();
+    const pointField& points = surface.points();
+    const surfaceRays rays(surface);
+    const scalar near = 1e-9 * rays.span();
+
+    //- the way into the solid, zero where the surface is not closed
+    vectorField inwards(surface.size(), vector::zero);
+    # ifdef USE_OMP
+    # pragma omp parallel for schedule(dynamic, 200)
+    # endif
+    forAll(surface, triI)
+    {
+        vector n = surface[triI].area(points);
+        if( mag(n) < VSMALL )
+            continue;
+        n /= mag(n);
+        const point c = surface[triI].centre(points);
+        const label ahead = rays.crossings(c, n, near) % 2;
+        if( ahead != rays.crossings(c, -n, near) % 2 )
+            inwards[triI] = ahead ? -n : n;
+    }
+
+    //- does the line through a point, square to a wall, meet the middle of a
+    //- solid that is thinner than the cells within reach
+    const auto inTheMiddle = [&]
+    (
+        const point& c,
+        const vector& n,
+        const scalar size
+    )
+    {
+        const scalar largest =
+            Foam::max(mag(n.x()), Foam::max(mag(n.y()), mag(n.z())));
+
+        //- one box in every row of boxes is this close to the middle, and a
+        //- solid thicker than this holds all of that box anyway
+        const scalar reach = 0.525 * largest * size;
+        const scalar thin =
+            size * (mag(n.x()) + mag(n.y()) + mag(n.z()) + largest);
+
+        const surfaceRays::hit ahead = rays.first(c, n, near, thin);
+        if( !ahead.found() )
+            return false;
+
+        scalar from, to;
+        if( (inwards[ahead.triangle] & n) > 0.5 )
+        {
+            from = ahead.distance;
+            const surfaceRays::hit end =
+                rays.first(c, n, from + near, from + thin);
+            if( !end.found() || (inwards[end.triangle] & n) > -0.5 )
+                return false;
+            to = end.distance;
+        }
+        else if( (inwards[ahead.triangle] & n) < -0.5 )
+        {
+            to = ahead.distance;
+            const surfaceRays::hit start = rays.first(c, -n, near, thin);
+            if( !start.found() || (inwards[start.triangle] & n) < 0.5 )
+                return false;
+            from = -start.distance;
+        }
+        else
+        {
+            return false;
+        }
+
+        return to - from < thin && mag(from + to) < 2.0 * reach;
+    };
+
+    label nLeftOut(0);
+    DynList<label> triangles;
+    # ifdef USE_OMP
+    # pragma omp parallel for schedule(dynamic, 50) \
+    private(triangles) reduction(+ : nLeftOut)
+    # endif
+    forAll(boxType, leafI)
+    {
+        if( !octree_.hasContainedTriangles(leafI) )
+            continue;
+
+        const meshOctreeCubeBasic& leaf = octree_.returnLeaf(leafI);
+        const point c = leaf.centre(octree_.rootBox());
+        const scalar size = leaf.size(octree_.rootBox());
+
+        octree_.containedTriangles(leafI, triangles);
+        DynList<vector> tried;
+        forAll(triangles, i)
+        {
+            const vector& n = inwards[triangles[i]];
+            bool isNew = mag(n) > 0.5;
+            forAll(tried, j)
+                isNew = isNew && (tried[j] & n) < 0.99;
+            if( !isNew )
+                continue;
+            tried.append(n);
+
+            if( inTheMiddle(c, n, size) )
+            {
+                boxType[leafI] = NONE;
+                ++nLeftOut;
+                break;
+            }
+        }
+    }
+
+    if( nLeftOut )
+        Info << "Left out " << nLeftOut
+            << " boxes where the solid is thinner than the cells" << endl;
+}
+
 void meshOctreeAddressing::findUsedBoxes() const
 {
     boxTypePtr_ = new List<direction>(octree_.numberOfLeaves(), NONE);
@@ -490,6 +604,8 @@ void meshOctreeAddressing::findUsedBoxes() const
             )
                 boxType[leafI] |= MESHCELL;
         }
+
+        leaveOutThinSolids(boxType);
 
         //- do not use boxes intersecting given patches
         if( meshDict_.found("removeCellsIntersectingPatches") )
